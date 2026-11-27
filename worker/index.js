@@ -25,6 +25,7 @@ import {
 import {
   buildJsonLdGraph,
   buildLlmsTxt,
+  buildOembedPayload,
   buildRobotsTxt,
   buildSitemapXml,
   resolveCanonicalOrigin,
@@ -64,7 +65,130 @@ const ALLOWED_MEDIA_MIME = new Set([
   'application/pdf',
 ])
 
-const schemaReadyByDb = new WeakSet()
+let schemaInitialized = false
+let schemaInitPromise = null
+
+function isMissingSchemaError(error) {
+  const msg = String(error?.message || error || '')
+  return /no such table|no such column/i.test(msg)
+}
+
+const PUBLIC_EDGE_CACHE_PATHS = [
+  '/',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/oembed.json',
+]
+
+function buildPublicCacheKey(origin, cachePath) {
+  return new Request(new URL(cachePath, origin).href, { method: 'GET' })
+}
+
+function purgePublicEdgeCache(requestOrigin, env, ctx) {
+  const edgeCache =
+    typeof caches !== 'undefined' && caches?.default ? caches.default : null
+  if (!edgeCache) return
+
+  const origins = new Set([requestOrigin])
+  for (const candidate of [env?.CANONICAL_ORIGIN, env?.SITE_URL]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      try {
+        origins.add(new URL(candidate.trim()).origin)
+      } catch {
+        // Ignore malformed configured origin
+      }
+    }
+  }
+
+  const deletions = []
+  for (const origin of origins) {
+    for (const cachePath of PUBLIC_EDGE_CACHE_PATHS) {
+      deletions.push(
+        edgeCache.delete(buildPublicCacheKey(origin, cachePath)).catch(() => false)
+      )
+    }
+  }
+
+  const promise = Promise.allSettled(deletions)
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(promise)
+  }
+}
+
+async function cachedPublicResponse(request, cachePath, ctx, buildFn) {
+  const url = new URL(request.url)
+  const edgeCache =
+    typeof caches !== 'undefined' && caches?.default ? caches.default : null
+  const cacheKey = buildPublicCacheKey(url.origin, cachePath)
+
+  if (edgeCache) {
+    try {
+      const cached = await edgeCache.match(cacheKey)
+      if (cached) {
+        const ifNoneMatch = request.headers.get('If-None-Match')
+        const cachedEtag = cached.headers.get('ETag')
+        if (ifNoneMatch && cachedEtag && ifNoneMatch === cachedEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: cachedEtag,
+              'Cache-Control':
+                cached.headers.get('Cache-Control') || 'public, max-age=60',
+            },
+          })
+        }
+        if (request.method === 'HEAD') {
+          return new Response(null, {
+            status: cached.status,
+            headers: cached.headers,
+          })
+        }
+        return cached
+      }
+    } catch {
+      // Ignore edge cache read failures and generate fresh response
+    }
+  }
+
+  const fullResponse = await buildFn()
+  if (edgeCache && fullResponse && fullResponse.status === 200) {
+    const putPromise = edgeCache.put(cacheKey, fullResponse.clone()).catch(() => {})
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(putPromise)
+    } else {
+      await putPromise
+    }
+  }
+
+  const ifNoneMatch = request.headers.get('If-None-Match')
+  const responseEtag = fullResponse?.headers?.get('ETag')
+  if (
+    fullResponse &&
+    fullResponse.status === 200 &&
+    ifNoneMatch &&
+    responseEtag &&
+    ifNoneMatch === responseEtag
+  ) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: responseEtag,
+        'Cache-Control':
+          fullResponse.headers.get('Cache-Control') || 'public, max-age=60',
+      },
+    })
+  }
+
+  if (request.method === 'HEAD' && fullResponse) {
+    return new Response(null, {
+      status: fullResponse.status,
+      headers: fullResponse.headers,
+    })
+  }
+
+  return fullResponse
+}
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -202,193 +326,165 @@ async function verifyPassword(password, storedHash) {
 
 async function ensureDatabaseReady(db) {
   if (!db) return false
-  if (schemaReadyByDb.has(db)) return true
+  if (schemaInitialized) return true
+  if (schemaInitPromise) return schemaInitPromise
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS portfolio_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        data_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    )
-    .run()
+  schemaInitPromise = (async () => {
+    await db.batch([
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS portfolio_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS media_files (
+          id TEXT PRIMARY KEY,
+          filename TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          byte_size INTEGER NOT NULL,
+          chunk_count INTEGER NOT NULL,
+          chunk_size INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL
+        )`
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS media_chunks (
+          media_id TEXT NOT NULL,
+          chunk_index INTEGER NOT NULL,
+          data BLOB NOT NULL,
+          PRIMARY KEY (media_id, chunk_index)
+        )`
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS internal_config (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS login_attempts (
+          ip_hash TEXT PRIMARY KEY,
+          fail_count INTEGER NOT NULL,
+          first_fail_at INTEGER NOT NULL,
+          locked_until INTEGER NOT NULL
+        )`
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS reviews (
+          id TEXT PRIMARY KEY,
+          target_type TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          target_title TEXT NOT NULL,
+          rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+          reviewer_name TEXT NOT NULL,
+          reviewer_role TEXT NOT NULL DEFAULT '',
+          relationship TEXT NOT NULL DEFAULT '',
+          comment TEXT NOT NULL,
+          profiles_json TEXT NOT NULL DEFAULT '[]',
+          avatar_url TEXT NOT NULL DEFAULT '',
+          avatar_checked_at TEXT NOT NULL DEFAULT '',
+          edit_token_hash TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'approved',
+          verified INTEGER NOT NULL DEFAULT 0,
+          verified_label TEXT NOT NULL DEFAULT '',
+          featured INTEGER NOT NULL DEFAULT 0,
+          owner_reply TEXT NOT NULL DEFAULT '',
+          owner_reply_at TEXT NOT NULL DEFAULT '',
+          invite_id TEXT NOT NULL DEFAULT '',
+          challenge_nonce TEXT NOT NULL DEFAULT '',
+          ip_hash TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      ),
+      db.prepare(
+        'CREATE INDEX IF NOT EXISTS idx_reviews_status_created ON reviews (status, created_at DESC)'
+      ),
+      db.prepare(
+        'CREATE INDEX IF NOT EXISTS idx_reviews_target ON reviews (target_type, target_id, status)'
+      ),
+      db.prepare(
+        'CREATE INDEX IF NOT EXISTS idx_reviews_nonce ON reviews (challenge_nonce)'
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS review_invites (
+          id TEXT PRIMARY KEY,
+          code TEXT UNIQUE NOT NULL,
+          label TEXT NOT NULL DEFAULT 'Verified Collaborator',
+          target_type TEXT NOT NULL DEFAULT '',
+          target_id TEXT NOT NULL DEFAULT '',
+          max_uses INTEGER NOT NULL DEFAULT 1,
+          use_count INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          expires_at TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        )`
+      ),
+      db.prepare(
+        'CREATE INDEX IF NOT EXISTS idx_review_invites_code ON review_invites (code)'
+      ),
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS review_rate_limits (
+          ip_hash TEXT PRIMARY KEY,
+          submission_count INTEGER NOT NULL,
+          window_start INTEGER NOT NULL,
+          last_submitted_at INTEGER NOT NULL
+        )`
+      ),
+    ])
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS media_files (
-        id TEXT PRIMARY KEY,
-        filename TEXT NOT NULL,
-        mime_type TEXT NOT NULL,
-        byte_size INTEGER NOT NULL,
-        chunk_count INTEGER NOT NULL,
-        chunk_size INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending',
-        created_at TEXT NOT NULL
-      )`
-    )
-    .run()
+    const { results: reviewCols } = await db
+      .prepare('PRAGMA table_info(reviews)')
+      .all()
+    const existingColumns = new Set((reviewCols || []).map((col) => col.name))
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS media_chunks (
-        media_id TEXT NOT NULL,
-        chunk_index INTEGER NOT NULL,
-        data BLOB NOT NULL,
-        PRIMARY KEY (media_id, chunk_index)
-      )`
-    )
-    .run()
+    if (!existingColumns.has('avatar_url')) {
+      await db
+        .prepare("ALTER TABLE reviews ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''")
+        .run()
+    }
+    if (!existingColumns.has('edit_token_hash')) {
+      await db
+        .prepare(
+          "ALTER TABLE reviews ADD COLUMN edit_token_hash TEXT NOT NULL DEFAULT ''"
+        )
+        .run()
+    }
+    if (!existingColumns.has('avatar_checked_at')) {
+      await db
+        .prepare(
+          "ALTER TABLE reviews ADD COLUMN avatar_checked_at TEXT NOT NULL DEFAULT ''"
+        )
+        .run()
+    }
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS internal_config (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    )
-    .run()
+    const existing = await db
+      .prepare('SELECT id FROM portfolio_state WHERE id = 1')
+      .first()
+    if (!existing) {
+      const now = new Date().toISOString()
+      await db
+        .prepare(
+          'INSERT OR IGNORE INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
+        )
+        .bind(JSON.stringify(DEFAULT_PORTFOLIO), now)
+        .run()
+    }
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS login_attempts (
-        ip_hash TEXT PRIMARY KEY,
-        fail_count INTEGER NOT NULL,
-        first_fail_at INTEGER NOT NULL,
-        locked_until INTEGER NOT NULL
-      )`
-    )
-    .run()
-
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS reviews (
-        id TEXT PRIMARY KEY,
-        target_type TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        target_title TEXT NOT NULL,
-        rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
-        reviewer_name TEXT NOT NULL,
-        reviewer_role TEXT NOT NULL DEFAULT '',
-        relationship TEXT NOT NULL DEFAULT '',
-        comment TEXT NOT NULL,
-        profiles_json TEXT NOT NULL DEFAULT '[]',
-        avatar_url TEXT NOT NULL DEFAULT '',
-        avatar_checked_at TEXT NOT NULL DEFAULT '',
-        edit_token_hash TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'approved',
-        verified INTEGER NOT NULL DEFAULT 0,
-        verified_label TEXT NOT NULL DEFAULT '',
-        featured INTEGER NOT NULL DEFAULT 0,
-        owner_reply TEXT NOT NULL DEFAULT '',
-        owner_reply_at TEXT NOT NULL DEFAULT '',
-        invite_id TEXT NOT NULL DEFAULT '',
-        challenge_nonce TEXT NOT NULL DEFAULT '',
-        ip_hash TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`
-    )
-    .run()
-
-  await db
-    .prepare(
-      'CREATE INDEX IF NOT EXISTS idx_reviews_status_created ON reviews (status, created_at DESC)'
-    )
-    .run()
-
-  await db
-    .prepare(
-      'CREATE INDEX IF NOT EXISTS idx_reviews_target ON reviews (target_type, target_id, status)'
-    )
-    .run()
-
-  await db
-    .prepare(
-      'CREATE INDEX IF NOT EXISTS idx_reviews_nonce ON reviews (challenge_nonce)'
-    )
-    .run()
+    schemaInitialized = true
+    return true
+  })()
 
   try {
-    await db
-      .prepare(
-        "ALTER TABLE reviews ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"
-      )
-      .run()
-  } catch {
-    // Column already exists
+    return await schemaInitPromise
+  } catch (error) {
+    schemaInitPromise = null
+    throw error
   }
-
-  try {
-    await db
-      .prepare(
-        "ALTER TABLE reviews ADD COLUMN edit_token_hash TEXT NOT NULL DEFAULT ''"
-      )
-      .run()
-  } catch {
-    // Column already exists
-  }
-
-  try {
-    await db
-      .prepare(
-        "ALTER TABLE reviews ADD COLUMN avatar_checked_at TEXT NOT NULL DEFAULT ''"
-      )
-      .run()
-  } catch {
-    // Column already exists
-  }
-
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS review_invites (
-        id TEXT PRIMARY KEY,
-        code TEXT UNIQUE NOT NULL,
-        label TEXT NOT NULL DEFAULT 'Verified Collaborator',
-        target_type TEXT NOT NULL DEFAULT '',
-        target_id TEXT NOT NULL DEFAULT '',
-        max_uses INTEGER NOT NULL DEFAULT 1,
-        use_count INTEGER NOT NULL DEFAULT 0,
-        active INTEGER NOT NULL DEFAULT 1,
-        expires_at TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL
-      )`
-    )
-    .run()
-
-  await db
-    .prepare(
-      'CREATE INDEX IF NOT EXISTS idx_review_invites_code ON review_invites (code)'
-    )
-    .run()
-
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS review_rate_limits (
-        ip_hash TEXT PRIMARY KEY,
-        submission_count INTEGER NOT NULL,
-        window_start INTEGER NOT NULL,
-        last_submitted_at INTEGER NOT NULL
-      )`
-    )
-    .run()
-
-  const existing = await db
-    .prepare('SELECT id FROM portfolio_state WHERE id = 1')
-    .first()
-  if (!existing) {
-    const now = new Date().toISOString()
-    await db
-      .prepare(
-        'INSERT OR IGNORE INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
-      )
-      .bind(JSON.stringify(DEFAULT_PORTFOLIO), now)
-      .run()
-  }
-
-  schemaReadyByDb.add(db)
-  return true
 }
 
 async function getSessionSecret(env) {
@@ -1438,17 +1534,15 @@ async function saveReviewsSettings(env, nextSettings) {
   return normalized
 }
 
-async function readApprovedReviewsAndSummary(db, viewerIpHash = '') {
+async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}) {
   if (!db) {
     return {
       reviews: [],
       summary: computeReviewsSummary([]),
     }
   }
-  await ensureDatabaseReady(db)
-  const { results } = await db
-    .prepare(
-      `SELECT id, target_type, target_id, target_title, rating,
+
+  const querySql = `SELECT id, target_type, target_id, target_title, rating,
               reviewer_name, reviewer_role, relationship, comment,
               profiles_json, avatar_url, avatar_checked_at, verified,
               verified_label, featured, owner_reply, owner_reply_at,
@@ -1457,43 +1551,52 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '') {
        WHERE status = 'approved'
        ORDER BY featured DESC, created_at DESC
        LIMIT 200`
-    )
-    .all()
+
+  let results
+  try {
+    ;({ results } = await db.prepare(querySql).all())
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error
+    await ensureDatabaseReady(db)
+    ;({ results } = await db.prepare(querySql).all())
+  }
 
   const rows = results || []
 
-  // Lazily backfill avatars ONCE per resolver version for reviews that have tagged profiles but no stored avatar
-  const versionPrefix = `${AVATAR_RESOLVER_VERSION}:`
-  const uncheckedRows = rows
-    .filter((row) => {
-      if (row.avatar_url) return false
-      if (String(row.avatar_checked_at || '').startsWith(versionPrefix)) {
-        return false
-      }
-      return parseJsonArraySafe(row.profiles_json).length > 0
-    })
-    .slice(0, 5)
-
-  if (uncheckedRows.length > 0) {
-    const checkedStamp = `${versionPrefix}${new Date().toISOString()}`
-    await Promise.all(
-      uncheckedRows.map(async (row) => {
-        try {
-          const profiles = parseJsonArraySafe(row.profiles_json)
-          const resolved = await resolveReviewerAvatar('', profiles)
-          row.avatar_url = resolved || ''
-          row.avatar_checked_at = checkedStamp
-          await db
-            .prepare(
-              'UPDATE reviews SET avatar_url = ?, avatar_checked_at = ? WHERE id = ?'
-            )
-            .bind(row.avatar_url, checkedStamp, row.id)
-            .run()
-        } catch {
-          // Never fail review feed if a profile fetch fails
+  if (!options?.skipAvatarBackfill) {
+    // Lazily backfill avatars ONCE per resolver version for reviews that have tagged profiles but no stored avatar
+    const versionPrefix = `${AVATAR_RESOLVER_VERSION}:`
+    const uncheckedRows = rows
+      .filter((row) => {
+        if (row.avatar_url) return false
+        if (String(row.avatar_checked_at || '').startsWith(versionPrefix)) {
+          return false
         }
+        return parseJsonArraySafe(row.profiles_json).length > 0
       })
-    )
+      .slice(0, 5)
+
+    if (uncheckedRows.length > 0) {
+      const checkedStamp = `${versionPrefix}${new Date().toISOString()}`
+      await Promise.all(
+        uncheckedRows.map(async (row) => {
+          try {
+            const profiles = parseJsonArraySafe(row.profiles_json)
+            const resolved = await resolveReviewerAvatar('', profiles)
+            row.avatar_url = resolved || ''
+            row.avatar_checked_at = checkedStamp
+            await db
+              .prepare(
+                'UPDATE reviews SET avatar_url = ?, avatar_checked_at = ? WHERE id = ?'
+              )
+              .bind(row.avatar_url, checkedStamp, row.id)
+              .run()
+          } catch {
+            // Never fail review feed if a profile fetch fails
+          }
+        })
+      )
+    }
   }
 
   const reviews = rows.map((row) =>
@@ -1688,10 +1791,19 @@ async function readPortfolioFromDb(env) {
       storage: 'fallback',
     }
   }
-  await ensureDatabaseReady(env.DB)
-  const row = await env.DB.prepare(
-    'SELECT data_json, updated_at FROM portfolio_state WHERE id = 1'
-  ).first()
+
+  let row
+  try {
+    row = await env.DB.prepare(
+      'SELECT data_json, updated_at FROM portfolio_state WHERE id = 1'
+    ).first()
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error
+    await ensureDatabaseReady(env.DB)
+    row = await env.DB.prepare(
+      'SELECT data_json, updated_at FROM portfolio_state WHERE id = 1'
+    ).first()
+  }
 
   if (!row?.data_json) {
     return {
@@ -1771,14 +1883,17 @@ async function handleServeMedia(request, env, mediaId) {
   if (!env.DB) {
     return new Response('Storage unavailable', { status: 503 })
   }
-  await ensureDatabaseReady(env.DB)
 
-  const file = await env.DB.prepare(
-    `SELECT id, filename, mime_type, byte_size, chunk_count, chunk_size, status
+  const mediaQuery = `SELECT id, filename, mime_type, byte_size, chunk_count, chunk_size, status
      FROM media_files WHERE id = ?`
-  )
-    .bind(mediaId)
-    .first()
+  let file
+  try {
+    file = await env.DB.prepare(mediaQuery).bind(mediaId).first()
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error
+    await ensureDatabaseReady(env.DB)
+    file = await env.DB.prepare(mediaQuery).bind(mediaId).first()
+  }
 
   if (!file || file.status !== 'ready') {
     return new Response('Media not found', { status: 404 })
@@ -2524,7 +2639,7 @@ async function handleFaviconProxy(request, url) {
   return fullResponse
 }
 
-async function handleApi(request, env, url) {
+async function handleApi(request, env, url, ctx) {
   const path = url.pathname
 
   if (path === '/api/health' && request.method === 'GET') {
@@ -2898,6 +3013,8 @@ async function handleApi(request, env, url) {
       Date.parse(nowIso) + REVIEW_EDIT_WINDOW_MS
     ).toISOString()
 
+    purgePublicEdgeCache(url.origin, env, ctx)
+
     return jsonResponse(
       {
         ok: true,
@@ -3092,6 +3209,8 @@ async function handleApi(request, env, url) {
 
     const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash)
 
+    purgePublicEdgeCache(url.origin, env, ctx)
+
     return jsonResponse({
       ok: true,
       review: updatedRow
@@ -3169,6 +3288,8 @@ async function handleApi(request, env, url) {
       .run()
 
     const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash)
+
+    purgePublicEdgeCache(url.origin, env, ctx)
 
     return jsonResponse({
       ok: true,
@@ -3345,6 +3466,8 @@ async function handleApi(request, env, url) {
       .bind(JSON.stringify(normalized), now)
       .run()
 
+    purgePublicEdgeCache(url.origin, env, ctx)
+
     return jsonResponse({
       ok: true,
       data: normalized,
@@ -3364,6 +3487,8 @@ async function handleApi(request, env, url) {
     )
       .bind(JSON.stringify(DEFAULT_PORTFOLIO), now)
       .run()
+
+    purgePublicEdgeCache(url.origin, env, ctx)
 
     return jsonResponse({
       ok: true,
@@ -3582,6 +3707,7 @@ async function handleApi(request, env, url) {
       return jsonResponse({ error: 'Invalid JSON payload.' }, 400)
     }
     const settings = await saveReviewsSettings(env, body)
+    purgePublicEdgeCache(url.origin, env, ctx)
     return jsonResponse({ ok: true, settings })
   }
 
@@ -3726,6 +3852,8 @@ async function handleApi(request, env, url) {
       .bind(reviewId)
       .first()
 
+    purgePublicEdgeCache(url.origin, env, ctx)
+
     return jsonResponse({
       ok: true,
       review: updatedRow ? serializeAdminReview(updatedRow) : null,
@@ -3737,6 +3865,7 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('DELETE FROM reviews WHERE id = ?')
       .bind(reviewId)
       .run()
+    purgePublicEdgeCache(url.origin, env, ctx)
     return jsonResponse({ ok: true })
   }
 
@@ -3881,7 +4010,9 @@ async function renderPortfolioSsrResponse(request, env, url) {
   const [{ data, updatedAt }, reviewsPayload] = await Promise.all([
     readPortfolioFromDb(env),
     env.DB
-      ? readApprovedReviewsAndSummary(env.DB).catch(() => ({
+      ? readApprovedReviewsAndSummary(env.DB, '', {
+          skipAvatarBackfill: true,
+        }).catch(() => ({
           reviews: [],
           summary: computeReviewsSummary([]),
         }))
@@ -3901,19 +4032,6 @@ async function renderPortfolioSsrResponse(request, env, url) {
     reviewsPayload.reviews
   )
   const renderYear = String(new Date().getUTCFullYear())
-
-  const headers = {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'public, max-age=0, must-revalidate',
-    'X-Robots-Tag':
-      'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
-  }
-
-  if (request.method === 'HEAD') {
-    return new Response(null, { status: 200, headers })
-  }
 
   const ssrHtml = renderToString(
     createElement(PortfolioPage, {
@@ -3952,7 +4070,6 @@ async function renderPortfolioSsrResponse(request, env, url) {
         ]
       : []),
     `<script id="sji-structured-data" type="application/ld+json">${serializeJsonForHtml(jsonLd)}</script>`,
-    `<script>window.__PORTFOLIO_BOOTSTRAP__=${bootstrapPayload};</script>`,
   ].join('\n    ')
 
   const rewriter = new HTMLRewriter()
@@ -3991,7 +4108,7 @@ async function renderPortfolioSsrResponse(request, env, url) {
     })
     .on('meta[property="og:type"]', {
       element(el) {
-        el.setAttribute('content', 'profile')
+        el.setAttribute('content', seoMeta.ogType)
       },
     })
     .on('meta[property="og:url"]', {
@@ -4057,6 +4174,11 @@ async function renderPortfolioSsrResponse(request, env, url) {
         el.setAttribute('content', seoMeta.twitterCard)
       },
     })
+    .on('meta[name="twitter:url"]', {
+      element(el) {
+        el.setAttribute('content', seoMeta.canonicalUrl)
+      },
+    })
     .on('meta[name="twitter:title"]', {
       element(el) {
         el.setAttribute('content', seoMeta.title)
@@ -4075,6 +4197,12 @@ async function renderPortfolioSsrResponse(request, env, url) {
     .on('meta[name="twitter:image:alt"]', {
       element(el) {
         el.setAttribute('content', seoMeta.ogImageAlt)
+      },
+    })
+    .on('link[rel="alternate"][type="application/json+oembed"]', {
+      element(el) {
+        el.setAttribute('href', seoMeta.oembedUrl)
+        el.setAttribute('title', seoMeta.title)
       },
     })
     .on('link[rel="me"]', {
@@ -4097,21 +4225,77 @@ async function renderPortfolioSsrResponse(request, env, url) {
         el.setInnerContent(ssrHtml, { html: true })
       },
     })
+    .on('body', {
+      element(el) {
+        el.append(
+          `\n    <script>window.__PORTFOLIO_BOOTSTRAP__=${bootstrapPayload};</script>`,
+          { html: true }
+        )
+      },
+    })
 
   const transformed = rewriter.transform(shellRes)
-  return new Response(transformed.body, {
+  const htmlBody = await transformed.text()
+  const htmlBytes = new TextEncoder().encode(htmlBody)
+  const etag = `W/"${(await sha256BytesHex(htmlBytes)).slice(0, 16)}"`
+
+  const headers = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': String(htmlBytes.byteLength),
+    ETag: etag,
+    'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
+    'CDN-Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
+    'X-Robots-Tag':
+      'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  }
+  if (updatedAt && !Number.isNaN(Date.parse(updatedAt))) {
+    headers['Last-Modified'] = new Date(updatedAt).toUTCString()
+  }
+
+  return new Response(htmlBytes, {
     status: 200,
     headers,
   })
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
+
+    if (
+      (url.pathname === '/oembed.json' || url.pathname === '/api/oembed') &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      return cachedPublicResponse(request, '/oembed.json', ctx, async () => {
+        const { data } = await readPortfolioFromDb(env).catch(() => ({
+          data: DEFAULT_PORTFOLIO,
+        }))
+        const origin = resolveCanonicalOrigin(data, request.url, env)
+        const body = JSON.stringify(buildOembedPayload(data, origin, env))
+        const bytes = new TextEncoder().encode(body)
+        const etag = `W/"${(await sha256BytesHex(bytes)).slice(0, 16)}"`
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': String(bytes.byteLength),
+            ETag: etag,
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control':
+              'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+            'CDN-Cache-Control':
+              'public, max-age=3600, stale-while-revalidate=86400',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        })
+      })
+    }
 
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApi(request, env, url)
+        return await handleApi(request, env, url, ctx)
       } catch (error) {
         console.error(
           JSON.stringify({
@@ -4146,56 +4330,95 @@ export default {
         return renderAdminShellResponse(env, url)
       }
 
+      if (url.pathname === '/og-image.jpg' && env.ASSETS) {
+        const ogAssetReq = new Request(
+          new URL('/assets/samuel-chomkatech-card-og.jpg', url.origin).href,
+          { method: request.method }
+        )
+        const ogRes = await env.ASSETS.fetch(ogAssetReq)
+        if (ogRes.ok) {
+          const headers = new Headers(ogRes.headers)
+          headers.set('Content-Type', 'image/jpeg')
+          headers.set(
+            'Cache-Control',
+            'public, max-age=604800, stale-while-revalidate=86400'
+          )
+          headers.set('Access-Control-Allow-Origin', '*')
+          headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
+          return new Response(request.method === 'HEAD' ? null : ogRes.body, {
+            status: 200,
+            headers,
+          })
+        }
+      }
+
       if (url.pathname === '/robots.txt') {
-        const { data } = await readPortfolioFromDb(env).catch(() => ({
-          data: DEFAULT_PORTFOLIO,
-        }))
-        const origin = resolveCanonicalOrigin(data, request.url, env)
-        const body = buildRobotsTxt(origin)
-        return new Response(request.method === 'HEAD' ? null : body, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'public, max-age=3600',
-          },
+        return cachedPublicResponse(request, '/robots.txt', ctx, async () => {
+          const { data } = await readPortfolioFromDb(env).catch(() => ({
+            data: DEFAULT_PORTFOLIO,
+          }))
+          const origin = resolveCanonicalOrigin(data, request.url, env)
+          const body = buildRobotsTxt(origin)
+          const bytes = new TextEncoder().encode(body)
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Length': String(bytes.byteLength),
+              'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+              'CDN-Cache-Control': 'public, max-age=3600',
+            },
+          })
         })
       }
 
       if (url.pathname === '/sitemap.xml') {
-        const { data, updatedAt } = await readPortfolioFromDb(env).catch(
-          () => ({
-            data: DEFAULT_PORTFOLIO,
-            updatedAt: null,
+        return cachedPublicResponse(request, '/sitemap.xml', ctx, async () => {
+          const { data, updatedAt } = await readPortfolioFromDb(env).catch(
+            () => ({
+              data: DEFAULT_PORTFOLIO,
+              updatedAt: null,
+            })
+          )
+          const origin = resolveCanonicalOrigin(data, request.url, env)
+          const xml = buildSitemapXml(data, origin, updatedAt)
+          const bytes = new TextEncoder().encode(xml)
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/xml; charset=utf-8',
+              'Content-Length': String(bytes.byteLength),
+              'Cache-Control': 'public, max-age=300, s-maxage=3600',
+              'CDN-Cache-Control': 'public, max-age=3600',
+            },
           })
-        )
-        const origin = resolveCanonicalOrigin(data, request.url, env)
-        const xml = buildSitemapXml(data, origin, updatedAt)
-        return new Response(request.method === 'HEAD' ? null : xml, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/xml; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
-          },
         })
       }
 
       if (url.pathname === '/llms.txt') {
-        const [{ data }, reviewsPayload] = await Promise.all([
-          readPortfolioFromDb(env).catch(() => ({ data: DEFAULT_PORTFOLIO })),
-          env.DB
-            ? readApprovedReviewsAndSummary(env.DB).catch(() => ({
-                reviews: [],
-              }))
-            : Promise.resolve({ reviews: [] }),
-        ])
-        const origin = resolveCanonicalOrigin(data, request.url, env)
-        const body = buildLlmsTxt(data, origin, reviewsPayload.reviews)
-        return new Response(request.method === 'HEAD' ? null : body, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
-          },
+        return cachedPublicResponse(request, '/llms.txt', ctx, async () => {
+          const [{ data }, reviewsPayload] = await Promise.all([
+            readPortfolioFromDb(env).catch(() => ({ data: DEFAULT_PORTFOLIO })),
+            env.DB
+              ? readApprovedReviewsAndSummary(env.DB, '', {
+                  skipAvatarBackfill: true,
+                }).catch(() => ({
+                  reviews: [],
+                }))
+              : Promise.resolve({ reviews: [] }),
+          ])
+          const origin = resolveCanonicalOrigin(data, request.url, env)
+          const body = buildLlmsTxt(data, origin, reviewsPayload.reviews)
+          const bytes = new TextEncoder().encode(body)
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Length': String(bytes.byteLength),
+              'Cache-Control': 'public, max-age=300, s-maxage=3600',
+              'CDN-Cache-Control': 'public, max-age=3600',
+            },
+          })
         })
       }
 
@@ -4218,7 +4441,9 @@ export default {
 
       if (url.pathname === '/') {
         try {
-          return await renderPortfolioSsrResponse(request, env, url)
+          return await cachedPublicResponse(request, '/', ctx, () =>
+            renderPortfolioSsrResponse(request, env, url)
+          )
         } catch (error) {
           console.error(
             JSON.stringify({

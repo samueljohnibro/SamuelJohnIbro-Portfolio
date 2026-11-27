@@ -393,16 +393,26 @@ export function PortfolioPage({
     setMeta('meta[name="description"]', seoMeta.description)
     setMeta('meta[name="keywords"]', seoMeta.keywordsContent)
     setMeta('meta[name="author"]', seoMeta.author)
+    setMeta('meta[property="og:url"]', seoMeta.canonicalUrl)
     setMeta('meta[property="og:title"]', seoMeta.title)
     setMeta('meta[property="og:description"]', seoMeta.description)
     setMeta('meta[property="og:site_name"]', seoMeta.siteName)
     setMeta('meta[property="og:image"]', seoMeta.ogImageUrl)
     setMeta('meta[property="og:image:secure_url"]', seoMeta.ogImageUrl)
     setMeta('meta[property="og:image:alt"]', seoMeta.ogImageAlt)
+    setMeta('meta[name="twitter:url"]', seoMeta.canonicalUrl)
     setMeta('meta[name="twitter:title"]', seoMeta.title)
     setMeta('meta[name="twitter:description"]', seoMeta.description)
     setMeta('meta[name="twitter:image"]', seoMeta.ogImageUrl)
     setMeta('meta[name="twitter:image:alt"]', seoMeta.ogImageAlt)
+
+    const oembedLink = document.querySelector(
+      'link[rel="alternate"][type="application/json+oembed"]'
+    )
+    if (oembedLink) {
+      oembedLink.setAttribute('href', seoMeta.oembedUrl)
+      oembedLink.setAttribute('title', seoMeta.title)
+    }
 
     let ldScript = document.getElementById('sji-structured-data')
     if (!ldScript) {

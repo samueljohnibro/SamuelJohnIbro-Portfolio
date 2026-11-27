@@ -327,6 +327,8 @@ export function resolveSeoMetadata(
     location,
     email,
     sameAs,
+    ogType: 'website',
+    oembedUrl: `${origin}/oembed.json?url=${encodeURIComponent(`${origin}/`)}`,
     ogImageUrl,
     ogImageType: inferImageMimeType(ogImageUrl),
     ogImageWidth,
@@ -335,6 +337,29 @@ export function resolveSeoMetadata(
     twitterCard: 'summary_large_image',
     googleSiteVerification,
     bingSiteVerification,
+  }
+}
+
+export function buildOembedPayload(
+  portfolio,
+  origin = DEFAULT_CANONICAL_ORIGIN,
+  env = null
+) {
+  const meta = resolveSeoMetadata(portfolio, origin, env)
+  return {
+    version: '1.0',
+    type: 'link',
+    title: meta.title,
+    description: meta.description,
+    author_name: meta.brandName,
+    author_url: meta.canonicalUrl,
+    provider_name: meta.siteName,
+    provider_url: meta.canonicalUrl,
+    url: meta.canonicalUrl,
+    thumbnail_url: meta.ogImageUrl,
+    thumbnail_width: Number(meta.ogImageWidth) || 1200,
+    thumbnail_height: Number(meta.ogImageHeight) || 630,
+    cache_age: 3600,
   }
 }
 
@@ -399,13 +424,41 @@ export function buildJsonLdGraph(
     return JSON.parse(JSON.stringify(entry))
   })
 
+  const orgNameLower = meta.organizationName.toLowerCase()
+  const orgPlainLower = meta.organizationName.replace(/™/g, '').trim().toLowerCase()
+  const personAliases = dedupeStrings(
+    [
+      ...meta.aliases.filter((alias) => {
+        const lower = alias.toLowerCase()
+        return (
+          lower !== meta.brandName.toLowerCase() &&
+          lower !== orgNameLower &&
+          lower !== orgPlainLower
+        )
+      }),
+      ...(meta.brandName.toLowerCase() === 'samuel john-ibro'
+        ? ['samueljohnibro']
+        : []),
+    ],
+    10
+  )
+
+  const githubOrLinkedinHandle = (() => {
+    for (const link of meta.sameAs) {
+      const gh = link.match(/github\.com\/([^/?#]+)/i)
+      if (gh?.[1]) return gh[1]
+      const li = link.match(/linkedin\.com\/in\/([^/?#]+)/i)
+      if (li?.[1]) return li[1]
+    }
+    return ''
+  })()
+
   const personNode = {
     '@type': 'Person',
     '@id': `${origin}/#person`,
     name: meta.brandName,
-    alternateName: meta.aliases.filter(
-      (alias) => alias.toLowerCase() !== meta.brandName.toLowerCase()
-    ),
+    ...(githubOrLinkedinHandle ? { identifier: githubOrLinkedinHandle } : {}),
+    ...(personAliases.length > 0 ? { alternateName: personAliases } : {}),
     ...(meta.brandName.toLowerCase() === 'samuel john-ibro'
       ? {
           givenName: 'Samuel',
@@ -545,14 +598,15 @@ export function buildJsonLdGraph(
   const trainingNode =
     portfolio?.training?.visible !== false
       ? {
-          '@type': 'Course',
+          '@type': 'LearningResource',
           '@id': `${origin}/#training`,
           name: portfolio.training?.metaValue
             ? `AWS Cloud Computing Training — ${portfolio.training.metaValue}`
             : 'AWS Cloud Computing Training',
           description: stripMarkdownBold(portfolio.training?.description || ''),
+          educationalUse: 'Professional Training',
+          author: { '@id': `${origin}/#person` },
           provider: { '@id': `${origin}/#person` },
-          instructor: { '@id': `${origin}/#person` },
           about: ['Amazon Web Services', 'Cloud Computing', 'Technical Training'],
           inLanguage: 'en',
           ...(trainingImages.length > 0 ? { image: trainingImages } : {}),
@@ -619,6 +673,36 @@ export function buildJsonLdGraph(
 
 export function buildRobotsTxt(origin = DEFAULT_CANONICAL_ORIGIN) {
   return [
+    'User-agent: LinkedInBot',
+    'Allow: /',
+    '',
+    'User-agent: Twitterbot',
+    'Allow: /',
+    '',
+    'User-agent: facebookexternalhit',
+    'Allow: /',
+    '',
+    'User-agent: Facebot',
+    'Allow: /',
+    '',
+    'User-agent: Slackbot',
+    'Allow: /',
+    '',
+    'User-agent: Discordbot',
+    'Allow: /',
+    '',
+    'User-agent: WhatsApp',
+    'Allow: /',
+    '',
+    'User-agent: Applebot',
+    'Allow: /',
+    '',
+    'User-agent: Embedly',
+    'Allow: /',
+    '',
+    'User-agent: Iframely',
+    'Allow: /',
+    '',
     'User-agent: *',
     'Allow: /',
     'Disallow: /api/',
