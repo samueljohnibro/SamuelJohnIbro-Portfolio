@@ -24,6 +24,7 @@ import { ReviewModal } from './ReviewModal.jsx'
 import { ReviewsSection } from './ReviewsSection.jsx'
 import { SpaceBackground } from './SpaceBackground.jsx'
 import { TrainingCarousel } from './TrainingCarousel.jsx'
+import './brandLogo.css'
 import { AboutSection } from './sections/AboutSection.jsx'
 import { ContactSection } from './sections/ContactSection.jsx'
 import { ExperienceSection } from './sections/ExperienceSection.jsx'
@@ -662,7 +663,15 @@ export function PortfolioPage({
             setHeroRestartSignal((n) => n + 1)
           }}
         >
-          <span className="brand-orbit-icon" aria-hidden="true" />
+          <img
+            className="brand-logo"
+            src="/assets/chomkatech-logo.svg"
+            alt=""
+            aria-hidden="true"
+            width="44"
+            height="28"
+            decoding="async"
+          />
           <span>{brandName}</span>
         </a>
 

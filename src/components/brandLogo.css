@@ -1,0 +1,20 @@
+/* Navbar brand logo mark (replaces the old animated orbit icon). */
+.brand-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 10px rgba(200, 155, 60, 0.25));
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+
+.brand:hover .brand-logo {
+  filter: drop-shadow(0 0 14px rgba(200, 155, 60, 0.55));
+  transform: scale(1.04);
+}
+
+@media (max-width: 480px) {
+  .brand-logo {
+    height: 24px;
+  }
+}
