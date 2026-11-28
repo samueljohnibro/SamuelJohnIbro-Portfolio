@@ -18,9 +18,10 @@ import { StarSelector } from './StarRating.jsx'
 function createProfileDraft(preset = PROFILE_PLATFORM_PRESETS[0]) {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    platform: preset?.platform || 'linkedin',
     url: '',
-    placeholder: preset?.placeholder || 'https://linkedin.com/in/your-profile',
-    hintLabel: preset?.label || 'Profile URL',
+    placeholder: preset?.placeholder || '@username, in/username or full URL',
+    hintLabel: preset?.label || 'LinkedIn',
   }
 }
 
@@ -115,12 +116,19 @@ export function ReviewModal({
   const [comment, setComment] = useState(() => editingReview?.comment || '')
   const [profileInputs, setProfileInputs] = useState(() => {
     if (Array.isArray(editingReview?.profiles) && editingReview.profiles.length > 0) {
-      return editingReview.profiles.map((p) => ({
-        key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        url: p.url || '',
-        placeholder: p.placeholder || 'https://linkedin.com/in/your-profile',
-        hintLabel: p.label || 'Profile URL',
-      }))
+      return editingReview.profiles.map((p) => {
+        const preset =
+          PROFILE_PLATFORM_PRESETS.find(
+            (pre) => pre.platform === p.platform
+          ) || PROFILE_PLATFORM_PRESETS[0]
+        return {
+          key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          platform: p.platform || preset.platform,
+          url: p.url || '',
+          placeholder: preset.placeholder,
+          hintLabel: p.label || preset.label,
+        }
+      })
     }
     return [createProfileDraft(PROFILE_PLATFORM_PRESETS[0])]
   })
@@ -264,6 +272,7 @@ export function ReviewModal({
           idx === emptyIndex
             ? {
                 ...row,
+                platform: preset.platform,
                 placeholder: preset?.placeholder || row.placeholder,
                 hintLabel: preset?.label || row.hintLabel,
               }
@@ -273,6 +282,27 @@ export function ReviewModal({
       if (prev.length >= MAX_PROFILES_PER_REVIEW) return prev
       return [...prev, createProfileDraft(preset)]
     })
+  }
+
+  const updateProfilePlatform = (key, nextPlatform) => {
+    const preset =
+      PROFILE_PLATFORM_PRESETS.find((p) => p.platform === nextPlatform) || {
+        platform: nextPlatform,
+        label: nextPlatform === 'website' ? 'Website' : nextPlatform,
+        placeholder: '@username or full URL',
+      }
+    setProfileInputs((prev) =>
+      prev.map((row) =>
+        row.key === key
+          ? {
+              ...row,
+              platform: preset.platform,
+              placeholder: preset.placeholder,
+              hintLabel: preset.label,
+            }
+          : row
+      )
+    )
   }
 
   const updateProfileRow = (key, nextUrl) => {
@@ -313,17 +343,18 @@ export function ReviewModal({
       return
     }
 
-    const nonEmptyProfiles = profileInputs
-      .map((row) => row.url.trim())
-      .filter(Boolean)
-
-    for (const rawUrl of nonEmptyProfiles) {
-      if (!classifyProfileUrl(rawUrl)) {
+    const resolvedProfiles = []
+    for (const row of profileInputs) {
+      const trimmed = row.url.trim()
+      if (!trimmed) continue
+      const classified = classifyProfileUrl(trimmed, row.hintLabel, row.platform)
+      if (!classified) {
         setError(
-          `The profile link "${rawUrl}" doesn't look like a valid public URL (e.g. https://linkedin.com/in/yourname).`
+          `The profile or username "${trimmed}" could not be recognized. Enter your username (e.g. @username) or full profile URL.`
         )
         return
       }
+      resolvedProfiles.push(classified)
     }
 
     if (!isEditing && turnstileSiteKey && !turnstileToken) {
@@ -346,7 +377,11 @@ export function ReviewModal({
             reviewerRole: reviewerRole.trim(),
             relationship,
             comment: trimmedComment,
-            profiles: nonEmptyProfiles.map((url) => ({ url })),
+            profiles: resolvedProfiles.map((p) => ({
+              url: p.url,
+              platform: p.platform,
+              label: p.label,
+            })),
             photo: photoDataUrl || undefined,
             removePhoto,
           }),
@@ -364,7 +399,11 @@ export function ReviewModal({
             reviewerRole: reviewerRole.trim(),
             relationship,
             comment: trimmedComment,
-            profiles: nonEmptyProfiles.map((url) => ({ url })),
+            profiles: resolvedProfiles.map((p) => ({
+              url: p.url,
+              platform: p.platform,
+              label: p.label,
+            })),
             photo: photoDataUrl || undefined,
             inviteCode: isInviteActive ? inviteCode : '',
             challengeToken,
@@ -822,11 +861,11 @@ export function ReviewModal({
               <div className="review-form-group">
                 <div className="review-field-label">
                   <span>
-                    Tag Your Real Profile Pages (optional, up to{' '}
+                    Tag Your Profiles or Usernames (optional, up to{' '}
                     {MAX_PROFILES_PER_REVIEW})
                   </span>
                   <span className="review-field-hint-inline">
-                    So visitors can see who you are
+                    Enter your username (e.g. @samuel) or full URL so visitors can see who you are
                   </span>
                 </div>
 
@@ -851,19 +890,38 @@ export function ReviewModal({
                 <div className="review-profile-inputs">
                   {profileInputs.map((row, idx) => {
                     const trimmed = row.url.trim()
-                    const parsed = trimmed ? classifyProfileUrl(trimmed) : null
+                    const parsed = trimmed
+                      ? classifyProfileUrl(trimmed, row.hintLabel, row.platform)
+                      : null
                     return (
                       <div key={row.key} className="review-profile-input-block">
                         <div className="review-profile-input-row">
+                          <select
+                            className="review-profile-platform-select"
+                            value={row.platform || 'linkedin'}
+                            onChange={(e) =>
+                              updateProfilePlatform(row.key, e.target.value)
+                            }
+                            disabled={submitting}
+                            aria-label={`Platform for profile ${idx + 1}`}
+                          >
+                            {PROFILE_PLATFORM_PRESETS.map((p) => (
+                              <option key={p.platform} value={p.platform}>
+                                {p.label}
+                              </option>
+                            ))}
+                            <option value="website">Custom Website</option>
+                          </select>
+
                           <input
-                            type="url"
+                            type="text"
                             className="review-input"
                             value={row.url}
                             onChange={(e) =>
                               updateProfileRow(row.key, e.target.value)
                             }
                             disabled={submitting}
-                            aria-label={`Profile link ${idx + 1}`}
+                            aria-label={`Profile link or username ${idx + 1}`}
                             placeholder={row.placeholder}
                           />
                           {(profileInputs.length > 1 || trimmed) && (
@@ -884,14 +942,16 @@ export function ReviewModal({
                             <PlatformIcon platform={parsed.platform} />
                             <span>
                               Tagged as <strong>{parsed.display}</strong>
+                              <span className="review-profile-url-hint">
+                                ({parsed.url})
+                              </span>
                             </span>
                           </div>
                         )}
 
                         {trimmed && !parsed && (
                           <div className="review-profile-preview-err">
-                            Enter a valid public URL (e.g.
-                            https://linkedin.com/in/username)
+                            Enter a username (e.g. @{row.hintLabel?.toLowerCase() || 'username'}) or full profile URL
                           </div>
                         )}
                       </div>

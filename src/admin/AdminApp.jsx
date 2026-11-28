@@ -19,11 +19,13 @@ import {
   buildInviteUrl,
   buildProjectDirectUrl,
   buildProjectReviewUrl,
+  composeBatchProjectShareMessages,
   composeProjectShareMessage,
   composeReviewInviteMessage,
   formatMailtoUrl,
   formatSmsUrl,
   formatWhatsappUrl,
+  parseRecipientNames,
 } from '../data/reviewsMeta.js'
 import { ExperienceAdminPanel } from './ExperienceAdminPanel.jsx'
 import { MediaField } from './MediaField.jsx'
@@ -379,6 +381,8 @@ export default function AdminApp() {
         recipientEmail: '',
         recipientPhone: '',
         serviceOffered: '',
+        collaboratorNames: '',
+        activeRecipientIdx: 0,
         inviteBusy: false,
         createdInvite: null,
       })
@@ -4546,6 +4550,143 @@ export default function AdminApp() {
                   </div>
                 </form>
               )}
+
+              {shareProjectModal.mode === 'public' && (
+                <div className="admin-field">
+                  <label className="admin-field-label">
+                    Collaborators / Clients You Worked With (Names)
+                  </label>
+                  <textarea
+                    className="admin-textarea"
+                    rows={2}
+                    value={shareProjectModal.collaboratorNames || ''}
+                    onChange={(e) => {
+                      const nextNames = e.target.value
+                      const origin =
+                        typeof window !== 'undefined'
+                          ? window.location.origin
+                          : 'https://sji.sjip.workers.dev'
+                      const reviewUrl = buildProjectReviewUrl(
+                        origin,
+                        shareProjectModal.project.id
+                      )
+                      const directUrl =
+                        shareProjectModal.project.liveUrl ||
+                        buildProjectDirectUrl(origin, shareProjectModal.project.id)
+                      const batch = composeBatchProjectShareMessages({
+                        names: nextNames,
+                        projectTitle: shareProjectModal.project.title,
+                        projectUrl: directUrl,
+                        reviewUrl,
+                        portfolioProjectUrl: buildProjectDirectUrl(
+                          origin,
+                          shareProjectModal.project.id
+                        ),
+                      })
+                      const first = batch[0] || {}
+                      setShareProjectModal((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              collaboratorNames: nextNames,
+                              subject: first.subject || prev.subject,
+                              messageDraft: first.shareMessage || prev.messageDraft,
+                              activeRecipientIdx: 0,
+                            }
+                          : prev
+                      )
+                    }}
+                    placeholder="e.g. Alex Vance, Sandra Chen (separated by commas or new lines)"
+                  />
+                  <span className="admin-field-hint">
+                    Enter one or multiple names to automatically generate personalized review invitation messages for each person!
+                  </span>
+                </div>
+              )}
+
+              {shareProjectModal.mode === 'public' &&
+                (() => {
+                  const parsed = parseRecipientNames(
+                    shareProjectModal.collaboratorNames
+                  )
+                  if (parsed.length <= 1) return null
+                  const origin =
+                    typeof window !== 'undefined'
+                      ? window.location.origin
+                      : 'https://sji.sjip.workers.dev'
+                  const reviewUrl = buildProjectReviewUrl(
+                    origin,
+                    shareProjectModal.project.id
+                  )
+                  const directUrl =
+                    shareProjectModal.project.liveUrl ||
+                    buildProjectDirectUrl(origin, shareProjectModal.project.id)
+                  const batch = composeBatchProjectShareMessages({
+                    names: shareProjectModal.collaboratorNames,
+                    projectTitle: shareProjectModal.project.title,
+                    projectUrl: directUrl,
+                    reviewUrl,
+                    portfolioProjectUrl: buildProjectDirectUrl(
+                      origin,
+                      shareProjectModal.project.id
+                    ),
+                  })
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        marginBottom: 10,
+                      }}
+                    >
+                      {batch.map((msg, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`admin-btn admin-btn-sm${shareProjectModal.activeRecipientIdx === idx ? ' admin-btn-gold' : ''}`}
+                          onClick={() => {
+                            setShareProjectModal((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    activeRecipientIdx: idx,
+                                    subject: msg.subject,
+                                    messageDraft: msg.shareMessage,
+                                  }
+                                : prev
+                            )
+                          }}
+                        >
+                          {msg.recipientName || `Recipient ${idx + 1}`}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn-sm"
+                        onClick={() => {
+                          const combined = batch
+                            .map(
+                              (m, i) =>
+                                `=== For ${m.recipientName || `Recipient ${i + 1}`} ===\n${m.shareMessage}`
+                            )
+                            .join('\n\n' + '='.repeat(32) + '\n\n')
+                          navigator.clipboard
+                            ?.writeText(combined)
+                            .then(() => {
+                              notify(
+                                `Copied all ${batch.length} personalized messages!`,
+                                'success'
+                              )
+                            })
+                            .catch(() => {})
+                        }}
+                      >
+                        Copy All {batch.length} Messages
+                      </button>
+                    </div>
+                  )
+                })()}
 
               <div className="admin-field">
                 <label className="admin-field-label">

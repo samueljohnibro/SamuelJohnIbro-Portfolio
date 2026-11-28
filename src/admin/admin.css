@@ -1356,6 +1356,28 @@
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.admin-exp-project-reorder-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.16s ease;
+}
+
+.admin-exp-project-reorder-card:hover {
+  border-color: rgba(200, 155, 60, 0.35);
+}
+
+.admin-exp-project-order-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .admin-exp-project-link-row > .admin-input {
   flex: 1;
   min-width: 220px;

@@ -34,27 +34,42 @@ export const PROFILE_PLATFORM_PRESETS = [
   {
     platform: 'linkedin',
     label: 'LinkedIn',
-    placeholder: 'https://linkedin.com/in/your-profile',
+    placeholder: '@username, in/username or full URL',
   },
   {
     platform: 'github',
     label: 'GitHub',
-    placeholder: 'https://github.com/your-username',
+    placeholder: '@username or full URL',
   },
   {
     platform: 'x',
-    label: 'X',
-    placeholder: 'https://x.com/your-handle',
-  },
-  {
-    platform: 'website',
-    label: 'Website',
-    placeholder: 'https://yourwebsite.com',
+    label: 'X (Twitter)',
+    placeholder: '@handle or full URL',
   },
   {
     platform: 'instagram',
     label: 'Instagram',
-    placeholder: 'https://instagram.com/your-handle',
+    placeholder: '@handle or full URL',
+  },
+  {
+    platform: 'website',
+    label: 'Website',
+    placeholder: 'yourwebsite.com or full URL',
+  },
+  {
+    platform: 'threads',
+    label: 'Threads',
+    placeholder: '@handle or full URL',
+  },
+  {
+    platform: 'youtube',
+    label: 'YouTube',
+    placeholder: '@channel or full URL',
+  },
+  {
+    platform: 'gitlab',
+    label: 'GitLab',
+    placeholder: '@username or full URL',
   },
 ]
 
@@ -315,7 +330,7 @@ export function formatRemainingSeconds(totalSeconds) {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
-export function classifyProfileUrl(rawUrl, customLabel = '') {
+export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') {
   if (typeof rawUrl !== 'string') return null
   const trimmed = rawUrl.trim()
   if (!trimmed) return null
@@ -330,7 +345,74 @@ export function classifyProfileUrl(rawUrl, customLabel = '') {
     }
   }
 
-  const candidate = schemeMatch ? trimmed : `https://${trimmed}`
+  let candidate = trimmed
+  let explicitPlatform = String(platformHint || '').toLowerCase().trim()
+
+  // Match optional prefix like "github:username", "gh:username", "x:handle", "linkedin:in/handle"
+  const prefixMatch = candidate.match(
+    /^(github|gh|linkedin|in|x|twitter|instagram|ig|threads|youtube|yt|gitlab|tiktok|telegram|tg|bluesky|bsky):(.+)$/i
+  )
+  if (prefixMatch) {
+    const p = prefixMatch[1].toLowerCase()
+    const rest = prefixMatch[2].trim()
+    if (p === 'gh' || p === 'github') explicitPlatform = 'github'
+    else if (p === 'in' || p === 'linkedin') explicitPlatform = 'linkedin'
+    else if (p === 'x' || p === 'twitter') explicitPlatform = 'x'
+    else if (p === 'ig' || p === 'instagram') explicitPlatform = 'instagram'
+    else if (p === 'threads') explicitPlatform = 'threads'
+    else if (p === 'yt' || p === 'youtube') explicitPlatform = 'youtube'
+    else if (p === 'gitlab') explicitPlatform = 'gitlab'
+    else if (p === 'tiktok') explicitPlatform = 'tiktok'
+    else if (p === 'tg' || p === 'telegram') explicitPlatform = 'telegram'
+    else if (p === 'bsky' || p === 'bluesky') explicitPlatform = 'bluesky'
+    candidate = rest
+  }
+
+  // Handle direct username input (e.g. "@username", "in/username", or simple handles)
+  const isLinkedInSub = /^in\/[a-zA-Z0-9._-]+$/i
+  const isHandlePattern = /^@?[a-zA-Z0-9._-]+$/
+
+  if (
+    !schemeMatch &&
+    (candidate.startsWith('@') ||
+      isLinkedInSub.test(candidate) ||
+      (isHandlePattern.test(candidate) && !candidate.includes('.')))
+  ) {
+    const cleanHandle = candidate.replace(/^@/, '').trim()
+    const targetPlatform =
+      explicitPlatform ||
+      (isLinkedInSub.test(candidate)
+        ? 'linkedin'
+        : candidate.startsWith('@')
+          ? 'x'
+          : 'github')
+
+    if (targetPlatform === 'linkedin') {
+      candidate = `https://linkedin.com/in/${cleanHandle.replace(/^in\//i, '')}`
+    } else if (targetPlatform === 'github') {
+      candidate = `https://github.com/${cleanHandle}`
+    } else if (targetPlatform === 'x' || targetPlatform === 'twitter') {
+      candidate = `https://x.com/${cleanHandle}`
+    } else if (targetPlatform === 'instagram') {
+      candidate = `https://instagram.com/${cleanHandle}`
+    } else if (targetPlatform === 'threads') {
+      candidate = `https://threads.net/@${cleanHandle}`
+    } else if (targetPlatform === 'youtube') {
+      candidate = `https://youtube.com/@${cleanHandle}`
+    } else if (targetPlatform === 'tiktok') {
+      candidate = `https://tiktok.com/@${cleanHandle}`
+    } else if (targetPlatform === 'telegram') {
+      candidate = `https://t.me/${cleanHandle}`
+    } else if (targetPlatform === 'gitlab') {
+      candidate = `https://gitlab.com/${cleanHandle}`
+    } else if (targetPlatform === 'bluesky') {
+      candidate = `https://bsky.app/profile/${cleanHandle.includes('.') ? cleanHandle : `${cleanHandle}.bsky.social`}`
+    } else {
+      candidate = `https://${cleanHandle}`
+    }
+  } else if (!schemeMatch) {
+    candidate = `https://${candidate}`
+  }
 
   let parsed
   try {
@@ -519,16 +601,18 @@ export function normalizeProfileLinks(rawProfiles = []) {
       typeof entry === 'string'
         ? entry
         : entry && typeof entry === 'object'
-          ? entry.url
+          ? entry.url || entry.username || ''
           : ''
     const customLabel =
       entry && typeof entry === 'object' ? entry.label || '' : ''
+    const platformHint =
+      entry && typeof entry === 'object' ? entry.platform || '' : ''
 
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
       continue
     }
 
-    const classified = classifyProfileUrl(rawUrl, customLabel)
+    const classified = classifyProfileUrl(rawUrl, customLabel, platformHint)
     if (!classified) {
       invalidUrls.push(rawUrl.trim())
       continue
@@ -723,22 +807,81 @@ export function composeReviewInviteMessage({
   }
 }
 
+export function parseRecipientNames(rawInput = '') {
+  if (Array.isArray(rawInput)) {
+    return rawInput.map((s) => String(s || '').trim()).filter(Boolean)
+  }
+  return String(rawInput || '')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+export function composeBatchReviewInviteMessages({
+  names = [],
+  serviceOffered = '',
+  projectTitle = '',
+  targetType = '',
+  inviteUrl = '',
+  senderName = 'Samuel John-Ibro',
+  brandName = 'chomkaTECH™',
+  relationship = '',
+} = {}) {
+  const parsedNames = parseRecipientNames(names)
+  if (parsedNames.length === 0) {
+    return [
+      composeReviewInviteMessage({
+        recipientName: '',
+        serviceOffered,
+        projectTitle,
+        targetType,
+        inviteUrl,
+        senderName,
+        brandName,
+        relationship,
+      }),
+    ]
+  }
+
+  return parsedNames.map((name) =>
+    composeReviewInviteMessage({
+      recipientName: name,
+      serviceOffered,
+      projectTitle,
+      targetType,
+      inviteUrl,
+      senderName,
+      brandName,
+      relationship,
+    })
+  )
+}
+
 export function composeProjectShareMessage({
   projectTitle = '',
   projectUrl = '',
   reviewUrl = '',
   portfolioProjectUrl = '',
   senderName = 'Samuel John-Ibro',
+  recipientName = '',
 } = {}) {
   const title = String(projectTitle || '').trim() || 'this project'
   const cleanReviewUrl = String(reviewUrl || '').trim()
   const cleanDirectUrl = String(projectUrl || portfolioProjectUrl || '').trim()
+  const cleanName = String(recipientName || '').trim()
+  const firstName = cleanName ? cleanName.split(/\s+/)[0] : ''
+  const greeting = firstName ? `Hi ${firstName},` : 'Hello,'
 
-  const welcomeHeadline = `Welcome! Share your review for ${title}`
-  const welcomeText = `Thank you for checking out ${title} by ${senderName}. If you've used it or worked on it, please take a moment to rate it and leave a review — no login required.`
+  const welcomeHeadline = firstName
+    ? `Welcome ${firstName}! Share your review for ${title}`
+    : `Welcome! Share your review for ${title}`
+
+  const welcomeText = firstName
+    ? `Hi ${firstName}, thank you for your work and collaboration on ${title} with ${senderName}. Please take a quick minute to rate it and leave your review — no login required.`
+    : `Thank you for checking out ${title} by ${senderName}. If you've used it or worked on it, please take a moment to rate it and leave a review — no login required.`
 
   const lines = [
-    `Welcome! You're invited to rate and review "${title}" by ${senderName}.`,
+    `${greeting} You're warmly invited to rate and share your review for "${title}" by ${senderName}.`,
     '',
     `Leave your rating & review here (no login required):`,
     cleanReviewUrl,
@@ -748,15 +891,57 @@ export function composeProjectShareMessage({
     lines.push('', `View ${title} directly:`, cleanDirectUrl)
   }
 
+  lines.push('', `Thank you for your feedback!`, `— ${senderName}`)
+
   const shareMessage = lines.join('\n')
-  const subject = `Share your review for ${title} — ${senderName}`
+  const subject = firstName
+    ? `${firstName}, share your review for ${title} — ${senderName}`
+    : `Share your review for ${title} — ${senderName}`
 
   return {
+    recipientName: cleanName,
+    firstName,
     welcomeHeadline,
     welcomeText,
     subject,
     shareMessage,
+    reviewUrl: cleanReviewUrl,
+    directUrl: cleanDirectUrl,
   }
+}
+
+export function composeBatchProjectShareMessages({
+  names = [],
+  projectTitle = '',
+  projectUrl = '',
+  reviewUrl = '',
+  portfolioProjectUrl = '',
+  senderName = 'Samuel John-Ibro',
+} = {}) {
+  const parsedNames = parseRecipientNames(names)
+  if (parsedNames.length === 0) {
+    return [
+      composeProjectShareMessage({
+        projectTitle,
+        projectUrl,
+        reviewUrl,
+        portfolioProjectUrl,
+        senderName,
+        recipientName: '',
+      }),
+    ]
+  }
+
+  return parsedNames.map((name) =>
+    composeProjectShareMessage({
+      projectTitle,
+      projectUrl,
+      reviewUrl,
+      portfolioProjectUrl,
+      senderName,
+      recipientName: name,
+    })
+  )
 }
 
 export function formatMailtoUrl({ email = '', subject = '', body = '' } = {}) {

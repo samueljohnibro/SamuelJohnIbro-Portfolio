@@ -1,10 +1,387 @@
 import { useMemo, useRef, useState } from 'react'
 import { isProjectLive } from '../data/defaultPortfolio.js'
-import { formatReviewDate, getReviewerInitials } from '../data/reviewsMeta.js'
+import {
+  buildProjectDirectUrl,
+  buildProjectReviewUrl,
+  composeBatchProjectShareMessages,
+  formatMailtoUrl,
+  formatReviewDate,
+  formatWhatsappUrl,
+  getReviewerInitials,
+} from '../data/reviewsMeta.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { ProjectLogo } from './ProjectLogo.jsx'
 import { ProjectSitePreview } from './ProjectPreview.jsx'
 import { StarDisplay } from './StarRating.jsx'
+
+function ProjectShareModal({ project, onClose, onReviewProject }) {
+  const [namesInput, setNamesInput] = useState('')
+  const [activeTab, setActiveTab] = useState('0')
+  const [toastMsg, setToastMsg] = useState('')
+  const modalRef = useRef(null)
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const reviewUrl = buildProjectReviewUrl(origin, project.id)
+  const directUrl = project.liveUrl || buildProjectDirectUrl(origin, project.id)
+
+  const messages = useMemo(() => {
+    return composeBatchProjectShareMessages({
+      names: namesInput,
+      projectTitle: project.title,
+      projectUrl: directUrl,
+      reviewUrl,
+      portfolioProjectUrl: buildProjectDirectUrl(origin, project.id),
+      senderName: 'Samuel John-Ibro',
+    })
+  }, [namesInput, project.title, directUrl, reviewUrl, origin, project.id])
+
+  const copyWithFeedback = (text, label = 'Copied to clipboard!') => {
+    if (!text) return
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setToastMsg(label)
+        setTimeout(() => setToastMsg(''), 2600)
+      })
+      .catch(() => {})
+  }
+
+  const copyAllMessages = () => {
+    const combined = messages
+      .map((m, i) => {
+        const recipient = m.recipientName || `Recipient ${i + 1}`
+        return `=== For ${recipient} ===\n${m.shareMessage}`
+      })
+      .join('\n\n' + '='.repeat(32) + '\n\n')
+    copyWithFeedback(
+      combined,
+      `Copied all ${messages.length} personalized messages!`
+    )
+  }
+
+  const selectedIndex =
+    activeTab === 'all'
+      ? 0
+      : Math.min(Number(activeTab) || 0, messages.length - 1)
+  const currentMsg = messages[selectedIndex] || messages[0]
+
+  return (
+    <div
+      className="modal-backdrop review-modal-backdrop is-open"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        className="modal-container review-modal project-share-modal"
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <span className="modal-kicker">PROJECT REVIEW INVITATION</span>
+            <h3 id="share-modal-title">Share {project.title} for Reviews</h3>
+          </div>
+          <button
+            type="button"
+            className="modal-close"
+            onClick={onClose}
+            aria-label="Close share dialog"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body review-modal-body project-share-modal-body">
+          <div className="review-project-welcome-banner">
+            <strong>Welcome! Share your review for {project.title}</strong>
+            <span>
+              Invite clients, peers, or collaborators you worked with to share their review for <strong>{project.title}</strong>. Each person gets a personalized message with a direct link straight to this project&apos;s review section — no login required.
+            </span>
+            <div className="review-welcome-project-links">
+              {project.liveUrl && (
+                <a
+                  href={project.liveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="review-welcome-project-link"
+                >
+                  Open live project ↗
+                </a>
+              )}
+              <span className="project-status status-live">{project.status}</span>
+            </div>
+          </div>
+
+          <div className="project-share-field">
+            <label
+              className="project-share-label"
+              htmlFor="project-share-collaborators-input"
+            >
+              <span>Clients / Collaborators You Worked With (Names)</span>
+              <span className="project-share-hint-inline">
+                Enter names (separated by commas or new lines). A personalized welcoming message will be generated for each!
+              </span>
+            </label>
+            <textarea
+              id="project-share-collaborators-input"
+              className="review-textarea project-share-textarea"
+              rows={2}
+              value={namesInput}
+              onChange={(e) => {
+                setNamesInput(e.target.value)
+                setActiveTab('0')
+              }}
+              placeholder="e.g. Alex Vance, Sandra Day, John Doe"
+            />
+          </div>
+
+          {messages.length > 1 && (
+            <div
+              className="project-share-tabs"
+              role="tablist"
+              aria-label="Personalized recipients"
+            >
+              <button
+                type="button"
+                className={`project-share-tab${activeTab === 'all' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('all')}
+              >
+                All Recipients ({messages.length})
+              </button>
+              {messages.map((m, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`project-share-tab${activeTab === String(idx) ? ' is-active' : ''}`}
+                  onClick={() => setActiveTab(String(idx))}
+                >
+                  {m.recipientName || `Recipient ${idx + 1}`}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeTab === 'all' && messages.length > 1 ? (
+            <div className="project-share-all-stack">
+              <div className="project-share-all-toolbar">
+                <span>{messages.length} personalized messages ready to send:</span>
+                <button
+                  type="button"
+                  className="primary-button project-share-btn"
+                  onClick={copyAllMessages}
+                >
+                  Copy All {messages.length} Messages
+                </button>
+              </div>
+
+              <div className="project-share-cards-grid">
+                {messages.map((msg, idx) => (
+                  <div key={idx} className="project-share-card">
+                    <div className="project-share-card-head">
+                      <strong>{msg.recipientName}</strong>
+                      <span className="project-share-card-sub">Personalized message</span>
+                    </div>
+                    <pre className="project-share-code-preview">{msg.shareMessage}</pre>
+                    <div className="project-share-card-actions">
+                      <button
+                        type="button"
+                        className="project-review-action"
+                        onClick={() =>
+                          copyWithFeedback(
+                            msg.shareMessage,
+                            `Copied message for ${msg.recipientName}!`
+                          )
+                        }
+                      >
+                        Copy Message
+                      </button>
+                      <a
+                        href={formatWhatsappUrl({ message: msg.shareMessage })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="project-review-action is-subtle"
+                      >
+                        WhatsApp ↗
+                      </a>
+                      <a
+                        href={formatMailtoUrl({
+                          subject: msg.subject,
+                          body: msg.shareMessage,
+                        })}
+                        className="project-review-action is-subtle"
+                      >
+                        Email ↗
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="project-share-single-view">
+              <div className="project-share-field">
+                <div className="project-share-label">
+                  <span>
+                    {currentMsg.recipientName
+                      ? `Welcoming Message for ${currentMsg.recipientName}`
+                      : 'Welcoming Review Invitation Message'}
+                  </span>
+                  <span className="project-share-hint-inline">
+                    Ready to copy or send straight to your client
+                  </span>
+                </div>
+                <textarea
+                  className="review-textarea project-share-msg-preview"
+                  rows={6}
+                  readOnly
+                  value={currentMsg.shareMessage}
+                />
+              </div>
+
+              <div className="project-share-actions-row">
+                <button
+                  type="button"
+                  className="primary-button project-share-main-btn"
+                  onClick={() =>
+                    copyWithFeedback(
+                      currentMsg.shareMessage,
+                      `Copied welcome message for ${currentMsg.recipientName || project.title}!`
+                    )
+                  }
+                >
+                  Copy Message &amp; Link
+                </button>
+
+                {typeof navigator !== 'undefined' &&
+                  typeof navigator.share === 'function' && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        navigator
+                          .share({
+                            title: currentMsg.subject,
+                            text: currentMsg.shareMessage,
+                            url: currentMsg.reviewUrl,
+                          })
+                          .catch(() => {})
+                      }}
+                    >
+                      Share via Device...
+                    </button>
+                  )}
+
+                <a
+                  href={formatWhatsappUrl({ message: currentMsg.shareMessage })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="secondary-button"
+                >
+                  WhatsApp ↗
+                </a>
+
+                <a
+                  href={formatMailtoUrl({
+                    subject: currentMsg.subject,
+                    body: currentMsg.shareMessage,
+                  })}
+                  className="secondary-button"
+                >
+                  Email ↗
+                </a>
+              </div>
+            </div>
+          )}
+
+          <div className="project-share-links-group">
+            <div className="project-share-field">
+              <label
+                className="project-share-label"
+                htmlFor={`direct-review-link-${project.id}`}
+              >
+                Direct Review Section Link for {project.title}
+              </label>
+              <div className="project-share-link-input-row">
+                <input
+                  id={`direct-review-link-${project.id}`}
+                  type="text"
+                  className="review-input"
+                  readOnly
+                  value={reviewUrl}
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    copyWithFeedback(reviewUrl, 'Copied project review link!')
+                  }
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+
+            <div className="project-share-field">
+              <label
+                className="project-share-label"
+                htmlFor={`direct-project-link-${project.id}`}
+              >
+                Direct Project Page Link
+              </label>
+              <div className="project-share-link-input-row">
+                <input
+                  id={`direct-project-link-${project.id}`}
+                  type="text"
+                  className="review-input"
+                  readOnly
+                  value={directUrl}
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    copyWithFeedback(directUrl, 'Copied direct project link!')
+                  }
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="project-share-bottom-bar">
+            <button
+              type="button"
+              className="project-review-action is-subtle"
+              onClick={() => {
+                onClose()
+                onReviewProject?.(project.id)
+              }}
+            >
+              + Rate &amp; Review This Project Yourself
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onClose}
+            >
+              Done
+            </button>
+          </div>
+
+          {toastMsg && (
+            <div className="project-share-toast" role="status">
+              ✓ {toastMsg}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function ProjectCommentAvatar({ review }) {
   const [failedUrl, setFailedUrl] = useState('')
@@ -44,6 +421,7 @@ export function ProjectsGrid({
   onSelectExperience,
 }) {
   const gridRef = useRef(null)
+  const [shareModalProject, setShareModalProject] = useState(null)
 
   const reviewsGroupedByProject = useMemo(() => {
     const map = {}
@@ -226,6 +604,16 @@ export function ProjectsGrid({
                       >
                         + Review
                       </button>
+
+                      <button
+                        type="button"
+                        className="project-review-action project-review-share-action"
+                        onClick={() => setShareModalProject(project)}
+                        title={`Share review invitation for ${project.title}`}
+                      >
+                        <span aria-hidden="true">↗</span>
+                        <span>Share</span>
+                      </button>
                     </>
                   ) : (
                     <>
@@ -251,6 +639,16 @@ export function ProjectsGrid({
                       >
                         <span aria-hidden="true">☆</span>
                         <span>Rate &amp; review</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="project-review-action is-subtle project-review-share-action"
+                        onClick={() => setShareModalProject(project)}
+                        title={`Share review invitation for ${project.title}`}
+                      >
+                        <span aria-hidden="true">↗</span>
+                        <span>Share</span>
                       </button>
                     </>
                   )}
@@ -371,6 +769,14 @@ export function ProjectsGrid({
           </article>
         )
       })}
+
+      {shareModalProject && (
+        <ProjectShareModal
+          project={shareModalProject}
+          onClose={() => setShareModalProject(null)}
+          onReviewProject={onReviewProject}
+        />
+      )}
     </div>
   )
 }

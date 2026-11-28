@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react'
 import '../../styles/experience.css'
 import {
   formatBreakRange,
@@ -27,8 +28,28 @@ export function ExperienceTimelineItem({
   onOpenMedia,
   isPreviewMode = false,
 }) {
+  const [projectSortMode, setProjectSortMode] = useState('curated')
+  const rawProjects = experience?.projects
+  const sortedProjects = useMemo(() => {
+    if (!Array.isArray(rawProjects)) return []
+    if (projectSortMode === 'alpha') {
+      return [...rawProjects].sort((a, b) =>
+        (a.title || '').localeCompare(b.title || '')
+      )
+    }
+    if (projectSortMode === 'status') {
+      return [...rawProjects].sort((a, b) =>
+        (a.status || '').localeCompare(b.status || '')
+      )
+    }
+    return rawProjects
+  }, [rawProjects, projectSortMode])
+
   if (!experience) return null
 
+  const relatedProjects = Array.isArray(experience.projects)
+    ? experience.projects
+    : []
   const clsMeta = getClassificationMeta(experience.classification)
   const isFuture = clsMeta.isFuture
   const isCurrent = experience.classification === 'current' || experience.isCurrent
@@ -38,7 +59,6 @@ export function ExperienceTimelineItem({
   const workModeLabel = getWorkModeLabel(experience.workMode)
   const dateRange = formatExperienceTimelineRange(experience)
   const visibleBreaks = (experience.breaks || []).filter((b) => b && b.visible !== false)
-  const relatedProjects = Array.isArray(experience.projects) ? experience.projects : []
   const responsibilities = Array.isArray(experience.responsibilities)
     ? experience.responsibilities
     : []
@@ -276,11 +296,52 @@ export function ExperienceTimelineItem({
                 </div>
               )}
 
-              {relatedProjects.length > 0 && (
+              {sortedProjects.length > 0 && (
                 <div className="experience-detail-block">
-                  <h4>Related Portfolio Projects</h4>
+                  <div className="experience-projects-head-bar">
+                    <h4>Related Portfolio Projects ({sortedProjects.length})</h4>
+                    {sortedProjects.length > 1 && (
+                      <div
+                        className="experience-projects-sort-pills"
+                        role="radiogroup"
+                        aria-label="Arrange project order"
+                      >
+                        <span className="experience-sort-caption">Order:</span>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={projectSortMode === 'curated'}
+                          className={`experience-sort-pill${projectSortMode === 'curated' ? ' is-active' : ''}`}
+                          onClick={() => setProjectSortMode('curated')}
+                          title="Arranged curated order"
+                        >
+                          Curated
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={projectSortMode === 'alpha'}
+                          className={`experience-sort-pill${projectSortMode === 'alpha' ? ' is-active' : ''}`}
+                          onClick={() => setProjectSortMode('alpha')}
+                          title="Alphabetical A–Z"
+                        >
+                          A–Z
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={projectSortMode === 'status'}
+                          className={`experience-sort-pill${projectSortMode === 'status' ? ' is-active' : ''}`}
+                          onClick={() => setProjectSortMode('status')}
+                          title="By project status"
+                        >
+                          Status
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <div className="experience-projects-grid">
-                    {relatedProjects.map((rel) => (
+                    {sortedProjects.map((rel) => (
                       <div key={rel.projectId} className="experience-project-card">
                         <div className="experience-project-head">
                           {rel.logoSrc && (

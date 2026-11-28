@@ -517,6 +517,17 @@ export function ExperienceAdminPanel({
     }
   }
 
+  const handleMoveLinkedProject = (index, delta) => {
+    const target = index + delta
+    if (target < 0 || target >= form.projects.length) return
+    setForm((f) => {
+      const next = [...f.projects]
+      const [moved] = next.splice(index, 1)
+      next.splice(target, 0, moved)
+      return { ...f, projects: next }
+    })
+  }
+
   const handleRestoreRevision = async (rev) => {
     if (!form.id || !rev?.id) return
     if (
@@ -1505,10 +1516,12 @@ export function ExperienceAdminPanel({
                   {/* Bidirectional Project Relationships */}
                   <div className="admin-item-card">
                     <div className="admin-item-head">
-                      <strong>Linked Portfolio Projects ({form.projects.length})</strong>
-                      <span className="admin-item-index">
-                        Displays reciprocally on both Experience &amp; Project cards
-                      </span>
+                      <div>
+                        <strong>Linked Portfolio Projects ({form.projects.length})</strong>
+                        <span className="admin-item-index" style={{ display: 'block', marginTop: 3 }}>
+                          Arrangeable order — move projects up/down to configure the exact order viewed on the timeline.
+                        </span>
+                      </div>
                     </div>
 
                     {(draft.projects || []).length === 0 ? (
@@ -1516,19 +1529,107 @@ export function ExperienceAdminPanel({
                         No projects found in draft. Add projects under the Projects tab first.
                       </p>
                     ) : (
-                      <div className="admin-stack" style={{ gap: 10 }}>
-                        {draft.projects.map((proj) => {
-                          const linked = form.projects.find(
-                            (p) => p.projectId === proj.id
-                          )
+                      <div className="admin-stack" style={{ gap: 14 }}>
+                        {form.projects.length > 0 && (
+                          <div className="admin-stack" style={{ gap: 8 }}>
+                            <span className="admin-field-hint" style={{ fontWeight: 600, color: '#f6e3b3' }}>
+                              Arranged Project Order (Viewed Top-to-Bottom):
+                            </span>
+                            {form.projects.map((rel, idx) => {
+                              const proj = (draft.projects || []).find((p) => p.id === rel.projectId)
+                              return (
+                                <div key={rel.projectId} className="admin-exp-project-reorder-card">
+                                  <div className="admin-exp-project-order-controls">
+                                    <span className="admin-item-index" style={{ minWidth: 26, textAlign: 'center' }}>
+                                      #{idx + 1}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="admin-btn admin-btn-sm"
+                                      disabled={idx === 0}
+                                      onClick={() => handleMoveLinkedProject(idx, -1)}
+                                      title="Move earlier in view order"
+                                    >
+                                      ↑
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-btn admin-btn-sm"
+                                      disabled={idx === form.projects.length - 1}
+                                      onClick={() => handleMoveLinkedProject(idx, 1)}
+                                      title="Move later in view order"
+                                    >
+                                      ↓
+                                    </button>
+                                  </div>
+
+                                  <div className="admin-exp-project-info" style={{ minWidth: 160 }}>
+                                    <strong>{proj?.title || rel.projectId}</strong>
+                                    {proj?.status && (
+                                      <span className="admin-field-hint" style={{ marginLeft: 6 }}>
+                                        ({proj.status})
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <input
+                                    className="admin-input"
+                                    style={{ flex: 1, minWidth: 200 }}
+                                    value={rel.roleNote || ''}
+                                    placeholder="Role on project (e.g. Lead Engineer & Architect)"
+                                    onChange={(e) =>
+                                      setForm((f) => ({
+                                        ...f,
+                                        projects: f.projects.map((p, pIdx) =>
+                                          pIdx === idx
+                                            ? { ...p, roleNote: e.target.value }
+                                            : p
+                                        ),
+                                      }))
+                                    }
+                                  />
+
+                                  <button
+                                    type="button"
+                                    className="admin-btn admin-btn-sm admin-btn-danger"
+                                    onClick={() =>
+                                      setForm((f) => ({
+                                        ...f,
+                                        projects: f.projects.filter((_, pIdx) => pIdx !== idx),
+                                      }))
+                                    }
+                                    title="Unlink project from this experience"
+                                  >
+                                    ✕ Unlink
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+
+                        {(() => {
+                          const linkedSet = new Set(form.projects.map((p) => p.projectId))
+                          const available = (draft.projects || []).filter((p) => !linkedSet.has(p.id))
+                          if (available.length === 0) {
+                            return (
+                              <p className="admin-field-hint">
+                                All {draft.projects.length} portfolio projects are currently linked. Use the ↑ and ↓ arrows above to arrange their order.
+                              </p>
+                            )
+                          }
                           return (
-                            <div key={proj.id} className="admin-exp-project-link-row">
-                              <label className="admin-switch-row" style={{ minWidth: 210 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(linked)}
-                                  onChange={(e) => {
-                                    if (e.target.checked) {
+                            <div className="admin-stack" style={{ gap: 8, marginTop: 4, paddingTop: 10, borderTop: '1px solid rgba(163,163,163,0.12)' }}>
+                              <span className="admin-field-hint">
+                                Add more projects to this experience:
+                              </span>
+                              <div className="admin-media-buttons" style={{ gap: 6 }}>
+                                {available.map((proj) => (
+                                  <button
+                                    key={proj.id}
+                                    type="button"
+                                    className="admin-btn admin-btn-sm"
+                                    onClick={() =>
                                       setForm((f) => ({
                                         ...f,
                                         projects: [
@@ -1536,41 +1637,15 @@ export function ExperienceAdminPanel({
                                           { projectId: proj.id, roleNote: '' },
                                         ],
                                       }))
-                                    } else {
-                                      setForm((f) => ({
-                                        ...f,
-                                        projects: f.projects.filter(
-                                          (p) => p.projectId !== proj.id
-                                        ),
-                                      }))
                                     }
-                                  }}
-                                />
-                                <span>
-                                  <strong>{proj.title}</strong> ({proj.status})
-                                </span>
-                              </label>
-
-                              {linked && (
-                                <input
-                                  className="admin-input"
-                                  value={linked.roleNote || ''}
-                                  placeholder="Role note on this project (e.g. Lead Engineer)"
-                                  onChange={(e) =>
-                                    setForm((f) => ({
-                                      ...f,
-                                      projects: f.projects.map((p) =>
-                                        p.projectId === proj.id
-                                          ? { ...p, roleNote: e.target.value }
-                                          : p
-                                      ),
-                                    }))
-                                  }
-                                />
-                              )}
+                                  >
+                                    + Link {proj.title} ({proj.status})
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           )
-                        })}
+                        })()}
                       </div>
                     )}
                   </div>
