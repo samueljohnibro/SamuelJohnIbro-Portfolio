@@ -341,6 +341,28 @@ export function resolveSeoMetadata(
   }
 }
 
+// Messenger-style link unfurlers (WhatsApp, Telegram, ...) render a small square
+// thumbnail, so they get the square favicon/portrait image. Everything else
+// (LinkedIn, X, Facebook, Slack, Discord, ...) keeps the large business card.
+const ICON_PREVIEW_BOT_RE =
+  /WhatsApp|TelegramBot|Telegram|Viber|Signal|SkypeUriPreview/i
+
+export function isIconPreviewBot(userAgent = '') {
+  return ICON_PREVIEW_BOT_RE.test(String(userAgent || ''))
+}
+
+export function applyIconPreviewVariant(meta, origin = DEFAULT_CANONICAL_ORIGIN) {
+  return {
+    ...meta,
+    ogImageUrl: `${origin}/favicon.png`,
+    ogImageType: 'image/png',
+    ogImageWidth: '512',
+    ogImageHeight: '512',
+    ogImageAlt: `${meta.brandName} (${meta.fullName})`,
+    twitterCard: 'summary',
+  }
+}
+
 export function buildOembedPayload(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,

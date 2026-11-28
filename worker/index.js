@@ -30,7 +30,9 @@ import {
   normalizeProfileLinks,
 } from '../src/data/reviewsMeta.js'
 import {
+  applyIconPreviewVariant,
   buildJsonLdGraph,
+  isIconPreviewBot,
   buildLlmsTxt,
   buildOembedPayload,
   buildRobotsTxt,
@@ -87,8 +89,11 @@ function isMissingSchemaError(error) {
   return /no such table|no such column/i.test(msg)
 }
 
+const ICON_PREVIEW_CACHE_PATH = '/__preview-icon'
+
 const PUBLIC_EDGE_CACHE_PATHS = [
   '/',
+  ICON_PREVIEW_CACHE_PATH,
   '/robots.txt',
   '/sitemap.xml',
   '/llms.txt',
@@ -4372,7 +4377,7 @@ async function renderAdminShellResponse(env, url) {
   })
 }
 
-async function renderPortfolioSsrResponse(request, env, url) {
+async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
   const shellRes = await fetchAppHtmlShell(env, url)
   if (!shellRes) {
     return new Response('Assets binding not configured.', { status: 404 })
@@ -4408,7 +4413,11 @@ async function renderPortfolioSsrResponse(request, env, url) {
       }
 
   const origin = resolveCanonicalOrigin(data, request.url, env)
-  const seoMeta = resolveSeoMetadata(data, origin, env)
+  const baseSeoMeta = resolveSeoMetadata(data, origin, env)
+  const seoMeta =
+    variant === 'icon'
+      ? applyIconPreviewVariant(baseSeoMeta, origin)
+      : baseSeoMeta
   const jsonLd = buildJsonLdGraph(
     data,
     origin,
@@ -4637,6 +4646,7 @@ async function renderPortfolioSsrResponse(request, env, url) {
       'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
+    Vary: 'User-Agent',
   }
   if (updatedAt && !Number.isNaN(Date.parse(updatedAt))) {
     headers['Last-Modified'] = new Date(updatedAt).toUTCString()
@@ -4839,8 +4849,16 @@ export default {
 
       if (url.pathname === '/') {
         try {
-          return await cachedPublicResponse(request, '/', ctx, () =>
-            renderPortfolioSsrResponse(request, env, url)
+          const previewVariant = isIconPreviewBot(
+            request.headers.get('User-Agent') || ''
+          )
+            ? 'icon'
+            : 'card'
+          return await cachedPublicResponse(
+            request,
+            previewVariant === 'icon' ? ICON_PREVIEW_CACHE_PATH : '/',
+            ctx,
+            () => renderPortfolioSsrResponse(request, env, url, previewVariant)
           )
         } catch (error) {
           console.error(
