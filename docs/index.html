@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <!-- Canonical: point search engines to the real site -->
+  <!-- Canonical: point search engines to the real portfolio -->
   <link rel="canonical" href="https://sji.sjip.workers.dev/" />
 
   <!-- Primary meta -->
@@ -12,7 +12,7 @@
   <meta name="description" content="Samuel Silachomka John-Ibro is a Software Engineer and founder of chomkaTECH™, focused on building practical software, cloud systems, AI-driven solutions, and quality engineering." />
   <meta name="robots" content="index, follow" />
 
-  <!-- Open Graph (LinkedIn, Facebook, Slack, Discord, …) -->
+  <!-- Open Graph — LinkedIn, Facebook, Slack, Discord … -->
   <meta property="og:type" content="profile" />
   <meta property="og:url" content="https://samueljohnibro.github.io/SamuelJohnIbro-Portfolio/" />
   <meta name="title" property="og:title" content="Samuel John-Ibro — Software Engineer &amp; Founder of chomkaTECH™" />
@@ -22,7 +22,7 @@
   <meta property="og:image:type" content="image/jpeg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer &amp; Founder of chomkaTECH™" />
+  <meta property="og:image:alt" content="Samuel John-Ibro — Software Engineer &amp; Founder of chomkaTECH™" />
   <meta property="og:site_name" content="Samuel John-Ibro" />
   <meta property="og:locale" content="en_US" />
   <meta property="profile:first_name" content="Samuel" />
@@ -36,16 +36,90 @@
   <meta name="twitter:image" content="https://samueljohnibro.github.io/SamuelJohnIbro-Portfolio/og-image.jpg" />
   <meta name="twitter:image:alt" content="Samuel John-Ibro — Software Engineer &amp; Founder of chomkaTECH™" />
 
-  <!-- Instant redirect — humans never see this page -->
-  <meta http-equiv="refresh" content="0;url=https://sji.sjip.workers.dev/" />
   <style>
-    body { margin: 0; background: #0a0a0a; color: #fff; font-family: system-ui, sans-serif;
-           display: flex; align-items: center; justify-content: center; min-height: 100vh; }
-    a { color: #60a5fa; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { height: 100%; }
+    body {
+      min-height: 100%;
+      background: #09090b;
+      color: #fafafa;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem 1.5rem;
+      text-align: center;
+    }
+    .card {
+      max-width: 520px;
+      width: 100%;
+    }
+    .avatar {
+      width: 80px;
+      height: 80px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid #27272a;
+      margin-bottom: 1.25rem;
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      margin-bottom: 0.5rem;
+    }
+    .role {
+      font-size: 0.95rem;
+      color: #a1a1aa;
+      margin-bottom: 1.5rem;
+      line-height: 1.5;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: #fafafa;
+      color: #09090b;
+      font-weight: 600;
+      font-size: 0.95rem;
+      padding: 0.75rem 1.75rem;
+      border-radius: 9999px;
+      text-decoration: none;
+      transition: opacity .15s;
+    }
+    .cta:hover { opacity: 0.85; }
+    .cta svg { flex-shrink: 0; }
+    footer {
+      margin-top: 2.5rem;
+      font-size: 0.75rem;
+      color: #52525b;
+    }
   </style>
 </head>
 <body>
-  <p>Redirecting… <a href="https://sji.sjip.workers.dev/">click here if not redirected</a></p>
-  <script>window.location.replace('https://sji.sjip.workers.dev/')</script>
+  <div class="card">
+    <img
+      class="avatar"
+      src="https://sji.sjip.workers.dev/assets/samuel-profile.webp"
+      alt="Samuel John-Ibro"
+      onerror="this.style.display='none'"
+    />
+    <h1>Samuel John-Ibro</h1>
+    <p class="role">
+      Software Engineer &amp; Founder of chomkaTECH™<br />
+      <span style="color:#71717a">Building practical software, cloud systems &amp; AI-driven solutions.</span>
+    </p>
+    <a class="cta" href="https://sji.sjip.workers.dev/">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+        <polyline points="15 3 21 3 21 9"/>
+        <line x1="10" y1="14" x2="21" y2="3"/>
+      </svg>
+      View Full Portfolio
+    </a>
+    <footer>sji.sjip.workers.dev</footer>
+  </div>
 </body>
 </html>
