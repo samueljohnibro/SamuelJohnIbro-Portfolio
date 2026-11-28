@@ -496,7 +496,6 @@ export function PortfolioPage({
 
   useEffect(() => {
     if (
-      isNavOpen ||
       expandedProject ||
       expandedCredential ||
       reviewModalState.open
@@ -515,6 +514,12 @@ export function PortfolioPage({
       }
     }
 
+    const handlePointerDown = (event) => {
+      if (isNavOpen && !event.target.closest?.('.navbar')) {
+        setIsNavOpen(false)
+      }
+    }
+
     const handleResize = () => {
       if (window.innerWidth > 980) {
         setIsNavOpen(false)
@@ -522,11 +527,13 @@ export function PortfolioPage({
     }
 
     window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('resize', handleResize)
 
     return () => {
       document.body.style.overflow = ''
       window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('pointerdown', handlePointerDown)
       window.removeEventListener('resize', handleResize)
     }
   }, [
@@ -580,6 +587,53 @@ export function PortfolioPage({
     () => (portfolio.site?.navLinks || []).filter((link) => link.visible !== false),
     [portfolio.site?.navLinks]
   )
+
+  // Scroll-spy: highlight the nav item for the section currently in view.
+  const [activeNavHref, setActiveNavHref] = useState('')
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+
+    const ids = visibleNavLinks
+      .map((link) => String(link.href || '').replace(/^#/, ''))
+      .filter(Boolean)
+    let frame = null
+
+    const update = () => {
+      frame = null
+      const threshold = 160
+      let bestId = ''
+      let bestTop = -Infinity
+      for (const id of ids) {
+        const el = document.getElementById(id)
+        if (!el) continue
+        const top = el.getBoundingClientRect().top
+        if (top <= threshold && top > bestTop) {
+          bestTop = top
+          bestId = id
+        }
+      }
+      const atBottom =
+        window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 4
+      if (atBottom && ids.length > 0 && document.getElementById(ids[ids.length - 1])) {
+        bestId = ids[ids.length - 1]
+      }
+      setActiveNavHref(bestId ? `#${bestId}` : '')
+    }
+
+    const onScroll = () => {
+      if (frame === null) frame = window.requestAnimationFrame(update)
+    }
+
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [visibleNavLinks])
 
   const visibleSkills = useMemo(
     () => (portfolio.skills || []).filter((item) => item.visible !== false),
@@ -672,7 +726,12 @@ export function PortfolioPage({
             height="28"
             decoding="async"
           />
-          <span>{brandName}</span>
+          <span className="brand-text">
+            <span className="brand-name">{brandName}</span>
+            {organizationName && (
+              <span className="brand-sub">{organizationName}</span>
+            )}
+          </span>
         </a>
 
         <button
@@ -694,16 +753,32 @@ export function PortfolioPage({
           aria-label="Primary navigation"
           className={`nav-links ${isNavOpen ? 'nav-links-open' : ''}`}
         >
-          {visibleNavLinks.map((link) => (
-            <a
-              key={link.id}
-              href={link.href}
-              onClick={() => setIsNavOpen(false)}
-            >
-              {link.label}
-            </a>
-          ))}
+          {visibleNavLinks.map((link) => {
+            const isActive = activeNavHref === link.href
+            return (
+              <a
+                key={link.id}
+                href={link.href}
+                className={isActive ? 'is-active' : undefined}
+                aria-current={isActive ? 'location' : undefined}
+                onClick={() => setIsNavOpen(false)}
+              >
+                {link.label}
+              </a>
+            )
+          })}
         </nav>
+
+        <a
+          href="#contact"
+          className="nav-cta"
+          onClick={() => setIsNavOpen(false)}
+        >
+          <span>Let&rsquo;s talk</span>
+          <span className="nav-cta-icon" aria-hidden="true">
+            →
+          </span>
+        </a>
       </header>
 
       <main id="main-content">
