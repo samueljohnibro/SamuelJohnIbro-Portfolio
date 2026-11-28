@@ -6,6 +6,11 @@ export const MAX_REVIEWER_NAME_LENGTH = 80
 export const MAX_REVIEWER_ROLE_LENGTH = 100
 export const MAX_RELATIONSHIP_LENGTH = 40
 export const MAX_PROFILE_URL_LENGTH = 300
+export const MAX_INVITE_RECIPIENT_NAME_LENGTH = 80
+export const MAX_INVITE_EMAIL_LENGTH = 160
+export const MAX_INVITE_PHONE_LENGTH = 40
+export const MAX_INVITE_SERVICE_LENGTH = 220
+export const MAX_INVITE_MESSAGE_LENGTH = 2000
 
 export const RATING_LABELS = {
   1: 'Needs work',
@@ -621,4 +626,158 @@ export function formatReviewDate(isoDate) {
   } catch {
     return isoDate.slice(0, 10)
   }
+}
+
+export function buildInviteUrl(origin = '', code = '', targetId = '') {
+  const base = String(origin || '').replace(/\/+$/, '')
+  const params = new URLSearchParams()
+  if (code) params.set('invite', String(code).trim())
+  if (targetId && targetId !== 'overall') {
+    params.set('reviewTarget', String(targetId).trim())
+  }
+  const query = params.toString()
+  return `${base}/?${query}#reviews`
+}
+
+export function buildProjectReviewUrl(origin = '', projectId = '') {
+  const base = String(origin || '').replace(/\/+$/, '')
+  const params = new URLSearchParams()
+  if (projectId) params.set('reviewTarget', String(projectId).trim())
+  return `${base}/?${params.toString()}#reviews`
+}
+
+export function buildProjectDirectUrl(origin = '', projectId = '') {
+  const base = String(origin || '').replace(/\/+$/, '')
+  return projectId ? `${base}/#project-${encodeURIComponent(projectId)}` : `${base}/#projects`
+}
+
+export function normalizePhoneForLinks(phone = '') {
+  const raw = String(phone || '').trim()
+  if (!raw) return { whatsappDigits: '', tel: '' }
+  const hasPlus = raw.startsWith('+')
+  const digits = raw.replace(/\D+/g, '')
+  if (!digits) return { whatsappDigits: '', tel: '' }
+  return {
+    whatsappDigits: digits,
+    tel: hasPlus ? `+${digits}` : digits,
+  }
+}
+
+export function composeReviewInviteMessage({
+  recipientName = '',
+  serviceOffered = '',
+  projectTitle = '',
+  targetType = '',
+  inviteUrl = '',
+  senderName = 'Samuel John-Ibro',
+  brandName = 'chomkaTECH™',
+  relationship = '',
+} = {}) {
+  const cleanName = String(recipientName || '').trim()
+  const firstName = cleanName ? cleanName.split(/\s+/)[0] : ''
+  const greeting = firstName ? `Hi ${firstName},` : 'Hello,'
+  const cleanService = String(serviceOffered || '').trim()
+  const cleanProject = String(projectTitle || '').trim()
+  const isProject = targetType === 'project' && Boolean(cleanProject)
+
+  let workContext = 'our recent collaboration together'
+  if (cleanService && isProject) {
+    workContext = `${cleanService} on ${cleanProject}`
+  } else if (cleanService) {
+    workContext = cleanService
+  } else if (isProject) {
+    workContext = `${cleanProject}`
+  } else if (relationship) {
+    workContext = `working together (${relationship})`
+  }
+
+  const subjectTarget = cleanService || (isProject ? cleanProject : 'our work together')
+  const subject = `Quick request: Rate & review ${subjectTarget} — ${senderName}`
+
+  const linkLine = inviteUrl || '[Invite link will appear here]'
+
+  const emailBody = [
+    greeting,
+    '',
+    `Thank you again for trusting me with ${workContext}. It was a genuine pleasure working with you.`,
+    '',
+    `If you have a quick minute, could you please rate your experience (1–5 stars) and share a short review of ${cleanService ? 'the service I provided' : isProject ? cleanProject : 'our work together'}? Your feedback helps future clients and collaborators understand what it is like to work with ${brandName}.`,
+    '',
+    `Use your verified 1-click review link below (no account or login required — your verified badge is applied automatically):`,
+    linkLine,
+    '',
+    `Warm regards,`,
+    `${senderName} · ${brandName}`,
+  ].join('\n')
+
+  const shortMessage = [
+    `${greeting} Thank you again for working with me on ${workContext}!`,
+    `If you have a minute, please rate & leave a quick review via your verified link (no login needed): ${linkLine}`,
+    `— ${senderName}`,
+  ].join('\n\n')
+
+  return {
+    subject,
+    emailBody,
+    shortMessage,
+  }
+}
+
+export function composeProjectShareMessage({
+  projectTitle = '',
+  projectUrl = '',
+  reviewUrl = '',
+  portfolioProjectUrl = '',
+  senderName = 'Samuel John-Ibro',
+} = {}) {
+  const title = String(projectTitle || '').trim() || 'this project'
+  const cleanReviewUrl = String(reviewUrl || '').trim()
+  const cleanDirectUrl = String(projectUrl || portfolioProjectUrl || '').trim()
+
+  const welcomeHeadline = `Welcome! Share your review for ${title}`
+  const welcomeText = `Thank you for checking out ${title} by ${senderName}. If you've used it or worked on it, please take a moment to rate it and leave a review — no login required.`
+
+  const lines = [
+    `Welcome! You're invited to rate and review "${title}" by ${senderName}.`,
+    '',
+    `Leave your rating & review here (no login required):`,
+    cleanReviewUrl,
+  ]
+
+  if (cleanDirectUrl && cleanDirectUrl !== cleanReviewUrl) {
+    lines.push('', `View ${title} directly:`, cleanDirectUrl)
+  }
+
+  const shareMessage = lines.join('\n')
+  const subject = `Share your review for ${title} — ${senderName}`
+
+  return {
+    welcomeHeadline,
+    welcomeText,
+    subject,
+    shareMessage,
+  }
+}
+
+export function formatMailtoUrl({ email = '', subject = '', body = '' } = {}) {
+  const to = encodeURIComponent(String(email || '').trim())
+  const params = new URLSearchParams()
+  if (subject) params.set('subject', subject)
+  if (body) params.set('body', body)
+  return `mailto:${to}?${params.toString()}`
+}
+
+export function formatWhatsappUrl({ phone = '', message = '' } = {}) {
+  const { whatsappDigits } = normalizePhoneForLinks(phone)
+  const textParam = encodeURIComponent(String(message || ''))
+  if (whatsappDigits) {
+    return `https://wa.me/${whatsappDigits}?text=${textParam}`
+  }
+  return `https://wa.me/?text=${textParam}`
+}
+
+export function formatSmsUrl({ phone = '', message = '' } = {}) {
+  const { tel } = normalizePhoneForLinks(phone)
+  const encodedBody = encodeURIComponent(String(message || ''))
+  return tel ? `sms:${tel}?body=${encodedBody}` : `sms:?body=${encodedBody}`
 }

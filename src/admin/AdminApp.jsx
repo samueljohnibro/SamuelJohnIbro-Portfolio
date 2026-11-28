@@ -15,6 +15,17 @@ import {
   collectDynamicKeywords,
   resolveCanonicalOrigin,
 } from '../seo/portfolioSeo.js'
+import {
+  buildInviteUrl,
+  buildProjectDirectUrl,
+  buildProjectReviewUrl,
+  composeProjectShareMessage,
+  composeReviewInviteMessage,
+  formatMailtoUrl,
+  formatSmsUrl,
+  formatWhatsappUrl,
+} from '../data/reviewsMeta.js'
+import { ExperienceAdminPanel } from './ExperienceAdminPanel.jsx'
 import { MediaField } from './MediaField.jsx'
 import { ReviewsAdminPanel } from './ReviewsAdminPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
@@ -25,6 +36,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'hero', label: 'Hero & Brand' },
   { id: 'about', label: 'About' },
+  { id: 'experience', label: 'Experience' },
   { id: 'projects', label: 'Projects' },
   { id: 'skills', label: 'Skills' },
   { id: 'training', label: 'Training' },
@@ -272,6 +284,19 @@ export default function AdminApp() {
     counts: { total: 0, approved: 0, pending: 0, hidden: 0 },
     settings: { moderationMode: 'auto', publicSubmissionsEnabled: true },
     invites: [],
+    emailConfigured: false,
+  })
+  const [shareProjectModal, setShareProjectModal] = useState(null)
+  const [experiencesState, setExperiencesState] = useState({
+    experiences: [],
+    counts: {
+      total: 0,
+      published: 0,
+      draft: 0,
+      archived: 0,
+      planned: 0,
+      trash: 0,
+    },
   })
   const [isSaving, setIsSaving] = useState(false)
   const [vaultUploading, setVaultUploading] = useState(false)
@@ -322,6 +347,122 @@ export default function AdminApp() {
           publicSubmissionsEnabled: true,
         },
         invites: rPayload.invites || [],
+        emailConfigured: Boolean(rPayload.emailConfigured),
+      })
+    }
+  }, [])
+
+  const openShareProjectModal = useCallback(
+    (project) => {
+      if (!project) return
+      const origin =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : resolveCanonicalOrigin(draft, '') || 'https://sji.sjip.workers.dev'
+      const reviewUrl = buildProjectReviewUrl(origin, project.id)
+      const directUrl =
+        project.liveUrl || buildProjectDirectUrl(origin, project.id)
+      const composed = composeProjectShareMessage({
+        projectTitle: project.title,
+        projectUrl: project.liveUrl || '',
+        reviewUrl,
+        portfolioProjectUrl: buildProjectDirectUrl(origin, project.id),
+      })
+      setShareProjectModal({
+        project,
+        mode: 'public',
+        reviewUrl,
+        directUrl,
+        subject: composed.subject,
+        messageDraft: composed.shareMessage,
+        recipientName: '',
+        recipientEmail: '',
+        recipientPhone: '',
+        serviceOffered: '',
+        inviteBusy: false,
+        createdInvite: null,
+      })
+    },
+    [draft]
+  )
+
+  const handleCreateProjectInviteFromShare = async (event) => {
+    event.preventDefault()
+    if (!shareProjectModal?.project) return
+    const { project, recipientName, recipientEmail, recipientPhone, serviceOffered } =
+      shareProjectModal
+    setShareProjectModal((prev) => (prev ? { ...prev, inviteBusy: true } : prev))
+    try {
+      const origin =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://sji.sjip.workers.dev'
+      const res = await fetch('/api/admin/reviews/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Verified Client',
+          targetType: 'project',
+          targetId: project.id,
+          maxUses: 1,
+          recipientName: recipientName.trim(),
+          recipientEmail: recipientEmail.trim(),
+          recipientPhone: recipientPhone.trim(),
+          serviceOffered: serviceOffered.trim(),
+          relationship: 'Client',
+        }),
+      })
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(payload.error || 'Could not generate invite.')
+      }
+      await loadAdminReviews()
+      const inv = payload?.invite
+      if (inv) {
+        const inviteUrl = buildInviteUrl(origin, inv.code, project.id)
+        const composed = composeReviewInviteMessage({
+          recipientName: inv.recipientName,
+          serviceOffered: inv.serviceOffered,
+          projectTitle: project.title,
+          targetType: 'project',
+          inviteUrl,
+          relationship: inv.relationship,
+        })
+        setShareProjectModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                inviteBusy: false,
+                createdInvite: inv,
+                reviewUrl: inviteUrl,
+                subject: composed.subject,
+                messageDraft: inv.composedMessage || composed.emailBody,
+              }
+            : prev
+        )
+        navigator.clipboard?.writeText(inv.composedMessage || composed.emailBody).catch(() => {})
+        notify(`Created verified review invite for ${project.title} & copied message.`, 'success')
+      }
+    } catch (err) {
+      setShareProjectModal((prev) => (prev ? { ...prev, inviteBusy: false } : prev))
+      notify(err.message || 'Could not create project invite.', 'error')
+    }
+  }
+
+  const loadAdminExperiences = useCallback(async () => {
+    const res = await fetch('/api/admin/experiences', { cache: 'no-store' })
+    if (res.ok) {
+      const ePayload = await res.json()
+      setExperiencesState({
+        experiences: ePayload.experiences || [],
+        counts: ePayload.counts || {
+          total: 0,
+          published: 0,
+          draft: 0,
+          archived: 0,
+          planned: 0,
+          trash: 0,
+        },
       })
     }
   }, [])
@@ -331,6 +472,7 @@ export default function AdminApp() {
       fetch('/api/admin/portfolio', { cache: 'no-store' }),
       fetch('/api/admin/media', { cache: 'no-store' }),
       loadAdminReviews(),
+      loadAdminExperiences(),
     ])
 
     if (portfolioRes.ok) {
@@ -345,7 +487,7 @@ export default function AdminApp() {
       const mPayload = await mediaRes.json()
       setUploadedMedia(mPayload.files || [])
     }
-  }, [loadAdminReviews])
+  }, [loadAdminReviews, loadAdminExperiences])
 
   const checkSession = useCallback(async () => {
     try {
@@ -773,11 +915,13 @@ export default function AdminApp() {
     TABS.find((t) => t.id === activeTab)?.label || 'Overview'
 
   const getTabCount = (tabId) => {
+    if (tabId === 'experience') return experiencesState.counts?.total ?? null
     if (tabId === 'projects') return draft.projects.length
     if (tabId === 'skills') return draft.skills.length
     if (tabId === 'training') return draft.training.media.length
     if (tabId === 'credentials') return draft.credentials.length
     if (tabId === 'extras') return draft.extras.length
+    if (tabId === 'reviews') return reviewsState.counts?.total ?? null
     if (tabId === 'media') return uploadedMedia.length
     return null
   }
@@ -1077,6 +1221,15 @@ export default function AdminApp() {
                       title: 'About Section',
                       summary: draft.about.heading,
                       sub: `${draft.about.visible !== false ? 'Visible' : 'Hidden'} • ${draft.about.paragraphs.length} paragraphs & portrait`,
+                    },
+                    {
+                      tabId: 'experience',
+                      title: 'Experience Studio',
+                      summary:
+                        experiencesState.counts?.published > 0
+                          ? `${experiencesState.counts.published} published · ${experiencesState.counts.draft} draft · ${experiencesState.counts.planned} planned`
+                          : draft.experienceSection?.heading || 'Professional journey.',
+                      sub: `${draft.experienceSection?.visible !== false ? 'Visible' : 'Hidden'} • ${experiencesState.counts?.total || 0} active entries & breaks`,
                     },
                     {
                       tabId: 'credentials',
@@ -2110,6 +2263,14 @@ export default function AdminApp() {
                           </div>
 
                           <div className="admin-item-actions">
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm admin-btn-gold"
+                              onClick={() => openShareProjectModal(project)}
+                              title={`Share welcome review link for ${project.title || 'project'}`}
+                            >
+                              Share Review ↗
+                            </button>
                             <label className="admin-switch-row">
                               <input
                                 type="checkbox"
@@ -2558,6 +2719,27 @@ export default function AdminApp() {
                               ...d,
                               skills: d.skills.map((s, i) =>
                                 i === idx ? { ...s, title: e.target.value } : s
+                              ),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="admin-field">
+                        <label className="admin-field-label">
+                          Short Capability Description (Optional)
+                        </label>
+                        <input
+                          className="admin-input"
+                          value={group.description || ''}
+                          placeholder="Brief 1-line summary shown beneath category heading"
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              skills: d.skills.map((s, i) =>
+                                i === idx
+                                  ? { ...s, description: e.target.value }
+                                  : s
                               ),
                             }))
                           }
@@ -3776,6 +3958,20 @@ export default function AdminApp() {
               </section>
             )}
 
+            {activeTab === 'experience' && (
+              <ExperienceAdminPanel
+                draft={draft}
+                setDraft={setDraft}
+                experiencesState={experiencesState}
+                onReloadExperiences={loadAdminExperiences}
+                uploadedMedia={uploadedMedia}
+                onMediaUploaded={(file) =>
+                  setUploadedMedia((prev) => [file, ...prev])
+                }
+                notify={notify}
+              />
+            )}
+
             {activeTab === 'reviews' && (
               <ReviewsAdminPanel
                 draft={draft}
@@ -4183,6 +4379,302 @@ export default function AdminApp() {
           </main>
         </div>
       </div>
+
+      {shareProjectModal && (
+        <div
+          className="admin-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !shareProjectModal.inviteBusy) {
+              setShareProjectModal(null)
+            }
+          }}
+        >
+          <div
+            className="admin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-share-project-title"
+          >
+            <div className="admin-modal-header">
+              <div>
+                <h3 id="admin-share-project-title">
+                  Share Review Link · {shareProjectModal.project.title}
+                </h3>
+                <p className="admin-field-hint">
+                  Leads straight to the review section for this project with a
+                  welcome message and link to the project.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="admin-btn admin-btn-sm"
+                onClick={() => setShareProjectModal(null)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="admin-modal-body admin-stack">
+              <div className="admin-media-buttons">
+                <button
+                  type="button"
+                  className={`admin-btn admin-btn-sm${shareProjectModal.mode === 'public' ? ' admin-btn-gold' : ''}`}
+                  onClick={() => {
+                    const origin =
+                      typeof window !== 'undefined'
+                        ? window.location.origin
+                        : 'https://sji.sjip.workers.dev'
+                    const reviewUrl = buildProjectReviewUrl(
+                      origin,
+                      shareProjectModal.project.id
+                    )
+                    const composed = composeProjectShareMessage({
+                      projectTitle: shareProjectModal.project.title,
+                      projectUrl: shareProjectModal.project.liveUrl || '',
+                      reviewUrl,
+                      portfolioProjectUrl: buildProjectDirectUrl(
+                        origin,
+                        shareProjectModal.project.id
+                      ),
+                    })
+                    setShareProjectModal((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            mode: 'public',
+                            createdInvite: null,
+                            reviewUrl,
+                            subject: composed.subject,
+                            messageDraft: composed.shareMessage,
+                          }
+                        : prev
+                    )
+                  }}
+                >
+                  Public Welcome Share
+                </button>
+                <button
+                  type="button"
+                  className={`admin-btn admin-btn-sm${shareProjectModal.mode === 'invite' ? ' admin-btn-gold' : ''}`}
+                  onClick={() =>
+                    setShareProjectModal((prev) =>
+                      prev ? { ...prev, mode: 'invite' } : prev
+                    )
+                  }
+                >
+                  Verified Client Invite
+                </button>
+              </div>
+
+              {shareProjectModal.mode === 'invite' && (
+                <form
+                  className="admin-item-card"
+                  onSubmit={handleCreateProjectInviteFromShare}
+                >
+                  <div className="admin-item-head">
+                    <strong>
+                      Generate Verified Invite for {shareProjectModal.project.title}
+                    </strong>
+                    <span className="admin-item-index">Auto-Verified Badge</span>
+                  </div>
+                  <div className="admin-grid-2">
+                    <div className="admin-field">
+                      <label className="admin-field-label">Client Name</label>
+                      <input
+                        className="admin-input"
+                        value={shareProjectModal.recipientName}
+                        onChange={(e) =>
+                          setShareProjectModal((prev) =>
+                            prev ? { ...prev, recipientName: e.target.value } : prev
+                          )
+                        }
+                        placeholder="e.g. Tunde Adeyemi"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-field-label">Client Email</label>
+                      <input
+                        type="email"
+                        className="admin-input"
+                        value={shareProjectModal.recipientEmail}
+                        onChange={(e) =>
+                          setShareProjectModal((prev) =>
+                            prev ? { ...prev, recipientEmail: e.target.value } : prev
+                          )
+                        }
+                        placeholder="client@company.com"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-field-label">Phone / WhatsApp</label>
+                      <input
+                        type="tel"
+                        className="admin-input"
+                        value={shareProjectModal.recipientPhone}
+                        onChange={(e) =>
+                          setShareProjectModal((prev) =>
+                            prev ? { ...prev, recipientPhone: e.target.value } : prev
+                          )
+                        }
+                        placeholder="+234 801 234 5678"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-field-label">Service Delivered</label>
+                      <input
+                        className="admin-input"
+                        value={shareProjectModal.serviceOffered}
+                        onChange={(e) =>
+                          setShareProjectModal((prev) =>
+                            prev ? { ...prev, serviceOffered: e.target.value } : prev
+                          )
+                        }
+                        placeholder={`Work on ${shareProjectModal.project.title}...`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      className="admin-btn admin-btn-sm admin-btn-primary"
+                      disabled={shareProjectModal.inviteBusy}
+                    >
+                      {shareProjectModal.inviteBusy
+                        ? 'Creating Invite...'
+                        : '+ Create Verified Invite & Compose Message'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="admin-field">
+                <label className="admin-field-label">
+                  Direct Review Link for {shareProjectModal.project.title}
+                </label>
+                <div className="admin-inline-add">
+                  <input
+                    className="admin-input"
+                    readOnly
+                    value={shareProjectModal.reviewUrl}
+                  />
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm"
+                    onClick={() => {
+                      navigator.clipboard
+                        ?.writeText(shareProjectModal.reviewUrl)
+                        .then(() =>
+                          notify('Copied direct project review link.', 'success')
+                        )
+                        .catch(() => {})
+                    }}
+                  >
+                    Copy Link
+                  </button>
+                </div>
+                <span className="admin-field-hint">
+                  Straight project link: <code>{shareProjectModal.directUrl}</code>
+                </span>
+              </div>
+
+              <div className="admin-field">
+                <label className="admin-field-label">
+                  Welcoming Share Message (Editable)
+                </label>
+                <textarea
+                  className="admin-textarea"
+                  rows={6}
+                  value={shareProjectModal.messageDraft}
+                  onChange={(e) =>
+                    setShareProjectModal((prev) =>
+                      prev ? { ...prev, messageDraft: e.target.value } : prev
+                    )
+                  }
+                />
+              </div>
+
+              <div className="admin-media-buttons">
+                <button
+                  type="button"
+                  className="admin-btn admin-btn-sm admin-btn-gold"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(shareProjectModal.messageDraft)
+                      .then(() =>
+                        notify('Copied welcome message & link.', 'success')
+                      )
+                      .catch(() => {})
+                  }}
+                >
+                  Copy Message &amp; Link
+                </button>
+
+                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm admin-btn-primary"
+                    onClick={() => {
+                      navigator
+                        .share({
+                          title: shareProjectModal.subject,
+                          text: shareProjectModal.messageDraft,
+                          url: shareProjectModal.reviewUrl,
+                        })
+                        .catch(() => {})
+                    }}
+                  >
+                    Share via Device...
+                  </button>
+                )}
+
+                <a
+                  href={formatMailtoUrl({
+                    email: shareProjectModal.recipientEmail || '',
+                    subject: shareProjectModal.subject,
+                    body: shareProjectModal.messageDraft,
+                  })}
+                  className="admin-btn admin-btn-sm"
+                >
+                  Email ↗
+                </a>
+
+                <a
+                  href={formatWhatsappUrl({
+                    phone: shareProjectModal.recipientPhone || '',
+                    message: shareProjectModal.messageDraft,
+                  })}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="admin-btn admin-btn-sm"
+                >
+                  WhatsApp ↗
+                </a>
+
+                {shareProjectModal.recipientPhone && (
+                  <a
+                    href={formatSmsUrl({
+                      phone: shareProjectModal.recipientPhone,
+                      message: shareProjectModal.messageDraft,
+                    })}
+                    className="admin-btn admin-btn-sm"
+                  >
+                    SMS ↗
+                  </a>
+                )}
+
+                <a
+                  href={shareProjectModal.reviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="admin-btn admin-btn-sm"
+                >
+                  Preview Review Page ↗
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

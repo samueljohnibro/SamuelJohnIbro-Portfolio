@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import {
   MAX_PROFILES_PER_REVIEW,
   MAX_REVIEWER_NAME_LENGTH,
@@ -67,8 +68,10 @@ export function ReviewModal({
   turnstileSiteKey = null,
   editingReview = null,
   onSubmitted,
+  onJumpToProject,
 }) {
   const isEditing = Boolean(editingReview?.id)
+  const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const turnstileContainerRef = useRef(null)
   const turnstileWidgetIdRef = useRef(null)
@@ -100,10 +103,14 @@ export function ReviewModal({
     ? defaultTargetId
     : (selectedTargetOverride ?? defaultTargetId)
   const [rating, setRating] = useState(() => Number(editingReview?.rating) || 5)
-  const [reviewerName, setReviewerName] = useState(() => editingReview?.reviewerName || '')
-  const [reviewerRole, setReviewerRole] = useState(() => editingReview?.reviewerRole || '')
+  const [reviewerName, setReviewerName] = useState(
+    () => editingReview?.reviewerName || inviteInfo?.recipientName || ''
+  )
+  const [reviewerRole, setReviewerRole] = useState(
+    () => editingReview?.reviewerRole || inviteInfo?.recipientRole || ''
+  )
   const [relationship, setRelationship] = useState(
-    () => editingReview?.relationship || 'Collaborator'
+    () => editingReview?.relationship || inviteInfo?.relationship || 'Collaborator'
   )
   const [comment, setComment] = useState(() => editingReview?.comment || '')
   const [profileInputs, setProfileInputs] = useState(() => {
@@ -128,10 +135,18 @@ export function ReviewModal({
   const [error, setError] = useState('')
   const [submittedResult, setSubmittedResult] = useState(null)
 
-  useEffect(() => {
-    if (!isOpen) return
-    closeButtonRef.current?.focus()
-  }, [isOpen])
+  const handleSafeClose = useCallback(() => {
+    if (!submitting) {
+      onClose()
+    }
+  }, [onClose, submitting])
+
+  useModalFocusTrap({
+    isOpen,
+    containerRef: modalRef,
+    initialFocusRef: closeButtonRef,
+    onClose: handleSafeClose,
+  })
 
   useEffect(() => {
     if (!isOpen || isEditing || !turnstileSiteKey || typeof window === 'undefined') {
@@ -406,10 +421,12 @@ export function ReviewModal({
       }}
     >
       <div
+        ref={modalRef}
         className="project-modal review-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="review-modal-title"
+        tabIndex={-1}
       >
         <div className="project-modal-header">
           <div className="project-modal-title-group">
@@ -497,11 +514,78 @@ export function ReviewModal({
             <form className="review-form" onSubmit={handleSubmit} noValidate>
               {isInviteActive && (
                 <div className="review-invite-banner">
-                  <strong>✓ {inviteInfo.label || 'Verified Collaborator'}</strong>
+                  <strong>
+                    ✓ {inviteInfo.label || 'Verified Collaborator'}
+                    {inviteInfo.recipientName
+                      ? ` · Welcome, ${inviteInfo.recipientName}!`
+                      : ''}
+                  </strong>
                   <span>
-                    You opened a verified collaborator invitation link — your
-                    review will carry this verified badge automatically.
+                    {inviteInfo.serviceOffered
+                      ? `You're invited to rate and review Samuel's work on "${inviteInfo.serviceOffered}"${activeProject ? ` (${activeProject.title})` : ''}. `
+                      : activeProject
+                        ? `Welcome! You're invited to review ${activeProject.title}. `
+                        : ''}
+                    Your review will carry this verified badge automatically with
+                    zero login required.
                   </span>
+                  {activeProject && (
+                    <div className="review-welcome-project-links">
+                      {activeProject.liveUrl && (
+                        <a
+                          href={activeProject.liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="review-welcome-project-link"
+                        >
+                          Open {activeProject.title} ↗
+                        </a>
+                      )}
+                      {onJumpToProject && (
+                        <button
+                          type="button"
+                          className="review-welcome-project-link"
+                          onClick={() => onJumpToProject(activeProject.id)}
+                        >
+                          View {activeProject.title} on portfolio ↓
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!isInviteActive && activeProject && !isEditing && (
+                <div className="review-project-welcome-banner">
+                  <strong>
+                    Welcome! Share your review for {activeProject.title}
+                  </strong>
+                  <span>
+                    Thank you for checking out {activeProject.title}. Leave a
+                    star rating and share your honest thoughts below — no login
+                    required.
+                  </span>
+                  <div className="review-welcome-project-links">
+                    {activeProject.liveUrl && (
+                      <a
+                        href={activeProject.liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="review-welcome-project-link"
+                      >
+                        Open {activeProject.title} ↗
+                      </a>
+                    )}
+                    {onJumpToProject && (
+                      <button
+                        type="button"
+                        className="review-welcome-project-link"
+                        onClick={() => onJumpToProject(activeProject.id)}
+                      >
+                        View {activeProject.title} on portfolio ↓
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 

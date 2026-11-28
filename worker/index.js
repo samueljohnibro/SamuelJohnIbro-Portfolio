@@ -8,6 +8,11 @@ import {
   parseProjectHttpUrl,
 } from '../src/data/defaultPortfolio.js'
 import {
+  MAX_INVITE_EMAIL_LENGTH,
+  MAX_INVITE_MESSAGE_LENGTH,
+  MAX_INVITE_PHONE_LENGTH,
+  MAX_INVITE_RECIPIENT_NAME_LENGTH,
+  MAX_INVITE_SERVICE_LENGTH,
   MAX_OWNER_REPLY_LENGTH,
   MAX_PROFILES_PER_REVIEW,
   MAX_RELATIONSHIP_LENGTH,
@@ -16,7 +21,9 @@ import {
   MAX_REVIEW_COMMENT_LENGTH,
   MIN_REVIEW_COMMENT_LENGTH,
   REVIEW_EDIT_WINDOW_MS,
+  buildInviteUrl,
   cleanPathSegments,
+  composeReviewInviteMessage,
   computeReviewsSummary,
   isDisallowedHostname,
   isPlaceholderOrMissingAvatar,
@@ -32,6 +39,13 @@ import {
   resolveSeoMetadata,
   serializeJsonForHtml,
 } from '../src/seo/portfolioSeo.js'
+import {
+  ensureExperienceSchema,
+  handleAdminExperienceRoutes,
+  handlePublicExperienceRoutes,
+  readPublicExperiences,
+  seedVerifiedDraftExperiencesIfFresh,
+} from './experience.js'
 
 const SESSION_COOKIE_NAME = 'sji_admin_session'
 const SESSION_TTL_SECONDS = 60 * 60 * 12 // 12 hours
@@ -417,6 +431,15 @@ async function ensureDatabaseReady(db) {
           label TEXT NOT NULL DEFAULT 'Verified Collaborator',
           target_type TEXT NOT NULL DEFAULT '',
           target_id TEXT NOT NULL DEFAULT '',
+          recipient_name TEXT NOT NULL DEFAULT '',
+          recipient_email TEXT NOT NULL DEFAULT '',
+          recipient_phone TEXT NOT NULL DEFAULT '',
+          recipient_role TEXT NOT NULL DEFAULT '',
+          service_offered TEXT NOT NULL DEFAULT '',
+          relationship TEXT NOT NULL DEFAULT '',
+          composed_message TEXT NOT NULL DEFAULT '',
+          sent_via TEXT NOT NULL DEFAULT '',
+          last_sent_at TEXT NOT NULL DEFAULT '',
           max_uses INTEGER NOT NULL DEFAULT 1,
           use_count INTEGER NOT NULL DEFAULT 0,
           active INTEGER NOT NULL DEFAULT 1,
@@ -462,6 +485,29 @@ async function ensureDatabaseReady(db) {
         .run()
     }
 
+    const { results: inviteCols } = await db
+      .prepare('PRAGMA table_info(review_invites)')
+      .all()
+    const existingInviteColumns = new Set((inviteCols || []).map((col) => col.name))
+    const inviteMigrations = [
+      ['recipient_name', "TEXT NOT NULL DEFAULT ''"],
+      ['recipient_email', "TEXT NOT NULL DEFAULT ''"],
+      ['recipient_phone', "TEXT NOT NULL DEFAULT ''"],
+      ['recipient_role', "TEXT NOT NULL DEFAULT ''"],
+      ['service_offered', "TEXT NOT NULL DEFAULT ''"],
+      ['relationship', "TEXT NOT NULL DEFAULT ''"],
+      ['composed_message', "TEXT NOT NULL DEFAULT ''"],
+      ['sent_via', "TEXT NOT NULL DEFAULT ''"],
+      ['last_sent_at', "TEXT NOT NULL DEFAULT ''"],
+    ]
+    for (const [colName, colDef] of inviteMigrations) {
+      if (!existingInviteColumns.has(colName)) {
+        await db
+          .prepare(`ALTER TABLE review_invites ADD COLUMN ${colName} ${colDef}`)
+          .run()
+      }
+    }
+
     const existing = await db
       .prepare('SELECT id FROM portfolio_state WHERE id = 1')
       .first()
@@ -474,6 +520,9 @@ async function ensureDatabaseReady(db) {
         .bind(JSON.stringify(DEFAULT_PORTFOLIO), now)
         .run()
     }
+
+    await ensureExperienceSchema(db)
+    await seedVerifiedDraftExperiencesIfFresh(db)
 
     schemaInitialized = true
     return true
@@ -1472,6 +1521,15 @@ function serializeReviewInvite(row) {
     label: row.label || 'Verified Collaborator',
     targetType: row.target_type || '',
     targetId: row.target_id || '',
+    recipientName: row.recipient_name || '',
+    recipientEmail: row.recipient_email || '',
+    recipientPhone: row.recipient_phone || '',
+    recipientRole: row.recipient_role || '',
+    serviceOffered: row.service_offered || '',
+    relationship: row.relationship || '',
+    composedMessage: row.composed_message || '',
+    sentVia: row.sent_via || '',
+    lastSentAt: row.last_sent_at || '',
     maxUses,
     useCount,
     remainingUses: maxUses > 0 ? Math.max(0, maxUses - useCount) : null,
@@ -1480,6 +1538,48 @@ function serializeReviewInvite(row) {
     exhausted: isExhausted,
     expiresAt: row.expires_at || '',
     createdAt: row.created_at,
+  }
+}
+
+function isEmailDeliveryConfigured(env) {
+  return Boolean(env?.RESEND_API_KEY?.trim() && env?.INVITE_FROM_EMAIL?.trim())
+}
+
+async function sendInviteEmailViaResend(env, { to, subject, text, replyTo = '' }) {
+  const apiKey = env?.RESEND_API_KEY?.trim()
+  const from = env?.INVITE_FROM_EMAIL?.trim()
+  if (!apiKey || !from || !to) {
+    return { sent: false, reason: 'Email delivery is not configured on the server.' }
+  }
+
+  try {
+    const payload = {
+      from,
+      to: [to],
+      subject,
+      text,
+    }
+    if (replyTo) {
+      payload.reply_to = replyTo
+    }
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+    const result = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        sent: false,
+        reason: result?.message || result?.error || 'Failed to deliver email via provider.',
+      }
+    }
+    return { sent: true, id: result?.id || '' }
+  } catch (err) {
+    return { sent: false, reason: err?.message || 'Network error while sending email.' }
   }
 }
 
@@ -2663,6 +2763,16 @@ async function handleApi(request, env, url, ctx) {
     return jsonResponse(result)
   }
 
+  if (path === '/api/experiences' && request.method === 'GET') {
+    if (env.DB) {
+      await ensureDatabaseReady(env.DB)
+    }
+    const handled = await handlePublicExperienceRoutes(request, env, url)
+    if (handled?.handled) {
+      return jsonResponse(handled.body, handled.status)
+    }
+  }
+
   if (
     path === '/api/favicon' &&
     (request.method === 'GET' || request.method === 'HEAD')
@@ -2719,6 +2829,10 @@ async function handleApi(request, env, url, ctx) {
       label: invite.label || 'Verified Collaborator',
       targetType: invite.target_type || '',
       targetId: invite.target_id || '',
+      recipientName: invite.recipient_name || '',
+      recipientRole: invite.recipient_role || '',
+      serviceOffered: invite.service_offered || '',
+      relationship: invite.relationship || '',
       remainingUses: maxUses > 0 ? Math.max(0, maxUses - useCount) : null,
     })
   }
@@ -3696,6 +3810,7 @@ async function handleApi(request, env, url, ctx) {
       },
       settings,
       invites,
+      emailConfigured: isEmailDeliveryConfigured(env),
     })
   }
 
@@ -3733,6 +3848,35 @@ async function handleApi(request, env, url, ctx) {
         : targetType === 'overall'
           ? 'overall'
           : ''
+
+    const recipientName = cleanSingleLine(
+      body?.recipientName,
+      MAX_INVITE_RECIPIENT_NAME_LENGTH
+    )
+    const recipientEmail = cleanSingleLine(
+      body?.recipientEmail,
+      MAX_INVITE_EMAIL_LENGTH
+    )
+    if (recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return jsonResponse({ error: 'Please enter a valid recipient email address.' }, 400)
+    }
+    const recipientPhone = cleanSingleLine(
+      body?.recipientPhone,
+      MAX_INVITE_PHONE_LENGTH
+    )
+    const recipientRole = cleanSingleLine(
+      body?.recipientRole,
+      MAX_REVIEWER_ROLE_LENGTH
+    )
+    const serviceOffered = cleanSingleLine(
+      body?.serviceOffered,
+      MAX_INVITE_SERVICE_LENGTH
+    )
+    const relationship = cleanSingleLine(
+      body?.relationship,
+      MAX_RELATIONSHIP_LENGTH
+    )
+
     const rawMaxUses = Number(body?.maxUses)
     const maxUses =
       Number.isInteger(rawMaxUses) && rawMaxUses >= 0 && rawMaxUses <= 500
@@ -3747,14 +3891,82 @@ async function handleApi(request, env, url, ctx) {
     const id = crypto.randomUUID().replace(/-/g, '')
     const code = generateInviteCode(8)
     const nowIso = new Date().toISOString()
+    const inviteUrl = buildInviteUrl(url.origin, code, targetId)
+
+    let projectTitle = ''
+    if (targetType === 'project' && targetId) {
+      const portfolioResult = await readPortfolioFromDb(env)
+      const matched = (portfolioResult.data?.projects || []).find(
+        (p) => p && p.id === targetId
+      )
+      projectTitle = matched?.title || ''
+    }
+
+    const composed = composeReviewInviteMessage({
+      recipientName,
+      serviceOffered,
+      projectTitle,
+      targetType,
+      inviteUrl,
+      relationship,
+    })
+
+    const composedMessage =
+      cleanMultiline(body?.composedMessage, MAX_INVITE_MESSAGE_LENGTH) ||
+      composed.emailBody
+
+    let sentVia = ''
+    let lastSentAt = ''
+    let emailSent = false
+    let emailError = ''
+
+    if (body?.sendEmail === true && recipientEmail) {
+      if (isEmailDeliveryConfigured(env)) {
+        const result = await sendInviteEmailViaResend(env, {
+          to: recipientEmail,
+          subject: composed.subject,
+          text: composedMessage,
+          replyTo: env.INVITE_REPLY_TO?.trim() || '',
+        })
+        if (result.sent) {
+          sentVia = 'email_auto'
+          lastSentAt = nowIso
+          emailSent = true
+        } else {
+          emailError = result.reason || 'Email delivery failed.'
+        }
+      } else {
+        emailError = 'Server email delivery is not configured; use the composed message below to send via your email app or WhatsApp.'
+      }
+    }
 
     await env.DB.prepare(
       `INSERT INTO review_invites (
         id, code, label, target_type, target_id,
+        recipient_name, recipient_email, recipient_phone, recipient_role,
+        service_offered, relationship, composed_message, sent_via, last_sent_at,
         max_uses, use_count, active, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`
     )
-      .bind(id, code, label, targetType, targetId, maxUses, expiresAt, nowIso)
+      .bind(
+        id,
+        code,
+        label,
+        targetType,
+        targetId,
+        recipientName,
+        recipientEmail,
+        recipientPhone,
+        recipientRole,
+        serviceOffered,
+        relationship,
+        composedMessage,
+        sentVia,
+        lastSentAt,
+        maxUses,
+        expiresAt,
+        nowIso
+      )
       .run()
 
     const row = await env.DB.prepare('SELECT * FROM review_invites WHERE id = ?')
@@ -3764,6 +3976,149 @@ async function handleApi(request, env, url, ctx) {
     return jsonResponse({
       ok: true,
       invite: row ? serializeReviewInvite(row) : null,
+      composed,
+      emailSent,
+      emailError,
+      emailConfigured: isEmailDeliveryConfigured(env),
+    })
+  }
+
+  const sendInviteEmailMatch = path.match(
+    /^\/api\/admin\/reviews\/invites\/([a-zA-Z0-9-]+)\/send-email$/
+  )
+  if (sendInviteEmailMatch && request.method === 'POST') {
+    const inviteId = sendInviteEmailMatch[1]
+    const row = await env.DB.prepare('SELECT * FROM review_invites WHERE id = ?')
+      .bind(inviteId)
+      .first()
+    if (!row) {
+      return jsonResponse({ error: 'Invite not found.' }, 404)
+    }
+    let body = {}
+    try {
+      body = await request.json()
+    } catch {
+      // allow empty body
+    }
+
+    const recipientEmail =
+      cleanSingleLine(body?.recipientEmail, MAX_INVITE_EMAIL_LENGTH) ||
+      row.recipient_email ||
+      ''
+    if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return jsonResponse({ error: 'Valid recipient email is required.' }, 400)
+    }
+
+    if (!isEmailDeliveryConfigured(env)) {
+      return jsonResponse(
+        {
+          error:
+            'Automatic server email sending requires RESEND_API_KEY and INVITE_FROM_EMAIL secrets. Use "Open Email App" instead.',
+          emailConfigured: false,
+        },
+        400
+      )
+    }
+
+    const inviteUrl = buildInviteUrl(url.origin, row.code, row.target_id)
+    let projectTitle = ''
+    if (row.target_type === 'project' && row.target_id) {
+      const portfolioResult = await readPortfolioFromDb(env)
+      const matched = (portfolioResult.data?.projects || []).find(
+        (p) => p && p.id === row.target_id
+      )
+      projectTitle = matched?.title || ''
+    }
+    const fallbackComposed = composeReviewInviteMessage({
+      recipientName: row.recipient_name,
+      serviceOffered: row.service_offered,
+      projectTitle,
+      targetType: row.target_type,
+      inviteUrl,
+      relationship: row.relationship,
+    })
+
+    const subject =
+      cleanSingleLine(body?.subject, 160) || fallbackComposed.subject
+    const text =
+      cleanMultiline(body?.message, MAX_INVITE_MESSAGE_LENGTH) ||
+      row.composed_message ||
+      fallbackComposed.emailBody
+
+    const result = await sendInviteEmailViaResend(env, {
+      to: recipientEmail,
+      subject,
+      text,
+      replyTo: env.INVITE_REPLY_TO?.trim() || '',
+    })
+
+    if (!result.sent) {
+      return jsonResponse({ error: result.reason || 'Email delivery failed.' }, 502)
+    }
+
+    const nowIso = new Date().toISOString()
+    await env.DB.prepare(
+      `UPDATE review_invites
+       SET recipient_email = ?, composed_message = ?, sent_via = ?, last_sent_at = ?
+       WHERE id = ?`
+    )
+      .bind(recipientEmail, text, 'email_auto', nowIso, inviteId)
+      .run()
+
+    const updated = await env.DB.prepare('SELECT * FROM review_invites WHERE id = ?')
+      .bind(inviteId)
+      .first()
+
+    return jsonResponse({
+      ok: true,
+      emailSent: true,
+      invite: updated ? serializeReviewInvite(updated) : null,
+    })
+  }
+
+  const updateInviteMatch = path.match(/^\/api\/admin\/reviews\/invites\/([a-zA-Z0-9-]+)$/)
+  if (updateInviteMatch && request.method === 'PATCH') {
+    const inviteId = updateInviteMatch[1]
+    const row = await env.DB.prepare('SELECT * FROM review_invites WHERE id = ?')
+      .bind(inviteId)
+      .first()
+    if (!row) {
+      return jsonResponse({ error: 'Invite not found.' }, 404)
+    }
+    let body
+    try {
+      body = await request.json()
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON payload.' }, 400)
+    }
+
+    const nextComposed =
+      typeof body?.composedMessage === 'string'
+        ? cleanMultiline(body.composedMessage, MAX_INVITE_MESSAGE_LENGTH)
+        : row.composed_message || ''
+    const nextSentVia =
+      typeof body?.sentVia === 'string' && body.sentVia.trim()
+        ? cleanSingleLine(body.sentVia, 40)
+        : row.sent_via || ''
+    const nextLastSentAt = body?.markSent
+      ? new Date().toISOString()
+      : row.last_sent_at || ''
+
+    await env.DB.prepare(
+      `UPDATE review_invites
+       SET composed_message = ?, sent_via = ?, last_sent_at = ?
+       WHERE id = ?`
+    )
+      .bind(nextComposed, nextSentVia, nextLastSentAt, inviteId)
+      .run()
+
+    const updated = await env.DB.prepare('SELECT * FROM review_invites WHERE id = ?')
+      .bind(inviteId)
+      .first()
+
+    return jsonResponse({
+      ok: true,
+      invite: updated ? serializeReviewInvite(updated) : null,
     })
   }
 
@@ -3869,11 +4224,27 @@ async function handleApi(request, env, url, ctx) {
     return jsonResponse({ ok: true })
   }
 
+  const adminExperienceResponse = await handleAdminExperienceRoutes(
+    request,
+    env,
+    url,
+    ctx,
+    {
+      jsonResponse,
+      readPortfolioFromDb,
+      purgePublicEdgeCache,
+    }
+  )
+  if (adminExperienceResponse) {
+    return adminExperienceResponse
+  }
+
   return jsonResponse({ error: 'API route not found.' }, 404)
 }
 
 const SECTION_REDIRECT_SLUGS = new Set([
   'about',
+  'experience',
   'projects',
   'skills',
   'training',
@@ -4022,6 +4393,20 @@ async function renderPortfolioSsrResponse(request, env, url) {
         }),
   ])
 
+  const experiencesPayload = env.DB
+    ? await readPublicExperiences(env.DB, data?.projects || []).catch(() => ({
+        experiences: [],
+        confirmed: [],
+        planned: [],
+        byProject: {},
+      }))
+    : {
+        experiences: [],
+        confirmed: [],
+        planned: [],
+        byProject: {},
+      }
+
   const origin = resolveCanonicalOrigin(data, request.url, env)
   const seoMeta = resolveSeoMetadata(data, origin, env)
   const jsonLd = buildJsonLdGraph(
@@ -4029,7 +4414,8 @@ async function renderPortfolioSsrResponse(request, env, url) {
     origin,
     updatedAt,
     env,
-    reviewsPayload.reviews
+    reviewsPayload.reviews,
+    experiencesPayload.experiences
   )
   const renderYear = String(new Date().getUTCFullYear())
 
@@ -4039,6 +4425,7 @@ async function renderPortfolioSsrResponse(request, env, url) {
       initialYear: renderYear,
       initialReviews: reviewsPayload.reviews,
       initialReviewsSummary: reviewsPayload.summary,
+      initialExperiences: experiencesPayload.experiences,
     })
   )
 
@@ -4048,6 +4435,7 @@ async function renderPortfolioSsrResponse(request, env, url) {
     year: renderYear,
     reviews: reviewsPayload.reviews,
     reviewsSummary: reviewsPayload.summary,
+    experiences: experiencesPayload.experiences,
   })
 
   const extraHeadTags = [
@@ -4407,8 +4795,18 @@ export default {
                 }))
               : Promise.resolve({ reviews: [] }),
           ])
+          const experiencesPayload = env.DB
+            ? await readPublicExperiences(env.DB, data?.projects || []).catch(
+                () => ({ experiences: [] })
+              )
+            : { experiences: [] }
           const origin = resolveCanonicalOrigin(data, request.url, env)
-          const body = buildLlmsTxt(data, origin, reviewsPayload.reviews)
+          const body = buildLlmsTxt(
+            data,
+            origin,
+            reviewsPayload.reviews,
+            experiencesPayload.experiences
+          )
           const bytes = new TextEncoder().encode(body)
           return new Response(bytes, {
             status: 200,

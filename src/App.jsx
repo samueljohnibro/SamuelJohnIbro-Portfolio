@@ -15,6 +15,7 @@ function App({
   initialYear = null,
   initialReviews = null,
   initialReviewsSummary = null,
+  initialExperiences = null,
 }) {
   const [pathname] = useState(() => {
     if (initialPathname) return normalizeClientPath(initialPathname)
@@ -97,6 +98,7 @@ function App({
       initialYear={initialYear}
       initialReviews={initialReviews}
       initialReviewsSummary={initialReviewsSummary}
+      initialExperiences={initialExperiences}
     />
   )
 }

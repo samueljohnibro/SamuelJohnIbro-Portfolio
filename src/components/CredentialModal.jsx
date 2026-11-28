@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import { detectTransparentBadge } from './credentialMedia.js'
 
 export function CredentialModal({ credential, onClose }) {
+  const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const imgRef = useRef(null)
   const [detectedBadgeSrc, setDetectedBadgeSrc] = useState('')
 
-  useEffect(() => {
-    closeButtonRef.current?.focus()
-  }, [])
+  useModalFocusTrap({
+    isOpen: Boolean(credential?.attachment?.src),
+    containerRef: modalRef,
+    initialFocusRef: closeButtonRef,
+    onClose,
+  })
 
   const attachment = credential?.attachment
   const isPdf = attachment?.type === 'pdf'
@@ -48,10 +53,12 @@ export function CredentialModal({ credential, onClose }) {
       }}
     >
       <div
+        ref={modalRef}
         className="project-modal credential-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="credential-modal-title"
+        tabIndex={-1}
       >
         <div className="project-modal-header">
           <div className="project-modal-title-group">
@@ -68,7 +75,7 @@ export function CredentialModal({ credential, onClose }) {
             <a
               href={attachment.src}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="project-modal-open-link"
             >
               <span>{isPdf ? 'Open PDF' : 'Open full image'}</span>

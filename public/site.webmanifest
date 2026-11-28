@@ -1,6 +1,10 @@
 {
-  "name": "Samuel John-Ibro",
+  "id": "/",
+  "name": "Samuel John-Ibro — Software Engineer & Founder of chomkaTECH™",
   "short_name": "Samuel John-Ibro",
+  "description": "Official software engineering portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro), AWS-certified developer and Founder of chomkaTECH™.",
+  "start_url": "/",
+  "scope": "/",
   "icons": [
     {
       "src": "/icon-192.png",

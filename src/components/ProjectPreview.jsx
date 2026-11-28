@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 
 function getPreviewHostname(url) {
   try {
@@ -11,15 +12,37 @@ function getPreviewHostname(url) {
 
 export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
   const [loadedUrl, setLoadedUrl] = useState(null)
+  const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
+  const containerRef = useRef(null)
   const isLoaded = !isPaused && loadedUrl === url
   const hostname = getPreviewHostname(url)
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || typeof window === 'undefined' || !('IntersectionObserver' in window)) {
+      const id = setTimeout(() => setShouldLoadFrame(true), 0)
+      return () => clearTimeout(id)
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoadFrame(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '350px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const handleExpand = (event) => {
     onExpand(event.currentTarget)
   }
 
   return (
-    <div className="project-preview">
+    <div ref={containerRef} className="project-preview">
       <div className="project-preview-bar">
         <div className="project-preview-meta">
           <div className="project-preview-dots" aria-hidden="true">
@@ -65,11 +88,11 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
         )}
 
         <div className="project-preview-frame">
-          {!isPaused && (
+          {!isPaused && shouldLoadFrame && (
             <iframe
               src={url}
               title={`${title} site preview`}
-              loading="eager"
+              loading="lazy"
               scrolling="no"
               tabIndex={-1}
               aria-hidden="true"
@@ -97,13 +120,17 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
 export function ProjectPreviewModal({ project, onClose }) {
   const [viewportMode, setViewportMode] = useState('desktop')
   const [loadedId, setLoadedId] = useState(null)
+  const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const isLoaded = loadedId === project.id
   const hostname = getPreviewHostname(project.liveUrl)
 
-  useEffect(() => {
-    closeButtonRef.current?.focus()
-  }, [])
+  useModalFocusTrap({
+    isOpen: Boolean(project),
+    containerRef: modalRef,
+    initialFocusRef: closeButtonRef,
+    onClose,
+  })
 
   const modalContent = (
     <div
@@ -115,10 +142,12 @@ export function ProjectPreviewModal({ project, onClose }) {
       }}
     >
       <div
+        ref={modalRef}
         className="project-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-modal-title"
+        tabIndex={-1}
       >
         <div className="project-modal-header">
           <div className="project-modal-title-group">
@@ -158,7 +187,7 @@ export function ProjectPreviewModal({ project, onClose }) {
             <a
               href={project.liveUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="project-modal-open-link"
             >
               <span>Open site</span>

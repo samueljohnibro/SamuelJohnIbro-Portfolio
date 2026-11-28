@@ -1199,6 +1199,20 @@
   word-break: break-all;
 }
 
+.admin-dispatch-box {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 155, 60, 0.48);
+  background: linear-gradient(
+    145deg,
+    rgba(200, 155, 60, 0.12),
+    rgba(110, 20, 41, 0.14)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .admin-review-item {
   padding: 16px;
   border-radius: 12px;
@@ -1236,4 +1250,203 @@
 .admin-status-hidden {
   border-color: rgba(220, 76, 100, 0.45);
   color: #ffd6de;
+}
+
+/* =========================================================
+   Experience Studio & Live Public Preview
+   ========================================================= */
+
+.admin-exp-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-exp-search-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-exp-search-row > .admin-input:first-child {
+  flex: 1;
+  min-width: 220px;
+}
+
+.admin-exp-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.admin-exp-row-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.admin-exp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-exp-status-badge,
+.admin-exp-class-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid rgba(163, 163, 163, 0.25);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e4e4e7;
+}
+
+.admin-exp-status-badge.is-published {
+  border-color: rgba(82, 196, 140, 0.45);
+  background: rgba(82, 196, 140, 0.14);
+  color: #cef5e0;
+}
+
+.admin-exp-status-badge.is-draft {
+  border-color: rgba(200, 155, 60, 0.48);
+  background: rgba(200, 155, 60, 0.14);
+  color: #f6e3b3;
+}
+
+.admin-exp-status-badge.is-archived,
+.admin-exp-status-badge.is-hidden {
+  border-color: rgba(163, 163, 163, 0.3);
+  color: var(--muted);
+}
+
+.admin-exp-status-badge.is-trash {
+  border-color: rgba(220, 76, 100, 0.5);
+  background: rgba(158, 42, 71, 0.2);
+  color: #ffd6de;
+}
+
+.admin-exp-subcard {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(8, 8, 10, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-exp-project-link-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.admin-exp-project-link-row > .admin-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.admin-exp-editor-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  background: rgba(3, 3, 5, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.admin-exp-editor-shell {
+  width: min(1000px, 100%);
+  max-height: min(92vh, 920px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid rgba(200, 155, 60, 0.34);
+  background: rgba(11, 11, 14, 0.98);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+}
+
+.admin-exp-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 16px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.admin-exp-editor-kicker {
+  display: block;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 4px;
+}
+
+.admin-exp-editor-header h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  color: var(--text);
+}
+
+.admin-exp-editor-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 22px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.admin-exp-editor-body {
+  padding: 20px 22px 28px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.admin-exp-preview-surface {
+  padding: 22px;
+  border-radius: 18px;
+  background: #070707;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 680px) {
+  .admin-exp-editor-backdrop {
+    padding: 8px;
+  }
+
+  .admin-exp-editor-shell {
+    max-height: 95vh;
+  }
+
+  .admin-exp-editor-header,
+  .admin-exp-editor-tabs,
+  .admin-exp-editor-body {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
 }

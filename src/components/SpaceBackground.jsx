@@ -356,7 +356,10 @@ export function SpaceBackground() {
         height * 2.15
       )
 
-      const gridStep = Math.round(clamp(minDim * 0.088, 56, 96))
+      const isCompactViewport = width < 768
+      const gridStep = Math.round(
+        clamp(minDim * (isCompactViewport ? 0.12 : 0.088), isCompactViewport ? 68 : 56, 108)
+      )
       const cols = Math.ceil(width / gridStep) + 2
       const rows = Math.ceil(height / gridStep) + 2
       const scrollGridOffset = (smoothScrollY * 0.08) % gridStep
@@ -704,8 +707,19 @@ export function SpaceBackground() {
     let creditedClock = getMonotonicNow()
     let elapsedSec = 0
 
+    const reducedMotionQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null
+    let prefersReducedMotion = Boolean(reducedMotionQuery?.matches)
+
+    const shouldAnimate = () => !isDisposed && !prefersReducedMotion && !document.hidden
+
     const tick = (rafTimestamp) => {
-      if (isDisposed) return
+      if (!shouldAnimate()) {
+        frameHandle = null
+        return
+      }
 
       const clockNow = getMonotonicNow()
       const now =
@@ -734,9 +748,23 @@ export function SpaceBackground() {
       scheduleNextFrame(tick)
     }
 
+    const syncAnimationLoop = () => {
+      if (shouldAnimate()) {
+        if (frameHandle === null) {
+          creditedClock = getMonotonicNow()
+          scheduleNextFrame(tick)
+        }
+      } else {
+        cancelScheduledFrame()
+        drawScene(elapsedSec, 0)
+      }
+    }
+
     resizeCanvas()
-    drawScene(0, 1 / 60)
-    scheduleNextFrame(tick)
+    drawScene(0, prefersReducedMotion ? 0 : 1 / 60)
+    if (shouldAnimate()) {
+      scheduleNextFrame(tick)
+    }
 
     const handleScroll = () => {
       scrollY = window.scrollY || window.pageYOffset || 0
@@ -777,8 +805,19 @@ export function SpaceBackground() {
     }
 
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        creditedClock = getMonotonicNow()
+      syncAnimationLoop()
+    }
+
+    const handleReducedMotionChange = (event) => {
+      prefersReducedMotion = Boolean(event.matches)
+      syncAnimationLoop()
+    }
+
+    if (reducedMotionQuery) {
+      if (typeof reducedMotionQuery.addEventListener === 'function') {
+        reducedMotionQuery.addEventListener('change', handleReducedMotionChange)
+      } else if (typeof reducedMotionQuery.addListener === 'function') {
+        reducedMotionQuery.addListener(handleReducedMotionChange)
       }
     }
 
@@ -802,6 +841,13 @@ export function SpaceBackground() {
       if (typeof window.matchMedia !== 'function') return
       if (dprMediaQuery && typeof dprMediaQuery.removeEventListener === 'function') {
         dprMediaQuery.removeEventListener('change', handleDprChange)
+      }
+      if (reducedMotionQuery) {
+        if (typeof reducedMotionQuery.removeEventListener === 'function') {
+          reducedMotionQuery.removeEventListener('change', handleReducedMotionChange)
+        } else if (typeof reducedMotionQuery.removeListener === 'function') {
+          reducedMotionQuery.removeListener(handleReducedMotionChange)
+        }
       }
       const currentDpr = window.devicePixelRatio || 1
       dprMediaQuery = window.matchMedia(`(resolution: ${currentDpr}dppx)`)
@@ -838,6 +884,13 @@ export function SpaceBackground() {
       }
       if (dprMediaQuery && typeof dprMediaQuery.removeEventListener === 'function') {
         dprMediaQuery.removeEventListener('change', handleDprChange)
+      }
+      if (reducedMotionQuery) {
+        if (typeof reducedMotionQuery.removeEventListener === 'function') {
+          reducedMotionQuery.removeEventListener('change', handleReducedMotionChange)
+        } else if (typeof reducedMotionQuery.removeListener === 'function') {
+          reducedMotionQuery.removeListener(handleReducedMotionChange)
+        }
       }
       window.removeEventListener('resize', resizeCanvas)
       window.removeEventListener('orientationchange', resizeCanvas)

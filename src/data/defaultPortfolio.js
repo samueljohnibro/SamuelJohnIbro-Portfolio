@@ -98,6 +98,7 @@ export const DEFAULT_PORTFOLIO = {
     brandName: 'Samuel John-Ibro',
     navLinks: [
       { id: 'nav-about', label: 'About', href: '#about', visible: true },
+      { id: 'nav-experience', label: 'Experience', href: '#experience', visible: true },
       { id: 'nav-projects', label: 'Projects', href: '#projects', visible: true },
       { id: 'nav-skills', label: 'Skills', href: '#skills', visible: true },
       { id: 'nav-training', label: 'Training', href: '#training', visible: true },
@@ -162,9 +163,18 @@ export const DEFAULT_PORTFOLIO = {
       alt: 'Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer & Founder of chomkaTECH™',
     },
   },
+  experienceSection: {
+    visible: true,
+    label: '02 — EXPERIENCE',
+    heading: 'Professional journey.',
+    intro:
+      'Verified software engineering, leadership, technical training, and collaborative engagements—plus upcoming initiatives and milestones.',
+    showPlanned: true,
+    plannedHeading: 'Upcoming & Roadmap',
+  },
   projectsSection: {
     visible: true,
-    label: '02 — PROJECTS',
+    label: '03 — PROJECTS',
     heading: 'Selected work.',
   },
   projects: [
@@ -248,7 +258,7 @@ export const DEFAULT_PORTFOLIO = {
   ],
   skillsSection: {
     visible: true,
-    label: '03 — SKILLS',
+    label: '04 — SKILLS',
     heading: 'Technical toolkit.',
   },
   skills: [
@@ -279,7 +289,7 @@ export const DEFAULT_PORTFOLIO = {
   ],
   training: {
     visible: true,
-    label: '04 — TRAINING',
+    label: '05 — TRAINING',
     heading: 'Sharing knowledge.',
     description:
       'AWS Cloud Computing Training delivered for the staff of Management Edge LTD, bringing practical cloud concepts and AWS-focused knowledge into a professional learning environment.',
@@ -367,7 +377,7 @@ export const DEFAULT_PORTFOLIO = {
   },
   credentialsSection: {
     visible: true,
-    label: '05 — CREDENTIALS',
+    label: '06 — CREDENTIALS',
     heading: 'Education & credentials.',
     summary:
       'I continue expanding my technical capabilities through practical projects, professional testing, software development, technical training, and ongoing learning.',
@@ -416,7 +426,7 @@ export const DEFAULT_PORTFOLIO = {
   ],
   extrasSection: {
     visible: true,
-    label: '06 — EXTRAS',
+    label: '07 — EXTRAS',
     heading: 'Beyond code.',
     intro:
       'Outside of software engineering and cloud systems, I produce music, sound design, and audio-visual creative work as **silachomka**, exploring beats, Afro trap, and Afro highlife within chomkaMUSIC™ and Chomka Nation.',
@@ -451,7 +461,7 @@ export const DEFAULT_PORTFOLIO = {
   ],
   reviewsSection: {
     visible: true,
-    label: '07 — REVIEWS',
+    label: '08 — REVIEWS',
     heading: 'Words from collaborators.',
     intro:
       'Ratings and reviews from clients, teammates, training participants, and users — with tagged profile pages so you can verify who wrote each review.',
@@ -459,7 +469,7 @@ export const DEFAULT_PORTFOLIO = {
   },
   contact: {
     visible: true,
-    label: '08 — CONTACT',
+    label: '09 — CONTACT',
     heading: "Let's build something meaningful.",
     description:
       "I'm open to software engineering, QA/testing, AI, cloud, product development, and technical opportunities where I can contribute, solve problems, and continue growing as an engineer and builder.",
@@ -851,12 +861,65 @@ export function normalizePortfolioData(raw) {
     }
   }
 
+  const hasExperienceSection =
+    raw.experienceSection && typeof raw.experienceSection === 'object'
+
+  if (hasExperienceSection) {
+    base.experienceSection.visible = pickBool(
+      raw.experienceSection.visible,
+      true
+    )
+    base.experienceSection.label = pickStr(
+      raw.experienceSection.label,
+      base.experienceSection.label
+    )
+    base.experienceSection.heading = pickStr(
+      raw.experienceSection.heading,
+      base.experienceSection.heading
+    )
+    base.experienceSection.intro = pickStr(
+      raw.experienceSection.intro,
+      base.experienceSection.intro
+    )
+    base.experienceSection.showPlanned = pickBool(
+      raw.experienceSection.showPlanned,
+      true
+    )
+    base.experienceSection.plannedHeading = pickStr(
+      raw.experienceSection.plannedHeading,
+      base.experienceSection.plannedHeading
+    )
+  } else {
+    const hasExperienceNav = base.site.navLinks.some(
+      (link) => link?.href === '#experience' || link?.id === 'nav-experience'
+    )
+    if (!hasExperienceNav) {
+      const aboutIdx = base.site.navLinks.findIndex(
+        (link) => link?.href === '#about' || link?.id === 'nav-about'
+      )
+      const expNavLink = {
+        id: 'nav-experience',
+        label: 'Experience',
+        href: '#experience',
+        visible: true,
+      }
+      if (aboutIdx >= 0) {
+        base.site.navLinks.splice(aboutIdx + 1, 0, expNavLink)
+      } else {
+        base.site.navLinks.unshift(expNavLink)
+      }
+    }
+  }
+
   if (raw.projectsSection && typeof raw.projectsSection === 'object') {
     base.projectsSection.visible = pickBool(raw.projectsSection.visible, true)
     base.projectsSection.label = pickStr(
       raw.projectsSection.label,
       base.projectsSection.label
     )
+    if (!hasExperienceSection && base.projectsSection.label.trim() === '02 — PROJECTS') {
+      base.projectsSection.label = '03 — PROJECTS'
+    }
     base.projectsSection.heading = pickStr(
       raw.projectsSection.heading,
       base.projectsSection.heading
@@ -898,6 +961,9 @@ export function normalizePortfolioData(raw) {
       raw.skillsSection.label,
       base.skillsSection.label
     )
+    if (!hasExperienceSection && base.skillsSection.label.trim() === '03 — SKILLS') {
+      base.skillsSection.label = '04 — SKILLS'
+    }
     base.skillsSection.heading = pickStr(
       raw.skillsSection.heading,
       base.skillsSection.heading
@@ -910,6 +976,7 @@ export function normalizePortfolioData(raw) {
       .map((s, idx) => ({
         id: pickStr(s.id, `skill-${idx + 1}`),
         title: pickStr(s.title, 'Skill Group'),
+        description: pickStr(s.description, ''),
         items: Array.isArray(s.items)
           ? s.items.map((i) => String(i).trim()).filter(Boolean)
           : [],
@@ -920,6 +987,9 @@ export function normalizePortfolioData(raw) {
   if (raw.training && typeof raw.training === 'object') {
     base.training.visible = pickBool(raw.training.visible, true)
     base.training.label = pickStr(raw.training.label, base.training.label)
+    if (!hasExperienceSection && base.training.label.trim() === '04 — TRAINING') {
+      base.training.label = '05 — TRAINING'
+    }
     base.training.heading = pickStr(raw.training.heading, base.training.heading)
     base.training.description = pickStr(
       raw.training.description,
@@ -971,6 +1041,12 @@ export function normalizePortfolioData(raw) {
       raw.credentialsSection.label,
       base.credentialsSection.label
     )
+    if (
+      !hasExperienceSection &&
+      base.credentialsSection.label.trim() === '05 — CREDENTIALS'
+    ) {
+      base.credentialsSection.label = '06 — CREDENTIALS'
+    }
     base.credentialsSection.heading = pickStr(
       raw.credentialsSection.heading,
       base.credentialsSection.heading
@@ -1035,6 +1111,9 @@ export function normalizePortfolioData(raw) {
       raw.extrasSection.label,
       base.extrasSection.label
     )
+    if (!hasExperienceSection && base.extrasSection.label.trim() === '06 — EXTRAS') {
+      base.extrasSection.label = '07 — EXTRAS'
+    }
     base.extrasSection.heading = pickStr(
       raw.extrasSection.heading,
       base.extrasSection.heading
@@ -1080,6 +1159,9 @@ export function normalizePortfolioData(raw) {
       raw.reviewsSection.label,
       base.reviewsSection.label
     )
+    if (!hasExperienceSection && base.reviewsSection.label.trim() === '07 — REVIEWS') {
+      base.reviewsSection.label = '08 — REVIEWS'
+    }
     base.reviewsSection.heading = pickStr(
       raw.reviewsSection.heading,
       base.reviewsSection.heading
@@ -1119,7 +1201,9 @@ export function normalizePortfolioData(raw) {
     base.contact.visible = pickBool(raw.contact.visible, true)
     base.contact.label = pickStr(raw.contact.label, base.contact.label)
     if (!raw.reviewsSection && base.contact.label.trim() === '07 — CONTACT') {
-      base.contact.label = '08 — CONTACT'
+      base.contact.label = '09 — CONTACT'
+    } else if (!hasExperienceSection && base.contact.label.trim() === '08 — CONTACT') {
+      base.contact.label = '09 — CONTACT'
     }
     base.contact.heading = pickStr(raw.contact.heading, base.contact.heading)
     base.contact.description = pickStr(

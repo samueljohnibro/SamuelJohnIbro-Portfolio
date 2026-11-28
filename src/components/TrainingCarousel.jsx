@@ -33,85 +33,16 @@ function buildInitialQueue(mediaItems) {
   const normalized = (mediaItems || [])
     .filter((item) => item && item.visible !== false && item.src)
     .map(normalizeSlideItem)
-  const initialPlan = shuffleMediaItems(normalized)
-  const readyImmediately = initialPlan.filter((item) => item.type !== 'video')
+  const readyImmediately = normalized.filter((item) => item.type !== 'video')
   if (readyImmediately.length > 0) {
     return readyImmediately
   }
-  return initialPlan
+  return normalized
 }
 
-async function waitWithAbort(ms, signal) {
-  if (signal.aborted) {
-    throw new DOMException('Aborted', 'AbortError')
-  }
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-async function fetchCompleteVideoBlobUrl(item, signal) {
-  const retryDelays = [1500, 3500]
-  const resolvedSrc = item.src.startsWith('/') ? encodeURI(item.src) : item.src
-  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
-    try {
-      const response = await fetch(resolvedSrc, {
-        signal,
-        cache: 'default',
-      })
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} while downloading ${item.src}`)
-      }
-      const contentType = (response.headers.get('content-type') || '').toLowerCase()
-      if (contentType.includes('text/html')) {
-        throw new Error(`Unexpected HTML response for ${item.src}`)
-      }
-      const contentEncoding = response.headers.get('content-encoding')
-      const rawLength = response.headers.get('content-length')
-      const expectedLength =
-        rawLength && !contentEncoding ? Number(rawLength) : null
-
-      const blob = await response.blob()
-      if (signal.aborted) {
-        throw new DOMException('Aborted', 'AbortError')
-      }
-      if (!blob || blob.size === 0) {
-        throw new Error(`Empty blob downloaded for ${item.src}`)
-      }
-      if (
-        Number.isFinite(expectedLength) &&
-        expectedLength > 0 &&
-        blob.size !== expectedLength
-      ) {
-        throw new Error(
-          `Incomplete blob size (${blob.size} of ${expectedLength}) for ${item.src}`
-        )
-      }
-
-      const typedBlob = blob.type
-        ? blob
-        : new Blob([blob], { type: 'video/mp4' })
-      return URL.createObjectURL(typedBlob)
-    } catch (error) {
-      if (signal.aborted || error?.name === 'AbortError') {
-        throw error
-      }
-      if (attempt >= retryDelays.length) {
-        throw error
-      }
-      await waitWithAbort(retryDelays[attempt], signal)
-    }
-  }
-  return null
+function resolveVideoSrc(src) {
+  if (!src) return ''
+  return src.startsWith('/') ? encodeURI(src) : src
 }
 
 function chooseRandomClipStart(durationSec, previousStartSec = null) {
@@ -145,130 +76,6 @@ function chooseRandomClipStart(durationSec, previousStartSec = null) {
   return Math.round(chosen * 1000) / 1000
 }
 
-async function extractVideoFrameFromBlob(blobUrl, signal, resolveClipPlan) {
-  if (signal?.aborted) return { duration: null, clipStart: 0, poster: null }
-  return new Promise((resolve) => {
-    const tempVideo = document.createElement('video')
-    let settled = false
-    let resolvedDuration = null
-    let resolvedClipStart = 0
-    let targetSeekTime = 0.05
-
-    const cleanup = () => {
-      tempVideo.onloadedmetadata = null
-      tempVideo.onloadeddata = null
-      tempVideo.onseeked = null
-      tempVideo.onerror = null
-      tempVideo.pause()
-      tempVideo.removeAttribute('src')
-      tempVideo.load()
-    }
-
-    const finish = (poster) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timeoutId)
-      signal?.removeEventListener('abort', onAbort)
-      cleanup()
-      resolve({
-        duration: resolvedDuration,
-        clipStart: resolvedClipStart,
-        poster,
-      })
-    }
-
-    const onAbort = () => finish(null)
-    signal?.addEventListener('abort', onAbort, { once: true })
-
-    const timeoutId = setTimeout(() => finish(null), 2000)
-
-    const captureFrame = () => {
-      if (settled) return
-      try {
-        const vw = tempVideo.videoWidth
-        const vh = tempVideo.videoHeight
-        if (!vw || !vh) {
-          finish(null)
-          return
-        }
-        const maxWidth = 960
-        const scale = vw > maxWidth ? maxWidth / vw : 1
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.round(vw * scale)
-        canvas.height = Math.round(vh * scale)
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          finish(null)
-          return
-        }
-        ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height)
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
-        finish(dataUrl && dataUrl.length > 200 ? dataUrl : null)
-      } catch {
-        finish(null)
-      }
-    }
-
-    tempVideo.muted = true
-    tempVideo.playsInline = true
-    tempVideo.preload = 'auto'
-
-    const seekAndCapture = () => {
-      if (settled) return
-      if (Math.abs(tempVideo.currentTime - targetSeekTime) < 0.03) {
-        if (tempVideo.readyState >= 2) {
-          captureFrame()
-        } else {
-          tempVideo.onloadeddata = () => {
-            if (tempVideo.readyState >= 2) captureFrame()
-          }
-        }
-        return
-      }
-      tempVideo.onseeked = () => {
-        if (tempVideo.readyState >= 2) {
-          captureFrame()
-        } else {
-          tempVideo.onloadeddata = () => {
-            if (tempVideo.readyState >= 2) captureFrame()
-          }
-        }
-      }
-      try {
-        tempVideo.currentTime = targetSeekTime
-      } catch {
-        captureFrame()
-      }
-    }
-
-    tempVideo.onloadedmetadata = () => {
-      if (settled) return
-      resolvedDuration =
-        Number.isFinite(tempVideo.duration) && tempVideo.duration > 0
-          ? tempVideo.duration
-          : null
-      const plan =
-        typeof resolveClipPlan === 'function'
-          ? resolveClipPlan(resolvedDuration)
-          : { clipStart: 0, seekTime: 0.05 }
-      resolvedClipStart = Number.isFinite(plan?.clipStart) ? plan.clipStart : 0
-      const rawSeek = Number.isFinite(plan?.seekTime)
-        ? plan.seekTime
-        : resolvedClipStart > 0.02
-          ? resolvedClipStart
-          : 0.05
-      targetSeekTime =
-        resolvedDuration !== null
-          ? Math.max(0, Math.min(rawSeek, Math.max(0, resolvedDuration - 0.05)))
-          : rawSeek
-      seekAndCapture()
-    }
-
-    tempVideo.onerror = () => finish(null)
-    tempVideo.src = blobUrl
-  })
-}
-
 export function TrainingCarousel({ mediaItems = [] }) {
   const [queue, setQueue] = useState(() => buildInitialQueue(mediaItems))
   const [activeIndex, setActiveIndex] = useState(0)
@@ -277,7 +84,9 @@ export function TrainingCarousel({ mediaItems = [] }) {
   const [isFocused, setIsFocused] = useState(false)
   const [dragOffset, setDragOffset] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
+  const [isNearViewport, setIsNearViewport] = useState(false)
 
+  const showcaseRef = useRef(null)
   const trackRef = useRef(null)
   const autoPlayTimerRef = useRef(null)
   const transitionTimerRef = useRef(null)
@@ -288,7 +97,6 @@ export function TrainingCarousel({ mediaItems = [] }) {
   const isTouchInteractionRef = useRef(false)
   const failedImageIdsRef = useRef(new Set())
   const lastClipStartByIdRef = useRef({})
-  const mountControllerRef = useRef(null)
   const slideSettledAtRef = useRef(0)
   const activeSlideSessionRef = useRef({ key: null, playedMs: 0, resumedAt: null })
   const queueRef = useRef(queue)
@@ -331,13 +139,68 @@ export function TrainingCarousel({ mediaItems = [] }) {
   }, [])
 
   useEffect(() => {
+    const el = showcaseRef.current
+    if (!el || typeof window === 'undefined' || !('IntersectionObserver' in window)) {
+      const id = setTimeout(() => setIsNearViewport(true), 0)
+      return () => clearTimeout(id)
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNearViewport(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '500px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!isNearViewport) return undefined
+
     const normalizedItems = (mediaItems || [])
       .filter((item) => item && item.visible !== false && item.src)
       .map(normalizeSlideItem)
-    const controller = new AbortController()
-    mountControllerRef.current = controller
-    const createdUrls = {}
     const preloadedImages = []
+
+    const readyItems = normalizedItems.filter((item) => item.type !== 'video')
+    const videoItems = normalizedItems
+      .filter((item) => item.type === 'video')
+      .map((item) => ({
+        ...item,
+        src: resolveVideoSrc(item.src),
+      }))
+
+    const initialMerged = [...readyItems]
+    videoItems.forEach((videoItem) => {
+      const insertAt = Math.min(
+        1 + Math.floor(Math.random() * Math.max(1, initialMerged.length)),
+        initialMerged.length
+      )
+      initialMerged.splice(insertAt, 0, videoItem)
+    })
+
+    const nextQueue =
+      initialMerged.length > 1 && activeIndexRef.current === 0 && !stageRef.current
+        ? (() => {
+            const head = readyItems.length > 0 ? shuffleMediaItems(readyItems)[0] : initialMerged[0]
+            const tail = shuffleMediaItems(
+              initialMerged.filter((item) => item.id !== head.id),
+              head?.id
+            )
+            return head ? [head, ...tail] : initialMerged
+          })()
+        : initialMerged
+
+    const rafId = requestAnimationFrame(() => {
+      if (nextQueue.length > 0) {
+        queueRef.current = nextQueue
+        setQueue(nextQueue)
+      }
+    })
 
     const imageWarmList = normalizedItems
       .filter((item) => item.type === 'image')
@@ -357,99 +220,15 @@ export function TrainingCarousel({ mediaItems = [] }) {
       preloadedImages.push(img)
     })
 
-    const videoItems = normalizedItems.filter((item) => item.type === 'video')
-    videoItems.forEach((videoItem) => {
-      fetchCompleteVideoBlobUrl(videoItem, controller.signal)
-        .then(async (blobUrl) => {
-          if (!blobUrl || controller.signal.aborted) {
-            if (blobUrl) URL.revokeObjectURL(blobUrl)
-            return
-          }
-          createdUrls[videoItem.id] = blobUrl
-          const { duration, clipStart, poster } = await extractVideoFrameFromBlob(
-            blobUrl,
-            controller.signal,
-            (videoDuration) => {
-              const chosenStart = chooseRandomClipStart(
-                videoDuration,
-                lastClipStartByIdRef.current[videoItem.id]
-              )
-              lastClipStartByIdRef.current[videoItem.id] = chosenStart
-              return {
-                clipStart: chosenStart,
-                seekTime:
-                  chosenStart > 0.02
-                    ? chosenStart
-                    : Math.min(0.05, Math.max(0, (videoDuration || 1) - 0.1)),
-              }
-            }
-          )
-          if (controller.signal.aborted) {
-            return
-          }
-          const clipMeta = {
-            src: blobUrl,
-            duration,
-            clipStart,
-            poster: poster || undefined,
-          }
-          setQueue((prev) => {
-            const existingIdx = prev.findIndex((item) => item.id === videoItem.id)
-            if (existingIdx !== -1) {
-              return prev.map((item, idx) =>
-                idx === existingIdx ? { ...item, ...clipMeta } : item
-              )
-            }
-
-            const currentStage = stageRef.current
-            const targetIdxInPrev = currentStage
-              ? prev.findIndex((item) => item.id === currentStage.targetItem.id)
-              : -1
-            const minInsert = Math.min(
-              Math.max(activeIndexRef.current, targetIdxInPrev) + 1,
-              prev.length
-            )
-            const insertAt =
-              minInsert +
-              Math.floor(Math.random() * (prev.length - minInsert + 1))
-
-            const nextQueue = [...prev]
-            nextQueue.splice(insertAt, 0, {
-              ...videoItem,
-              ...clipMeta,
-            })
-            queueRef.current = nextQueue
-            return nextQueue
-          })
-        })
-        .catch((error) => {
-          if (error?.name === 'AbortError') return
-          // Fallback for external video URLs whose origin blocks CORS fetch:
-          // insert direct URL so native <video> streaming still works.
-          if (/^https?:\/\//i.test(videoItem.src)) {
-            setQueue((prev) => {
-              if (prev.some((item) => item.id === videoItem.id)) return prev
-              const nextQueue = [...prev, videoItem]
-              queueRef.current = nextQueue
-              return nextQueue
-            })
-          }
-        })
-    })
-
     return () => {
-      controller.abort()
-      if (mountControllerRef.current === controller) {
-        mountControllerRef.current = null
-      }
+      cancelAnimationFrame(rafId)
       lastClipStartByIdRef.current = {}
       preloadedImages.forEach((img) => {
         img.onload = null
         img.onerror = null
       })
-      Object.values(createdUrls).forEach((url) => URL.revokeObjectURL(url))
     }
-  }, [mediaItems])
+  }, [mediaItems, isNearViewport])
 
   const completeTransition = useCallback(
     (event) => {
@@ -487,8 +266,7 @@ export function TrainingCarousel({ mediaItems = [] }) {
           if (
             slideItem.id !== finished.targetItem.id &&
             slideItem.type === 'video' &&
-            typeof slideItem.src === 'string' &&
-            slideItem.src.startsWith('blob:')
+            Number.isFinite(slideItem.duration)
           ) {
             const nextStart = chooseRandomClipStart(
               slideItem.duration,
@@ -540,27 +318,6 @@ export function TrainingCarousel({ mediaItems = [] }) {
         )
         resolvedIndex = idx !== -1 ? idx : 0
       }
-
-      const activeSignal = mountControllerRef.current?.signal
-      rotatedClips.forEach(({ exited, nextStart }) => {
-        const seekTime =
-          nextStart > 0.02
-            ? nextStart
-            : Math.min(0.05, Math.max(0, (exited.duration || 1) - 0.1))
-        extractVideoFrameFromBlob(exited.src, activeSignal, () => ({
-          clipStart: nextStart,
-          seekTime,
-        })).then(({ poster }) => {
-          if (activeSignal?.aborted || !poster) return
-          setQueue((prev) =>
-            prev.map((item) =>
-              item.id === exited.id && item.clipStart === nextStart
-                ? { ...item, poster }
-                : item
-            )
-          )
-        })
-      })
 
       activeIndexRef.current = resolvedIndex
       setActiveIndex(resolvedIndex)
@@ -1163,7 +920,7 @@ export function TrainingCarousel({ mediaItems = [] }) {
     .join(' ')
 
   return (
-    <div className="training-showcase">
+    <div ref={showcaseRef} className="training-showcase">
       <div
         className={`training-media${isDragging ? ' is-dragging' : ''}`}
         onMouseEnter={() => {
@@ -1206,7 +963,8 @@ export function TrainingCarousel({ mediaItems = [] }) {
                     src={item.src}
                     alt={item.alt}
                     draggable="false"
-                    loading="eager"
+                    loading="lazy"
+                    decoding="async"
                     onError={() => {
                       failedImageIdsRef.current.add(item.id)
                     }}
@@ -1225,18 +983,41 @@ export function TrainingCarousel({ mediaItems = [] }) {
                       poster={item.poster}
                       muted
                       playsInline
-                      preload="auto"
+                      preload={isActiveSlide ? 'auto' : 'metadata'}
                       controls={false}
                       disablePictureInPicture
                       disableRemotePlayback
                       onLoadedMetadata={(e) => {
                         const video = e.currentTarget
+                        const vidDuration =
+                          Number.isFinite(video.duration) && video.duration > 0
+                            ? video.duration
+                            : null
+                        let targetStart = item.clipStart
+                        if (vidDuration && !Number.isFinite(item.duration)) {
+                          targetStart = chooseRandomClipStart(
+                            vidDuration,
+                            lastClipStartByIdRef.current[item.id]
+                          )
+                          lastClipStartByIdRef.current[item.id] = targetStart
+                          setQueue((prev) =>
+                            prev.map((entry) =>
+                              entry.id === item.id
+                                ? {
+                                    ...entry,
+                                    duration: vidDuration,
+                                    clipStart: targetStart,
+                                  }
+                                : entry
+                            )
+                          )
+                        }
                         if (
-                          Number.isFinite(item.clipStart) &&
-                          Math.abs(video.currentTime - item.clipStart) > 0.35
+                          Number.isFinite(targetStart) &&
+                          Math.abs(video.currentTime - targetStart) > 0.35
                         ) {
                           try {
-                            video.currentTime = item.clipStart
+                            video.currentTime = targetStart
                           } catch {
                             // ignore
                           }

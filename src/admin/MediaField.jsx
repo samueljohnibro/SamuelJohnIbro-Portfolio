@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { FaviconCandidateImg } from '../components/ProjectLogo.jsx'
 import { REPO_MEDIA_ASSETS } from '../data/defaultPortfolio.js'
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 
 export function MediaField({
@@ -20,9 +21,20 @@ export function MediaField({
   onNotify,
 }) {
   const fileInputRef = useRef(null)
+  const pickerModalRef = useRef(null)
+  const pickerCloseRef = useRef(null)
   const [isUploading, setIsUploading] = useState(false)
   const [progress, setProgress] = useState(0)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
+
+  const closePicker = useCallback(() => setIsPickerOpen(false), [])
+
+  useModalFocusTrap({
+    isOpen: isPickerOpen,
+    containerRef: pickerModalRef,
+    initialFocusRef: pickerCloseRef,
+    onClose: closePicker,
+  })
 
   const handleFileChange = async (event) => {
     const file = event.target.files?.[0]
@@ -185,10 +197,18 @@ export function MediaField({
             if (e.target === e.currentTarget) setIsPickerOpen(false)
           }}
         >
-          <div className="admin-modal" role="dialog" aria-modal="true">
+          <div
+            ref={pickerModalRef}
+            className="admin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="media-picker-title"
+            tabIndex={-1}
+          >
             <div className="admin-modal-header">
-              <strong>Select Media Asset</strong>
+              <strong id="media-picker-title">Select Media Asset</strong>
               <button
+                ref={pickerCloseRef}
                 type="button"
                 className="admin-btn admin-btn-sm"
                 onClick={() => setIsPickerOpen(false)}

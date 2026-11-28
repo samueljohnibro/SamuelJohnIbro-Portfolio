@@ -4,6 +4,7 @@ import {
   resolveProjectLogo,
   sortProjectsByStatusAndTimeline,
 } from '../data/defaultPortfolio.js'
+import { formatExperienceTimelineRange } from '../data/experienceMeta.js'
 import { computeReviewsSummary } from '../data/reviewsMeta.js'
 
 export const DEFAULT_CANONICAL_ORIGIN = 'https://sji.sjip.workers.dev'
@@ -368,7 +369,8 @@ export function buildJsonLdGraph(
   origin = DEFAULT_CANONICAL_ORIGIN,
   updatedAt = null,
   env = null,
-  approvedReviews = []
+  approvedReviews = [],
+  publishedExperiences = []
 ) {
   const meta = resolveSeoMetadata(portfolio, origin, env)
   const sortedProjects = sortProjectsByStatusAndTimeline(portfolio?.projects || [])
@@ -381,14 +383,23 @@ export function buildJsonLdGraph(
   const visibleSkills = (portfolio?.skills || []).filter(
     (item) => item && item.visible !== false
   )
+  const confirmedExperiences = (Array.isArray(publishedExperiences)
+    ? publishedExperiences
+    : []
+  ).filter(
+    (exp) =>
+      exp &&
+      (exp.classification === 'current' || exp.classification === 'past')
+  )
 
   const knowsAbout = dedupeStrings(
     [
       ...visibleSkills.flatMap((group) => group.items || []),
       ...sortedProjects.flatMap((project) => project.tags || []),
       ...visibleExtras.flatMap((extra) => extra.tags || []),
+      ...confirmedExperiences.flatMap((exp) => exp.skills || []),
     ],
-    50
+    60
   )
 
   const portraitAbs = toAbsoluteUrl(portfolio?.about?.image?.src || '', origin)
@@ -453,6 +464,25 @@ export function buildJsonLdGraph(
     return ''
   })()
 
+  const confirmedOccupations = confirmedExperiences.map((exp) => ({
+    '@type': 'Role',
+    roleName: exp.title,
+    ...(exp.startDate ? { startDate: exp.startDate } : {}),
+    ...(exp.endDate && !exp.isCurrent ? { endDate: exp.endDate } : {}),
+    ...(exp.shortDescription
+      ? { description: stripMarkdownBold(exp.shortDescription) }
+      : {}),
+    ...(exp.organization
+      ? {
+          memberOf: {
+            '@type': 'Organization',
+            name: exp.organization,
+            ...(exp.organizationUrl ? { url: exp.organizationUrl } : {}),
+          },
+        }
+      : {}),
+  }))
+
   const personNode = {
     '@type': 'Person',
     '@id': `${origin}/#person`,
@@ -476,6 +506,9 @@ export function buildJsonLdGraph(
       ? { homeLocation: { '@type': 'Place', name: meta.location } }
       : {}),
     worksFor: { '@id': `${origin}/#organization` },
+    ...(confirmedOccupations.length > 0
+      ? { hasOccupation: confirmedOccupations }
+      : {}),
     ...(alumniOf.length > 0 ? { alumniOf } : {}),
     ...(hasCredential.length > 0 ? { hasCredential } : {}),
     ...(knowsAbout.length > 0 ? { knowsAbout } : {}),
@@ -837,7 +870,8 @@ ${imageXml}
 export function buildLlmsTxt(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
-  approvedReviews = []
+  approvedReviews = [],
+  publishedExperiences = []
 ) {
   const meta = resolveSeoMetadata(portfolio, origin)
   const lines = [
@@ -876,6 +910,62 @@ export function buildLlmsTxt(
     for (const p of portfolio.about.paragraphs) {
       lines.push(stripMarkdownBold(p), '')
     }
+  }
+
+  const confirmedExperiences = (Array.isArray(publishedExperiences)
+    ? publishedExperiences
+    : []
+  ).filter(
+    (exp) =>
+      exp &&
+      (exp.classification === 'current' || exp.classification === 'past')
+  )
+  const plannedExperiences = (Array.isArray(publishedExperiences)
+    ? publishedExperiences
+    : []
+  ).filter(
+    (exp) =>
+      exp &&
+      (exp.classification === 'planned' || exp.classification === 'milestone')
+  )
+
+  if (
+    portfolio?.experienceSection?.visible !== false &&
+    confirmedExperiences.length > 0
+  ) {
+    lines.push('## Professional Experience', '')
+    for (const exp of confirmedExperiences) {
+      const range = formatExperienceTimelineRange(exp)
+      const header = `### ${exp.title}${exp.organization ? ` — ${exp.organization}` : ''}`
+      lines.push(header)
+      lines.push(
+        `- **Type**: ${exp.engagementLabel || exp.engagementType}${range ? ` (${range})` : ''}`
+      )
+      if (exp.shortDescription) {
+        lines.push(stripMarkdownBold(exp.shortDescription))
+      }
+      if (Array.isArray(exp.projects) && exp.projects.length > 0) {
+        lines.push(
+          `- **Related Projects**: ${exp.projects.map((p) => p.title).join(', ')}`
+        )
+      }
+      lines.push('')
+    }
+  }
+
+  if (
+    portfolio?.experienceSection?.visible !== false &&
+    portfolio?.experienceSection?.showPlanned !== false &&
+    plannedExperiences.length > 0
+  ) {
+    lines.push('## Upcoming & Planned Initiatives (Future Roadmap)', '')
+    for (const exp of plannedExperiences) {
+      const range = formatExperienceTimelineRange(exp)
+      lines.push(
+        `- **${exp.title}**${exp.organization ? ` (${exp.organization})` : ''}${range ? ` — ${range}` : ''}: ${stripMarkdownBold(exp.shortDescription || '')}`
+      )
+    }
+    lines.push('')
   }
 
   const projects = sortProjectsByStatusAndTimeline(portfolio?.projects || [])
