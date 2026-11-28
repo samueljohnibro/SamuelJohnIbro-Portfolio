@@ -192,27 +192,99 @@
   flex: 1;
 }
 
+/* Frameless organisation logo: the artwork sits directly on the card with a
+   soft aura + tiny spark behind it instead of a boxed tile. */
 .experience-org-mark {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
+  position: relative;
+  isolation: isolate;
+  width: 56px;
+  height: 56px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, rgba(200, 155, 60, 0.16), rgba(110, 20, 41, 0.22));
-  border: 1px solid rgba(200, 155, 60, 0.28);
-  overflow: hidden;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
   color: var(--gold-light);
   font-weight: 800;
-  font-size: 0.95rem;
+  font-size: 1.05rem;
   letter-spacing: 0.04em;
+}
+
+/* Soft light halo */
+.experience-org-mark::before {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  z-index: -1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(223, 183, 101, 0.34) 0%, rgba(200, 155, 60, 0.16) 34%, transparent 68%),
+    radial-gradient(circle at 70% 78%, rgba(158, 42, 71, 0.3) 0%, transparent 60%);
+  filter: blur(7px);
+  opacity: 0.85;
+  animation: experienceLogoAura 5.5s ease-in-out infinite;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+/* Thin arc + spark accent */
+.experience-org-mark::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: -1;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  border-top-color: rgba(223, 183, 101, 0.55);
+  border-right-color: rgba(158, 42, 71, 0.4);
+  transform: rotate(-24deg);
+  opacity: 0.8;
+  transition: transform 0.6s ease, opacity 0.3s ease;
 }
 
 .experience-org-mark img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
+  filter:
+    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 0 10px rgba(223, 183, 101, 0.28));
+}
+
+.experience-item:hover .experience-org-mark::before,
+.experience-item.is-expanded .experience-org-mark::before {
+  opacity: 1;
+  transform: scale(1.12);
+}
+
+.experience-item:hover .experience-org-mark::after,
+.experience-item.is-expanded .experience-org-mark::after {
+  transform: rotate(120deg);
+  opacity: 1;
+}
+
+@keyframes experienceLogoAura {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .experience-org-mark::before {
+    animation: none;
+  }
+  .experience-org-mark::before,
+  .experience-org-mark::after {
+    transition: none;
+  }
 }
 
 .experience-title-block {
@@ -871,9 +943,8 @@
   }
 
   .experience-org-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 11px;
+    width: 46px;
+    height: 46px;
   }
 
   .experience-expand-btn {
