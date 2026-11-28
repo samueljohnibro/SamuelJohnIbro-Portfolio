@@ -9,6 +9,7 @@ import {
 import { DEFAULT_PORTFOLIO, resolveHeadlineParts } from '../../data/defaultPortfolio.js'
 import { useReducedMotion } from '../../hooks/useReducedMotion.js'
 import { renderRichText } from '../../utils/richText.jsx'
+import { getSkillLogoUrl, shuffleArray } from '../../data/skillLogos.js'
 
 const TYPEWRITER_SPEED = 55
 const TYPEWRITER_RESTART_DELAY = 7000
@@ -362,7 +363,8 @@ export function HeroSection({
     ? sliceLineHeadlineParts(activeHeroText, 0, typedLen, beforeEnd, accentEnd)
     : null
 
-  const capabilityItems = useMemo(() => {
+  // Collect all visible skill names (unlimited).
+  const rawCapabilityItems = useMemo(() => {
     const items = []
     for (const group of skills || []) {
       if (!group || group.visible === false) continue
@@ -370,11 +372,22 @@ export function HeroSection({
         if (skill && !items.includes(skill)) {
           items.push(skill)
         }
-        if (items.length >= 10) return items
       }
     }
     return items
   }, [skills])
+
+  // Keep a randomly-shuffled stable copy.
+  // useState initializer runs only once (before skills loads from the API),
+  // so we keep a ref-guarded effect that shuffles exactly once when items arrive.
+  const [capabilityItems, setCapabilityItems] = useState([])
+  const didShuffleRef = useRef(false)
+  useEffect(() => {
+    if (rawCapabilityItems.length > 0 && !didShuffleRef.current) {
+      didShuffleRef.current = true
+      setCapabilityItems(shuffleArray([...rawCapabilityItems]))
+    }
+  }, [rawCapabilityItems])
 
   const primaryCredential = useMemo(
     () => (credentials || []).find((c) => c && c.visible !== false) || null,
@@ -577,14 +590,28 @@ export function HeroSection({
 
       {capabilityItems.length > 0 && (
         <div className="hero-stack-strip" aria-label="Core technical capabilities">
-          <span className="hero-stack-label">CORE TOOLKIT</span>
-          <div className="hero-stack-chips">
-            {capabilityItems.map((item) => (
-              <a key={item} href="#skills" className="hero-stack-chip">
-                {item}
-              </a>
-            ))}
+          <span className="hero-stack-label" aria-hidden="true">CORE TOOLKIT</span>
+          {/* Duplicate the track so the marquee loops seamlessly */}
+          <div
+            className={`hero-stack-track${prefersReducedMotion ? ' hero-stack-track--paused' : ''}`}
+            aria-hidden="true"
+          >
+            {[...capabilityItems, ...capabilityItems].map((item, idx) => {
+              const logoUrl = getSkillLogoUrl(item)
+              if (!logoUrl) return null
+              return (
+                <span key={`${item}-${idx}`} className="hero-stack-logo-item">
+                  <img src={logoUrl} alt="" draggable="false" />
+                </span>
+              )
+            })}
           </div>
+          {/* Screen-reader-only list of technologies */}
+          <ul className="sr-only">
+            {capabilityItems.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
         </div>
       )}
     </section>

@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { useMasonryGrid } from '../../hooks/useMasonryGrid.js'
 import { SectionHeader } from '../ui/SectionHeader.jsx'
+import { getSkillLogoUrl } from '../../data/skillLogos.js'
 
 export function SkillsSection({ skillsSection, skills = [] }) {
   const skillsGridRef = useRef(null)
@@ -66,11 +67,26 @@ export function SkillsSection({ skillsSection, skills = [] }) {
               )}
 
               <ul className="skill-chips-list" aria-label={`${group.title} technologies`}>
-                {items.map((skill) => (
-                  <li key={skill} className="skill-chip">
-                    {skill}
-                  </li>
-                ))}
+                {items.map((skill) => {
+                  const logoUrl = getSkillLogoUrl(skill)
+                  return (
+                    <li key={skill} className="skill-chip">
+                      {logoUrl ? (
+                        <>
+                          <img
+                            src={logoUrl}
+                            alt=""
+                            className="skill-chip-logo"
+                            draggable="false"
+                          />
+                          <span className="skill-chip-name">{skill}</span>
+                        </>
+                      ) : (
+                        <span className="skill-chip-name">{skill}</span>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </article>
           )

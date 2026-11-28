@@ -1082,49 +1082,97 @@ main {
   transform: translateX(2px);
 }
 
+/* ---- Hero stack marquee strip ---- */
 .hero-stack-strip {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 18px;
-  padding: 14px 18px;
+  gap: 14px;
+  padding: 14px 20px;
   border: 1px solid rgba(163, 163, 163, 0.14);
   border-radius: 14px;
   background: rgba(14, 14, 14, 0.64);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  overflow: hidden;
+  /* Fade the edges so logos scroll in/out gracefully */
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 6%,
+    black 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 6%,
+    black 94%,
+    transparent 100%
+  );
 }
 
 .hero-stack-label {
+  flex-shrink: 0;
   color: var(--accent);
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.12em;
   white-space: nowrap;
+  /* Pull label out of the masked overflow region */
+  position: relative;
+  z-index: 1;
 }
 
-.hero-stack-chips {
+/* The scrolling track — duplicated content inside for seamless loop */
+.hero-stack-track {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 28px;
+  /* width is determined by content; animation moves it left */
+  width: max-content;
+  animation: hero-marquee 28s linear infinite;
+  will-change: transform;
 }
 
-.hero-stack-chip {
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(163, 163, 163, 0.18);
-  background: rgba(24, 24, 24, 0.72);
-  color: #dcdcdc;
-  font-size: 0.74rem;
-  font-weight: 600;
-  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+.hero-stack-track--paused {
+  animation-play-state: paused;
 }
 
-.hero-stack-chip:hover {
-  border-color: rgba(200, 155, 60, 0.5);
-  background: rgba(110, 20, 41, 0.22);
-  color: #ffffff;
-  transform: translateY(-1px);
+@keyframes hero-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-stack-track {
+    animation-play-state: paused;
+  }
+}
+
+.hero-stack-logo-item {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+}
+
+.hero-stack-logo-item img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  /* Desaturate so logos sit uniformly in the dark palette */
+  filter: grayscale(0.4) brightness(0.78) saturate(0.7);
+  transition: filter 0.25s ease, transform 0.2s ease;
+  pointer-events: none;
+  user-select: none;
+}
+
+.hero-stack-logo-item:hover img {
+  filter: grayscale(0) brightness(1.1) saturate(1.1);
+  transform: scale(1.18);
 }
 
 /* =========================
@@ -2586,6 +2634,9 @@ main {
 }
 
 .skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid rgba(163, 163, 163, 0.2);
@@ -2596,10 +2647,26 @@ main {
   transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, transform 0.2s ease;
 }
 
+/* Logo inside skill chips */
+.skill-chip-logo {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: grayscale(0.3) brightness(0.82) saturate(0.75);
+  transition: filter 0.2s ease;
+  pointer-events: none;
+  user-select: none;
+}
+
 .skill-group-card:hover .skill-chip {
   border-color: rgba(200, 155, 60, 0.34);
   background: rgba(200, 155, 60, 0.08);
   color: #ffffff;
+}
+
+.skill-group-card:hover .skill-chip-logo {
+  filter: grayscale(0) brightness(1) saturate(1);
 }
 
 /* =========================================================

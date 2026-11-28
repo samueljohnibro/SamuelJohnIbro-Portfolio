@@ -713,7 +713,9 @@ export function SpaceBackground() {
         : null
     let prefersReducedMotion = Boolean(reducedMotionQuery?.matches)
 
-    const shouldAnimate = () => !isDisposed && !prefersReducedMotion && !document.hidden
+    // Never pause for tab visibility — the background must always animate.
+    // We only stop if the component is unmounted or reduced-motion is requested.
+    const shouldAnimate = () => !isDisposed && !prefersReducedMotion
 
     const tick = (rafTimestamp) => {
       if (!shouldAnimate()) {
