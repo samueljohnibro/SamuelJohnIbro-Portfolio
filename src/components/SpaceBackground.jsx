@@ -707,21 +707,8 @@ export function SpaceBackground() {
     let creditedClock = getMonotonicNow()
     let elapsedSec = 0
 
-    const reducedMotionQuery =
-      typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null
-    let prefersReducedMotion = Boolean(reducedMotionQuery?.matches)
-
-    // Never pause for tab visibility — the background must always animate.
-    // We only stop if the component is unmounted or reduced-motion is requested.
-    const shouldAnimate = () => !isDisposed && !prefersReducedMotion
-
     const tick = (rafTimestamp) => {
-      if (!shouldAnimate()) {
-        frameHandle = null
-        return
-      }
+      if (isDisposed) return
 
       const clockNow = getMonotonicNow()
       const now =
@@ -750,23 +737,9 @@ export function SpaceBackground() {
       scheduleNextFrame(tick)
     }
 
-    const syncAnimationLoop = () => {
-      if (shouldAnimate()) {
-        if (frameHandle === null) {
-          creditedClock = getMonotonicNow()
-          scheduleNextFrame(tick)
-        }
-      } else {
-        cancelScheduledFrame()
-        drawScene(elapsedSec, 0)
-      }
-    }
-
     resizeCanvas()
-    drawScene(0, prefersReducedMotion ? 0 : 1 / 60)
-    if (shouldAnimate()) {
-      scheduleNextFrame(tick)
-    }
+    drawScene(0, 1 / 60)
+    scheduleNextFrame(tick)
 
     const handleScroll = () => {
       scrollY = window.scrollY || window.pageYOffset || 0
@@ -807,19 +780,8 @@ export function SpaceBackground() {
     }
 
     const handleVisibilityChange = () => {
-      syncAnimationLoop()
-    }
-
-    const handleReducedMotionChange = (event) => {
-      prefersReducedMotion = Boolean(event.matches)
-      syncAnimationLoop()
-    }
-
-    if (reducedMotionQuery) {
-      if (typeof reducedMotionQuery.addEventListener === 'function') {
-        reducedMotionQuery.addEventListener('change', handleReducedMotionChange)
-      } else if (typeof reducedMotionQuery.addListener === 'function') {
-        reducedMotionQuery.addListener(handleReducedMotionChange)
+      if (!document.hidden) {
+        creditedClock = getMonotonicNow()
       }
     }
 
@@ -843,13 +805,6 @@ export function SpaceBackground() {
       if (typeof window.matchMedia !== 'function') return
       if (dprMediaQuery && typeof dprMediaQuery.removeEventListener === 'function') {
         dprMediaQuery.removeEventListener('change', handleDprChange)
-      }
-      if (reducedMotionQuery) {
-        if (typeof reducedMotionQuery.removeEventListener === 'function') {
-          reducedMotionQuery.removeEventListener('change', handleReducedMotionChange)
-        } else if (typeof reducedMotionQuery.removeListener === 'function') {
-          reducedMotionQuery.removeListener(handleReducedMotionChange)
-        }
       }
       const currentDpr = window.devicePixelRatio || 1
       dprMediaQuery = window.matchMedia(`(resolution: ${currentDpr}dppx)`)
@@ -886,13 +841,6 @@ export function SpaceBackground() {
       }
       if (dprMediaQuery && typeof dprMediaQuery.removeEventListener === 'function') {
         dprMediaQuery.removeEventListener('change', handleDprChange)
-      }
-      if (reducedMotionQuery) {
-        if (typeof reducedMotionQuery.removeEventListener === 'function') {
-          reducedMotionQuery.removeEventListener('change', handleReducedMotionChange)
-        } else if (typeof reducedMotionQuery.removeListener === 'function') {
-          reducedMotionQuery.removeListener(handleReducedMotionChange)
-        }
       }
       window.removeEventListener('resize', resizeCanvas)
       window.removeEventListener('orientationchange', resizeCanvas)

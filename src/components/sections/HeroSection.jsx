@@ -7,7 +7,6 @@ import {
   useState,
 } from 'react'
 import { DEFAULT_PORTFOLIO, resolveHeadlineParts } from '../../data/defaultPortfolio.js'
-import { useReducedMotion } from '../../hooks/useReducedMotion.js'
 import { renderRichText } from '../../utils/richText.jsx'
 import { getSkillLogoUrl, shuffleArray } from '../../data/skillLogos.js'
 
@@ -167,7 +166,6 @@ export function HeroSection({
   liveProjectCount = 0,
   restartSignal = 0,
 }) {
-  const prefersReducedMotion = useReducedMotion()
   const heroText = hero?.headline || DEFAULT_PORTFOLIO.hero.headline
   const [typedCount, setTypedCount] = useState(0)
   const [heroLineLayout, setHeroLineLayout] = useState(null)
@@ -186,10 +184,6 @@ export function HeroSection({
 
   const restartTyping = useCallback(() => {
     clearTypewriterTimer()
-    if (prefersReducedMotion) {
-      setTypedCount(heroText.length)
-      return
-    }
     setTypedCount(0)
 
     let currentCount = 0
@@ -213,7 +207,7 @@ export function HeroSection({
       typeNextCharacter,
       TYPEWRITER_SPEED
     )
-  }, [clearTypewriterTimer, heroText, prefersReducedMotion])
+  }, [clearTypewriterTimer, heroText])
 
   useEffect(() => {
     restartTypingRef.current = restartTyping
@@ -233,14 +227,6 @@ export function HeroSection({
     const heroElement = heroSectionRef.current
     if (!heroElement || typeof window === 'undefined' || !heroText) {
       return undefined
-    }
-
-    if (prefersReducedMotion) {
-      clearTypewriterTimer()
-      const id = window.setTimeout(() => {
-        setTypedCount(heroText.length)
-      }, 0)
-      return () => window.clearTimeout(id)
     }
 
     let isHeroVisible = false
@@ -270,7 +256,7 @@ export function HeroSection({
       observer.disconnect()
       clearTypewriterTimer()
     }
-  }, [clearTypewriterTimer, heroText, prefersReducedMotion, restartTyping])
+  }, [clearTypewriterTimer, heroText, restartTyping])
 
   const headlineSplit = useMemo(
     () => resolveHeadlineParts(heroText, hero?.accentPhrase),
@@ -316,10 +302,9 @@ export function HeroSection({
     }
   }, [heroText, hero?.accentPhrase])
 
-  const effectiveTypedCount = prefersReducedMotion ? heroText.length : typedCount
   const activeHeroText = heroText.slice(
     0,
-    Math.min(effectiveTypedCount, heroText.length)
+    Math.min(typedCount, heroText.length)
   )
   const typedLen = activeHeroText.length
   const beforeEnd = headlineSplit.before.length
@@ -431,12 +416,10 @@ export function HeroSection({
 
           <h1
             className={
-              !prefersReducedMotion && heroHeadingHeight !== null
-                ? 'hero-headline-animated'
-                : undefined
+              heroHeadingHeight !== null ? 'hero-headline-animated' : undefined
             }
             style={
-              !prefersReducedMotion && heroHeadingHeight !== null
+              heroHeadingHeight !== null
                 ? { height: `${heroHeadingHeight}px` }
                 : undefined
             }
@@ -452,9 +435,7 @@ export function HeroSection({
             </span>
 
             <span className="hero-typewriter" aria-hidden="true">
-              {prefersReducedMotion
-                ? renderHeadlineParts(headlineSplit)
-                : renderedHeroLines
+              {renderedHeroLines
                   ? renderedHeroLines.map((parts, idx) => {
                       const isCurrentLine = idx === renderedHeroLines.length - 1
                       const hasText = Boolean(
@@ -591,20 +572,39 @@ export function HeroSection({
       {capabilityItems.length > 0 && (
         <div className="hero-stack-strip" aria-label="Core technical capabilities">
           <span className="hero-stack-label" aria-hidden="true">CORE TOOLKIT</span>
-          {/* Duplicate the track so the marquee loops seamlessly */}
-          <div
-            className={`hero-stack-track${prefersReducedMotion ? ' hero-stack-track--paused' : ''}`}
-            aria-hidden="true"
-          >
-            {[...capabilityItems, ...capabilityItems].map((item, idx) => {
-              const logoUrl = getSkillLogoUrl(item)
-              if (!logoUrl) return null
-              return (
-                <span key={`${item}-${idx}`} className="hero-stack-logo-item">
-                  <img src={logoUrl} alt="" draggable="false" />
-                </span>
-              )
-            })}
+          {/*
+            hero-stack-marquee-window: flex:1 + min-width:0 + overflow:hidden
+            This is the CRITICAL wrapper — without it the track is a flex
+            child and gets squashed to fit the container, making animation invisible.
+            The track must be wider than the viewport to scroll; it can only do
+            that inside a constrained overflow:hidden parent.
+          */}
+          <div className="hero-stack-marquee-window" aria-hidden="true">
+            {/* 4× copies → seamless loop even with few items on wide viewports */}
+            <div className="hero-stack-track">
+              {[
+                ...capabilityItems,
+                ...capabilityItems,
+                ...capabilityItems,
+                ...capabilityItems,
+              ].map((item, idx) => {
+                const logoUrl = getSkillLogoUrl(item)
+                if (!logoUrl) return null
+                return (
+                  <span key={`${item}-${idx}`} className="hero-stack-logo-item">
+                    <img
+                      src={logoUrl}
+                      alt=""
+                      draggable="false"
+                      onError={(e) => {
+                        // Silently hide logos the CDN doesn't serve
+                        e.currentTarget.parentElement.style.display = 'none'
+                      }}
+                    />
+                  </span>
+                )
+              })}
+            </div>
           </div>
           {/* Screen-reader-only list of technologies */}
           <ul className="sr-only">

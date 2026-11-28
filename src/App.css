@@ -1084,7 +1084,7 @@ main {
 
 /* ---- Hero stack marquee strip ---- */
 .hero-stack-strip {
-  position: relative;
+  /* flex row: label sits left, marquee window fills remaining space */
   display: flex;
   align-items: center;
   gap: 14px;
@@ -1094,8 +1094,32 @@ main {
   background: rgba(14, 14, 14, 0.64);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  /* NO overflow:hidden here — the label must remain fully visible */
+}
+
+.hero-stack-label {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+/*
+  The clipping window for the scrolling track.
+  KEY PROPERTIES:
+    flex: 1          → expands to fill the strip after the label
+    min-width: 0     → allows a flex item to shrink below its content size
+    overflow: hidden → clips the track so logos scroll in/out
+  Without this wrapper the track is a direct flex child and gets
+  constrained to the container width, preventing any visible scroll.
+*/
+.hero-stack-marquee-window {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  /* Fade the edges so logos scroll in/out gracefully */
+  /* Soft fade at both edges so logos appear/disappear gracefully */
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0%,
@@ -1112,31 +1136,19 @@ main {
   );
 }
 
-.hero-stack-label {
-  flex-shrink: 0;
-  color: var(--accent);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  white-space: nowrap;
-  /* Pull label out of the masked overflow region */
-  position: relative;
-  z-index: 1;
-}
-
-/* The scrolling track — duplicated content inside for seamless loop */
+/*
+  The scrolling track.
+  width: max-content → unconstrained; grows as wide as all logos need
+  animation moves it left by -50% of its own width.
+  With 4× copies this is seamless: positions 0 and 2 look identical.
+*/
 .hero-stack-track {
   display: flex;
   align-items: center;
-  gap: 28px;
-  /* width is determined by content; animation moves it left */
+  gap: 20px;
   width: max-content;
-  animation: hero-marquee 28s linear infinite;
+  animation: hero-marquee 32s linear infinite;
   will-change: transform;
-}
-
-.hero-stack-track--paused {
-  animation-play-state: paused;
 }
 
 @keyframes hero-marquee {
@@ -1144,35 +1156,31 @@ main {
   to   { transform: translateX(-50%); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hero-stack-track {
-    animation-play-state: paused;
-  }
-}
+/* Always animate — no prefers-reduced-motion pause for this element */
 
 .hero-stack-logo-item {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
 }
 
 .hero-stack-logo-item img {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   object-fit: contain;
-  /* Desaturate so logos sit uniformly in the dark palette */
-  filter: grayscale(0.4) brightness(0.78) saturate(0.7);
+  /* Desaturate so all logos sit uniformly in the dark palette */
+  filter: grayscale(0.35) brightness(0.8) saturate(0.65);
   transition: filter 0.25s ease, transform 0.2s ease;
   pointer-events: none;
   user-select: none;
 }
 
 .hero-stack-logo-item:hover img {
-  filter: grayscale(0) brightness(1.1) saturate(1.1);
-  transform: scale(1.18);
+  filter: grayscale(0) brightness(1.15) saturate(1.1);
+  transform: scale(1.22);
 }
 
 /* =========================
@@ -6849,11 +6857,8 @@ button:focus:not(:focus-visible) {
     scroll-behavior: auto;
   }
 
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
+  /*
+    Intentionally no global animation kill-switch: the orbital background,
+    typewriter cursor, and toolkit marquee must always animate.
+  */
 }

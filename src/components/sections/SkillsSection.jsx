@@ -78,6 +78,9 @@ export function SkillsSection({ skillsSection, skills = [] }) {
                             alt=""
                             className="skill-chip-logo"
                             draggable="false"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none'
+                            }}
                           />
                           <span className="skill-chip-name">{skill}</span>
                         </>

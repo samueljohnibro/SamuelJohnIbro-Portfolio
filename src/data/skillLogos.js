@@ -17,7 +17,9 @@ const SKILL_SLUG_MAP = {
   typescript: 'typescript',
   python: 'python',
   dart: 'dart',
-  java: 'java',
+  // Java: Oracle removed it from Simple Icons due to trademark.
+  // 'openjdk' is the accepted replacement slug on Simple Icons.
+  java: 'openjdk',
   kotlin: 'kotlin',
   swift: 'swift',
   'c#': 'csharp',
@@ -34,7 +36,8 @@ const SKILL_SLUG_MAP = {
   haskell: 'haskell',
   // Web fundamentals
   html: 'html5',
-  css: 'css3',
+  // Simple Icons uses 'css' (new logo) not 'css3' (old shield — may 404 on CDN)
+  css: 'css',
   sass: 'sass',
   scss: 'sass',
   // Frameworks & libraries
