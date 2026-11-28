@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExperienceTimelineItem } from '../components/sections/ExperienceTimelineItem.jsx'
-import { isProjectLive } from '../data/defaultPortfolio.js'
+import { isProjectLive, resolveProjectLogo } from '../data/defaultPortfolio.js'
 import {
   EXPERIENCE_CLASSIFICATIONS,
   EXPERIENCE_ENGAGEMENT_TYPES,
@@ -15,14 +15,14 @@ import { MediaField } from './MediaField.jsx'
 
 function createBlankExperienceForm(classification = 'past') {
   const isFuture =
-    classification === 'future_planned' || classification === 'future_scheduled'
+    classification === 'planned' || classification === 'milestone'
   return {
     id: null,
     title: '',
     organization: '',
     organizationLogoUrl: '',
     organizationUrl: '',
-    engagementType: isFuture ? 'initiative' : 'full_time',
+    engagementType: isFuture ? 'other' : 'employment_full_time',
     rawEngagementLabel: '',
     classification,
     location: '',
@@ -58,7 +58,7 @@ function experienceToForm(exp) {
     organization: exp.organization || '',
     organizationLogoUrl: exp.organizationLogoUrl || '',
     organizationUrl: exp.organizationUrl || '',
-    engagementType: exp.engagementType || 'full_time',
+    engagementType: exp.engagementType || 'employment_full_time',
     rawEngagementLabel: exp.rawEngagementLabel || '',
     classification: exp.classification || 'past',
     location: exp.location || '',
@@ -303,8 +303,8 @@ export function ExperienceAdminPanel({
         if (statusFilter === 'archived' && item.publicationStatus !== 'archived') return false
         if (
           statusFilter === 'planned' &&
-          item.classification !== 'future_planned' &&
-          item.classification !== 'future_scheduled'
+          item.classification !== 'planned' &&
+          item.classification !== 'milestone'
         ) {
           return false
         }
@@ -386,8 +386,8 @@ export function ExperienceAdminPanel({
     setSavingForm(true)
     try {
       const isFuture =
-        form.classification === 'future_planned' ||
-        form.classification === 'future_scheduled'
+        form.classification === 'planned' ||
+        form.classification === 'milestone'
       const body = {
         ...form,
         isCurrent: !isFuture && (form.classification === 'current' || form.isCurrent),
@@ -569,15 +569,18 @@ export function ExperienceAdminPanel({
       .map((rel) => {
         const proj = projectLookup.get(rel.projectId)
         if (!proj) return null
+        const liveUrl = proj.liveUrl || proj.url || null
+        const resolved = resolveProjectLogo(proj, liveUrl || '')
         return {
           projectId: proj.id,
           roleNote: rel.roleNote || '',
           title: proj.title || proj.id,
           status: proj.status || '',
           isLive: isProjectLive(proj),
-          logoSrc: proj.logo?.src || null,
-          logoAlt: proj.logo?.alt || proj.title || '',
-          liveUrl: proj.liveUrl || proj.url || null,
+          logoSrc: resolved?.src || null,
+          logoCandidates: resolved?.candidates || [],
+          logoAlt: resolved?.alt || proj.title || '',
+          liveUrl,
         }
       })
       .filter(Boolean)
@@ -594,8 +597,8 @@ export function ExperienceAdminPanel({
   }, [draft.projects, form])
 
   const isFutureForm =
-    form.classification === 'future_planned' ||
-    form.classification === 'future_scheduled'
+    form.classification === 'planned' ||
+    form.classification === 'milestone'
 
   return (
     <section className="admin-panel">
@@ -620,7 +623,7 @@ export function ExperienceAdminPanel({
           <button
             type="button"
             className="admin-btn admin-btn-sm"
-            onClick={() => openNewEditor('future_planned')}
+            onClick={() => openNewEditor('planned')}
           >
             + Planned Milestone
           </button>
@@ -733,7 +736,7 @@ export function ExperienceAdminPanel({
             >
               <option value="all">All engagement types</option>
               {EXPERIENCE_ENGAGEMENT_TYPES.map((opt) => (
-                <option key={opt.id} value={opt.id}>
+                <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
               ))}
@@ -1043,7 +1046,7 @@ export function ExperienceAdminPanel({
                         }}
                       >
                         {EXPERIENCE_CLASSIFICATIONS.map((c) => (
-                          <option key={c.id} value={c.id}>
+                          <option key={c.value} value={c.value}>
                             {c.label}
                           </option>
                         ))}
@@ -1060,7 +1063,7 @@ export function ExperienceAdminPanel({
                         }
                       >
                         {EXPERIENCE_ENGAGEMENT_TYPES.map((t) => (
-                          <option key={t.id} value={t.id}>
+                          <option key={t.value} value={t.value}>
                             {t.label}
                           </option>
                         ))}
@@ -1091,7 +1094,7 @@ export function ExperienceAdminPanel({
                         }
                       >
                         {EXPERIENCE_WORK_MODES.map((m) => (
-                          <option key={m.id} value={m.id}>
+                          <option key={m.value} value={m.value}>
                             {m.label}
                           </option>
                         ))}
@@ -1120,7 +1123,7 @@ export function ExperienceAdminPanel({
                         }
                       >
                         {EXPERIENCE_PUBLICATION_STATUSES.map((s) => (
-                          <option key={s.id} value={s.id}>
+                          <option key={s.value} value={s.value}>
                             {s.label}
                           </option>
                         ))}

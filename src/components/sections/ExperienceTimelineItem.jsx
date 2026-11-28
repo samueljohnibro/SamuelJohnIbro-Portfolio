@@ -8,6 +8,8 @@ import {
   getWorkModeLabel,
 } from '../../data/experienceMeta.js'
 import { renderRichText } from '../../utils/richText.jsx'
+import { buildFaviconCandidates } from '../../data/defaultPortfolio.js'
+import { FaviconCandidateImg } from '../ProjectLogo.jsx'
 
 function getOrgInitials(name = '') {
   const words = String(name || '')
@@ -341,16 +343,25 @@ export function ExperienceTimelineItem({
                     )}
                   </div>
                   <div className="experience-projects-grid">
-                    {sortedProjects.map((rel) => (
+                    {sortedProjects.map((rel) => {
+                      // Build ordered candidate list: explicit candidates (admin) or
+                      // logoSrc + favicon fallbacks derived from liveUrl (public API).
+                      const faviconFallbacks = buildFaviconCandidates(rel.liveUrl || '')
+                      const candidates = Array.isArray(rel.logoCandidates) && rel.logoCandidates.length > 0
+                        ? rel.logoCandidates
+                        : [
+                            ...(rel.logoSrc ? [rel.logoSrc] : []),
+                            ...faviconFallbacks.filter((c) => c !== rel.logoSrc),
+                          ]
+
+                      return (
                       <div key={rel.projectId} className="experience-project-card">
                         <div className="experience-project-head">
-                          {rel.logoSrc && (
-                            <img
-                              src={rel.logoSrc}
+                          {candidates.length > 0 && (
+                            <FaviconCandidateImg
+                              candidates={candidates}
                               alt={rel.logoAlt || rel.title}
                               className="experience-project-logo"
-                              loading="lazy"
-                              decoding="async"
                             />
                           )}
                           <div className="experience-project-meta">
@@ -398,7 +409,8 @@ export function ExperienceTimelineItem({
                           )}
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               )}
