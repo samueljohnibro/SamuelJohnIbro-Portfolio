@@ -287,6 +287,7 @@ function serializeProjectRelation(relRow, projectMap, includeHiddenProjects = fa
     isLive: isProjectLive(project),
     liveUrl,
     logoSrc: logo?.src || '',
+    logoCandidates: Array.isArray(logo?.candidates) ? logo.candidates : [],
     logoAlt: logo?.alt || `${project.title} logo`,
     tags: Array.isArray(project.tags) ? project.tags.slice(0, 4) : [],
   }
