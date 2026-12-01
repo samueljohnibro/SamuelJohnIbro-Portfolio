@@ -255,8 +255,8 @@ export function ChomkaNationWordmark() {
       for (let i = 0; i < moving.length; i += 1) {
         const p = moving[i]
         const disp = Math.hypot(p.x - p.ox, p.y - p.oy)
-        const t = Math.min(1, disp / 18)
-        const smoothT = 1 - Math.pow(1 - t, 1.45)
+        const t = Math.min(1, disp / 13)
+        const smoothT = 1 - Math.pow(1 - t, 1.4)
 
         let cr
         let cg
@@ -321,10 +321,11 @@ export function ChomkaNationWordmark() {
       ptr.vx *= Math.pow(0.75, dtScale)
       ptr.vy *= Math.pow(0.75, dtScale)
 
-      const hoverRadius = clamp(drawWidth * 0.095, 58, 118)
+      // Tight, intimate parting radius closely hugging the cursor (~58px max on desktop)
+      const hoverRadius = clamp(drawWidth * 0.048, 34, 60)
       const hoverRadiusSq = hoverRadius * hoverRadius
-      const pushStrength = clamp(drawWidth * 0.013, 7.5, 16)
-      const spring = 0.072 * dtScale
+      const pushStrength = clamp(drawWidth * 0.0052, 3.0, 5.8)
+      const spring = 0.078 * dtScale
       const damping = Math.pow(0.84, dtScale)
 
       let anyMoving = ptr.active
@@ -340,21 +341,21 @@ export function ChomkaNationWordmark() {
           if (distSq < hoverRadiusSq) {
             const dist = Math.sqrt(distSq) || 0.001
             const falloff = 1 - dist / hoverRadius
-            const push = Math.pow(falloff, 1.25) * pushStrength * p.seed
+            const push = Math.pow(falloff, 1.75) * pushStrength * p.seed
 
             const nx = dx / dist
             const ny = dy / dist
 
-            // Radial scatter + slight orbital curl + directional pointer wake
+            // Tight radial scatter + subtle curl + cursor-sweep wave wake
             p.vx +=
               (nx * push -
-                ny * falloff * 1.1 * p.seed +
-                ptr.vx * falloff * 0.16) *
+                ny * falloff * 0.7 * p.seed +
+                ptr.vx * falloff * 0.24) *
               dtScale
             p.vy +=
               (ny * push +
-                nx * falloff * 1.1 * p.seed +
-                ptr.vy * falloff * 0.16) *
+                nx * falloff * 0.7 * p.seed +
+                ptr.vy * falloff * 0.24) *
               dtScale
           }
         }
