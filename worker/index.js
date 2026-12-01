@@ -5063,6 +5063,18 @@ export default {
         })
       }
 
+      if (url.pathname === '/google5b2c29c38d7a2fd8.html') {
+        const body = 'google-site-verification: google5b2c29c38d7a2fd8.html'
+        return new Response(request.method === 'HEAD' ? null : body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': String(new TextEncoder().encode(body).byteLength),
+            'Cache-Control': 'public, max-age=3600',
+          },
+        })
+      }
+
       if (url.pathname === '/index.html' || url.pathname === '/home') {
         const { data } = await readPortfolioFromDb(env).catch(() => ({
           data: DEFAULT_PORTFOLIO,
