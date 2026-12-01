@@ -131,7 +131,7 @@ button:disabled {
 
 .portfolio-app {
   width: 100%;
-  overflow: hidden;
+  overflow-x: clip;
   position: relative;
   isolation: isolate;
 }
@@ -662,7 +662,8 @@ main {
   transition: transform 0.25s ease;
 }
 
-.nav-cta:hover {
+.nav-cta:hover,
+.nav-cta.is-active {
   background: rgba(200, 155, 60, 0.16);
   border-color: rgba(200, 155, 60, 0.6);
   box-shadow: 0 0 22px rgba(200, 155, 60, 0.22);
@@ -673,9 +674,31 @@ main {
   transform: translateX(2px);
 }
 
-@media (max-width: 1100px) {
+.nav-links a.nav-cta-mobile {
+  display: none;
+}
+
+@media (max-width: 980px) {
   .nav-cta {
     display: none;
+  }
+
+  .nav-links a.nav-cta-mobile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(200, 155, 60, 0.42);
+    background: linear-gradient(
+      135deg,
+      rgba(200, 155, 60, 0.14),
+      rgba(110, 20, 41, 0.2)
+    );
+    color: var(--accent-light, #dfb765);
+    font-size: 0.96rem;
+    font-weight: 700;
   }
 }
 
@@ -2638,8 +2661,18 @@ main {
    Interactive Stacked Project Showcase Deck
    ========================================================= */
 
-.project-deck-shell {
+.project-deck-runway {
+  position: relative;
   margin-top: 44px;
+}
+
+.project-deck-sticky {
+  position: sticky;
+  top: 94px;
+}
+
+.project-deck-shell {
+  margin-top: 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -3286,8 +3319,12 @@ main {
 }
 
 @media (max-width: 768px) {
-  .project-deck-shell {
+  .project-deck-runway {
     margin-top: 32px;
+  }
+
+  .project-deck-shell {
+    margin-top: 0;
   }
 
   .project-deck-stage.has-stack {

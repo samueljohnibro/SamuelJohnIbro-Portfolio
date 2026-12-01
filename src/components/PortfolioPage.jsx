@@ -656,6 +656,17 @@ export function PortfolioPage({
     [portfolio.site?.navLinks]
   )
 
+  // Omit the duplicate Contact text link in the top navbar because "Let's talk" already targets #contact.
+  const navbarLinks = useMemo(
+    () =>
+      visibleNavLinks.filter(
+        (link) =>
+          link.id !== 'nav-contact' &&
+          String(link.href || '').trim().toLowerCase() !== '#contact'
+      ),
+    [visibleNavLinks]
+  )
+
   // Scroll-spy: highlight the nav item for the section currently in view.
   const [activeNavHref, setActiveNavHref] = useState('')
   useEffect(() => {
@@ -821,7 +832,7 @@ export function PortfolioPage({
           aria-label="Primary navigation"
           className={`nav-links ${isNavOpen ? 'nav-links-open' : ''}`}
         >
-          {visibleNavLinks.map((link) => {
+          {navbarLinks.map((link) => {
             const isActive = activeNavHref === link.href
             return (
               <a
@@ -835,11 +846,22 @@ export function PortfolioPage({
               </a>
             )
           })}
+
+          <a
+            href="#contact"
+            className={`nav-cta-mobile${activeNavHref === '#contact' ? ' is-active' : ''}`}
+            aria-current={activeNavHref === '#contact' ? 'location' : undefined}
+            onClick={() => setIsNavOpen(false)}
+          >
+            <span>Let&rsquo;s talk</span>
+            <span aria-hidden="true">→</span>
+          </a>
         </nav>
 
         <a
           href="#contact"
-          className="nav-cta"
+          className={`nav-cta${activeNavHref === '#contact' ? ' is-active' : ''}`}
+          aria-current={activeNavHref === '#contact' ? 'location' : undefined}
           onClick={() => setIsNavOpen(false)}
         >
           <span>Let&rsquo;s talk</span>
