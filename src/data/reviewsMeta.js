@@ -966,3 +966,27 @@ export function formatSmsUrl({ phone = '', message = '' } = {}) {
   const encodedBody = encodeURIComponent(String(message || ''))
   return tel ? `sms:${tel}?body=${encodedBody}` : `sms:?body=${encodedBody}`
 }
+
+/**
+ * Derive grouped review metrics and comments list for a single project.
+ */
+export function getProjectReviewMeta(projectId, reviews = [], reviewsByTarget = {}) {
+  const reviewStats = reviewsByTarget?.[projectId] || null
+  const projectReviews = (reviews || []).filter(
+    (review) =>
+      review && review.targetType === 'project' && review.targetId === projectId
+  )
+  const reviewCount = projectReviews.length || reviewStats?.count || 0
+  const averageRating =
+    reviewStats?.average ||
+    (projectReviews.length > 0
+      ? Number(
+          (
+            projectReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) /
+            projectReviews.length
+          ).toFixed(1)
+        )
+      : 0)
+
+  return { projectReviews, reviewCount, averageRating }
+}

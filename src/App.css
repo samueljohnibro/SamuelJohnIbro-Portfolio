@@ -2574,6 +2574,781 @@ main {
   opacity: 1;
 }
 
+/* =========================================================
+   Projects Header Mode Switcher (Showcase <-> Grid)
+   ========================================================= */
+
+.projects-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.projects-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(163, 163, 163, 0.2);
+  background: rgba(14, 14, 14, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.projects-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.projects-view-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.projects-view-btn.is-active {
+  color: #f6e7c4;
+  background: linear-gradient(
+    135deg,
+    rgba(200, 155, 60, 0.22),
+    rgba(110, 20, 41, 0.28)
+  );
+  border-color: rgba(200, 155, 60, 0.42);
+  box-shadow: 0 0 16px -4px rgba(200, 155, 60, 0.28);
+}
+
+/* =========================================================
+   Interactive Stacked Project Showcase Deck
+   ========================================================= */
+
+.project-deck-shell {
+  margin-top: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.project-deck-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.project-deck-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.project-deck-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.project-deck-tab {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(163, 163, 163, 0.16);
+  background: rgba(16, 16, 16, 0.72);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.project-deck-tab:hover {
+  color: var(--text);
+  border-color: rgba(200, 155, 60, 0.34);
+  transform: translateY(-1px);
+}
+
+.project-deck-tab.is-active {
+  color: var(--text);
+  border-color: rgba(200, 155, 60, 0.48);
+  background: linear-gradient(
+    135deg,
+    rgba(200, 155, 60, 0.16),
+    rgba(110, 20, 41, 0.24)
+  );
+  box-shadow: 0 8px 24px -10px rgba(200, 155, 60, 0.32);
+}
+
+.project-deck-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(163, 163, 163, 0.4);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.project-deck-tab.is-live .project-deck-tab-dot {
+  background: rgba(200, 155, 60, 0.65);
+}
+
+.project-deck-tab.is-active .project-deck-tab-dot {
+  background: var(--accent-light, #dfb765);
+  box-shadow: 0 0 10px rgba(223, 183, 101, 0.9);
+}
+
+.project-deck-tab-num {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.project-deck-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.project-deck-counter {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.project-deck-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-deck-arrow-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(163, 163, 163, 0.22);
+  background: rgba(18, 18, 18, 0.8);
+  color: var(--text);
+  font-size: 1.15rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.18s ease;
+}
+
+.project-deck-arrow-btn:hover {
+  border-color: rgba(200, 155, 60, 0.56);
+  background: rgba(110, 20, 41, 0.28);
+  color: var(--accent-light, #dfb765);
+  transform: translateY(-1px);
+}
+
+/* Stacked 3D card stage: active front card establishes exact flow height;
+   upcoming background cards peek upward cleanly behind the top edge. */
+.project-deck-stage {
+  position: relative;
+  width: 100%;
+  padding-top: 0;
+}
+
+.project-deck-stage.has-stack {
+  padding-top: 34px;
+}
+
+.project-deck-card {
+  width: 100%;
+  border: 1px solid rgba(163, 163, 163, 0.2);
+  border-radius: 22px;
+  background:
+    radial-gradient(
+      680px circle at var(--spot-x, 50%) var(--spot-y, 0%),
+      rgba(200, 155, 60, 0.065),
+      rgba(110, 20, 41, 0.04) 44%,
+      transparent 75%
+    ),
+    linear-gradient(
+      155deg,
+      rgba(22, 22, 22, 0.94),
+      rgba(11, 11, 11, 0.96)
+    );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 28px 70px -22px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.36s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.project-deck-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(200, 155, 60, 0.58),
+    rgba(158, 42, 71, 0.52),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.project-deck-card.is-front {
+  position: relative;
+  z-index: 4;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  overflow: hidden;
+}
+
+.project-deck-card.is-back-1,
+.project-deck-card.is-back-2 {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  right: 0;
+  height: calc(100% - 34px);
+  overflow: hidden;
+  transform-origin: top center;
+  cursor: pointer;
+}
+
+.project-deck-card.is-back-1 {
+  z-index: 3;
+  opacity: 0.85;
+  transform: translateY(-16px) scale(0.965);
+  border-color: rgba(163, 163, 163, 0.18);
+  background: linear-gradient(180deg, rgba(20, 20, 20, 0.96), rgba(11, 11, 11, 0.96));
+}
+
+.project-deck-card.is-back-1:hover {
+  opacity: 0.96;
+  transform: translateY(-20px) scale(0.972);
+  border-color: rgba(200, 155, 60, 0.38);
+}
+
+.project-deck-card.is-back-2 {
+  z-index: 2;
+  opacity: 0.56;
+  transform: translateY(-30px) scale(0.93);
+  border-color: rgba(163, 163, 163, 0.13);
+  background: linear-gradient(180deg, rgba(17, 17, 17, 0.95), rgba(10, 10, 10, 0.95));
+}
+
+.project-deck-card.is-back-2:hover {
+  opacity: 0.74;
+  transform: translateY(-33px) scale(0.938);
+}
+
+/* Keep peeking back-card borders sculptural without overlapping header text */
+.project-deck-card:not(.is-front) .project-deck-card-header {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.project-deck-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 26px;
+  border-bottom: 1px solid rgba(163, 163, 163, 0.12);
+  background: rgba(255, 255, 255, 0.02);
+  flex-wrap: wrap;
+}
+
+.project-deck-card-head-left,
+.project-deck-card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.project-deck-index {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--accent);
+}
+
+.project-deck-meta-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(163, 163, 163, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+@keyframes projectDeckContentReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.project-deck-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: clamp(22px, 3.2vw, 44px);
+  padding: clamp(22px, 3vw, 34px) clamp(20px, 3vw, 32px);
+  animation: projectDeckContentReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.project-deck-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.project-deck-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.project-deck-logo {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.project-deck-heading-wrap {
+  min-width: 0;
+}
+
+.project-deck-kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.project-deck-heading-wrap h3 {
+  font-size: clamp(1.45rem, 2.5vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  color: var(--text);
+}
+
+.project-deck-description {
+  color: #cfcfcf;
+  font-size: 0.9rem;
+  line-height: 1.72;
+}
+
+.project-deck-tags {
+  margin-top: 2px;
+}
+
+.project-deck-exp-links {
+  margin-top: 0;
+}
+
+.project-deck-cta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.project-deck-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  font-size: 0.8rem;
+}
+
+.project-deck-live-link {
+  margin-top: 0;
+  padding: 11px 16px;
+}
+
+.project-deck-dev-note {
+  margin-top: 0;
+}
+
+.project-deck-visual {
+  min-width: 0;
+  width: 100%;
+}
+
+.project-deck-visual .project-preview {
+  margin-top: 0;
+  border-radius: 14px;
+  box-shadow: 0 22px 50px -16px rgba(0, 0, 0, 0.85);
+}
+
+.project-deck-visual .project-preview-viewport {
+  aspect-ratio: 16 / 10;
+}
+
+.project-blueprint-stage.is-showcase {
+  min-height: 290px;
+  aspect-ratio: 16 / 10;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.project-blueprint-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.project-blueprint-logo {
+  margin-top: 0;
+}
+
+.project-deck-footer {
+  padding: 0 clamp(20px, 3vw, 32px) clamp(18px, 2.6vw, 26px);
+  border-top: 1px solid rgba(163, 163, 163, 0.1);
+}
+
+.project-deck-footer .project-review-bar {
+  margin-top: 14px;
+}
+
+/* =========================================================
+   Interactive Modal Floating Review Bubbles
+   ========================================================= */
+
+.project-review-bubble-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  pointer-events: none;
+}
+
+@keyframes softBubbleIn {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.84);
+    filter: blur(8px);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes softBubbleFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes softBubbleOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px) scale(1.07);
+    filter: blur(9px);
+  }
+}
+
+.project-review-bubble {
+  pointer-events: auto;
+  width: min(370px, 100%);
+  padding: 16px 18px;
+  border-radius: 22px;
+  border: 1px solid rgba(200, 155, 60, 0.38);
+  background: radial-gradient(
+      circle at 20% 0%,
+      rgba(200, 155, 60, 0.14),
+      transparent 55%
+    ),
+    radial-gradient(
+      circle at 90% 100%,
+      rgba(158, 42, 71, 0.16),
+      transparent 55%
+    ),
+    rgba(13, 13, 13, 0.88);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  box-shadow:
+    0 24px 64px -14px rgba(0, 0, 0, 0.85),
+    0 0 36px -6px rgba(200, 155, 60, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.project-review-bubble.is-visible {
+  animation:
+    softBubbleIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+    softBubbleFloat 3.6s ease-in-out 0.55s infinite;
+}
+
+.project-review-bubble.is-leaving {
+  pointer-events: none;
+  animation: softBubbleOut 0.65s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.project-review-bubble-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.project-review-bubble-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-light, #dfb765);
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+}
+
+.project-review-bubble-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-light, #dfb765);
+  box-shadow: 0 0 8px rgba(223, 183, 101, 0.9);
+}
+
+.project-review-bubble-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-review-bubble-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(163, 163, 163, 0.2);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.project-review-bubble-dismiss:hover {
+  color: var(--text);
+  border-color: rgba(200, 155, 60, 0.48);
+  background: rgba(110, 20, 41, 0.3);
+}
+
+.project-review-bubble-quote {
+  color: #f3f3f3;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.project-review-bubble-author {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(163, 163, 163, 0.12);
+}
+
+.project-review-bubble-avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 0.68rem;
+}
+
+.project-review-bubble-author-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-review-bubble-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.project-review-bubble-name-row strong {
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.project-review-bubble-role {
+  color: var(--muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 980px) {
+  .project-deck-body {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .project-deck-visual .project-preview-viewport,
+  .project-blueprint-stage.is-showcase {
+    min-height: 230px;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+@media (max-width: 768px) {
+  .project-deck-shell {
+    margin-top: 32px;
+  }
+
+  .project-deck-stage.has-stack {
+    padding-top: 24px;
+  }
+
+  .project-deck-card.is-back-1,
+  .project-deck-card.is-back-2 {
+    top: 24px;
+    height: calc(100% - 24px);
+  }
+
+  .project-deck-card.is-back-1 {
+    transform: translateY(-11px) scale(0.972);
+  }
+
+  .project-deck-card.is-back-2 {
+    transform: translateY(-21px) scale(0.944);
+  }
+
+  .project-deck-card-header {
+    padding: 12px 18px;
+  }
+
+  .project-deck-body {
+    padding: 18px;
+    gap: 18px;
+  }
+
+  .project-deck-footer {
+    padding: 0 18px 18px;
+  }
+
+  .project-deck-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .project-deck-preview-btn,
+  .project-deck-live-link {
+    justify-content: center;
+  }
+
+  .projects-header-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 580px) {
+  .project-deck-pager {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .project-review-bubble {
+    padding: 14px;
+    border-radius: 18px;
+  }
+}
+
 /* =========================
    Skills (Constellation Matrix)
    ========================= */

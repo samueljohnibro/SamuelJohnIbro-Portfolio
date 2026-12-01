@@ -20,6 +20,7 @@ import { CredentialModal } from './CredentialModal.jsx'
 import { CredentialsGrid } from './CredentialsGrid.jsx'
 import { ProjectPreviewModal } from './ProjectPreview.jsx'
 import { ProjectsGrid } from './ProjectsGrid.jsx'
+import { ProjectsShowcase } from './ProjectsShowcase.jsx'
 import { ReviewModal } from './ReviewModal.jsx'
 import { ReviewsSection } from './ReviewsSection.jsx'
 import { SpaceBackground } from './SpaceBackground.jsx'
@@ -37,6 +38,49 @@ import { SectionHeader } from './ui/SectionHeader.jsx'
 const PORTFOLIO_FONT =
   'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
 
+const PROJECTS_VIEW_STORAGE_KEY = 'sji_projects_view_mode'
+let sessionResolvedProjectViewMode = null
+
+/**
+ * Resolve initial project layout mode once per page load:
+ * - First visit ever -> randomly pick 'grid' or 'showcase'
+ * - Subsequent visits / refreshes -> automatically flip to the opposite mode
+ * Cached at module scope so React StrictMode double-mounts never double-flip.
+ */
+function resolveInitialProjectViewMode() {
+  if (typeof window === 'undefined') return 'grid'
+  if (sessionResolvedProjectViewMode) return sessionResolvedProjectViewMode
+
+  let next
+  try {
+    const prev = window.localStorage.getItem(PROJECTS_VIEW_STORAGE_KEY)
+    if (prev === 'grid') {
+      next = 'showcase'
+    } else if (prev === 'showcase') {
+      next = 'grid'
+    } else {
+      next = Math.random() < 0.5 ? 'grid' : 'showcase'
+    }
+    window.localStorage.setItem(PROJECTS_VIEW_STORAGE_KEY, next)
+  } catch {
+    next = Math.random() < 0.5 ? 'grid' : 'showcase'
+  }
+
+  sessionResolvedProjectViewMode = next
+  return next
+}
+
+function persistProjectViewMode(mode) {
+  if (mode !== 'grid' && mode !== 'showcase') return
+  sessionResolvedProjectViewMode = mode
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(PROJECTS_VIEW_STORAGE_KEY, mode)
+  } catch {
+    // Ignore storage restriction errors in private contexts
+  }
+}
+
 export function PortfolioPage({
   initialData = DEFAULT_PORTFOLIO,
   initialYear = null,
@@ -49,6 +93,11 @@ export function PortfolioPage({
   )
   const [isNavOpen, setIsNavOpen] = useState(false)
   const [heroRestartSignal, setHeroRestartSignal] = useState(0)
+  const [projectViewMode, setProjectViewMode] = useState('grid')
+  const [focusedShowcaseProject, setFocusedShowcaseProject] = useState({
+    id: null,
+    signal: 0,
+  })
   const [expandedProject, setExpandedProject] = useState(null)
   const [expandedCredential, setExpandedCredential] = useState(null)
   const [experiences, setExperiences] = useState(() =>
@@ -90,6 +139,19 @@ export function PortfolioPage({
 
   const previewReturnFocusRef = useRef(null)
   const navToggleRef = useRef(null)
+
+  useEffect(() => {
+    const timerId = window.setTimeout(() => {
+      setProjectViewMode(resolveInitialProjectViewMode())
+    }, 0)
+    return () => window.clearTimeout(timerId)
+  }, [])
+
+  const handleChangeProjectViewMode = useCallback((mode) => {
+    if (mode !== 'grid' && mode !== 'showcase') return
+    persistProjectViewMode(mode)
+    setProjectViewMode(mode)
+  }, [])
 
   // Fetch live portfolio content from Worker/D1 on mount & listen for cross-tab admin publishes
   useEffect(() => {
@@ -567,10 +629,16 @@ export function PortfolioPage({
 
   const handleNavigateProject = useCallback((projectId) => {
     if (!projectId || typeof document === 'undefined') return
-    const target =
-      document.getElementById(`project-${projectId}`) ||
-      document.getElementById('projects')
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setFocusedShowcaseProject((prev) => ({
+      id: projectId,
+      signal: prev.signal + 1,
+    }))
+    requestAnimationFrame(() => {
+      const target =
+        document.getElementById(`project-${projectId}`) ||
+        document.getElementById('projects')
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
   }, [])
 
   const sortedProjects = useMemo(
@@ -825,33 +893,139 @@ export function PortfolioPage({
               headingId="projects-heading"
               aside={
                 sortedProjects.length > 0 ? (
-                  <div className="section-meta-badge">
-                    <span>PORTFOLIO</span>
-                    <strong>
-                      {liveProjectCount} Live · {sortedProjects.length} Total
-                    </strong>
+                  <div className="projects-header-controls">
+                    <div
+                      className="projects-view-toggle"
+                      role="group"
+                      aria-label="Project layout view mode"
+                    >
+                      <button
+                        type="button"
+                        className={`projects-view-btn${projectViewMode === 'showcase' ? ' is-active' : ''}`}
+                        aria-pressed={projectViewMode === 'showcase'}
+                        onClick={() => handleChangeProjectViewMode('showcase')}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <rect
+                            x="3"
+                            y="2"
+                            width="10"
+                            height="2.2"
+                            rx="1"
+                            fill="currentColor"
+                            opacity="0.45"
+                          />
+                          <rect
+                            x="2"
+                            y="5"
+                            width="12"
+                            height="9"
+                            rx="2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                        </svg>
+                        <span>Showcase</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`projects-view-btn${projectViewMode === 'grid' ? ' is-active' : ''}`}
+                        aria-pressed={projectViewMode === 'grid'}
+                        onClick={() => handleChangeProjectViewMode('grid')}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <rect
+                            x="2"
+                            y="2"
+                            width="5"
+                            height="5"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="9"
+                            y="2"
+                            width="5"
+                            height="5"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="2"
+                            y="9"
+                            width="5"
+                            height="5"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="9"
+                            y="9"
+                            width="5"
+                            height="5"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                        </svg>
+                        <span>Grid</span>
+                      </button>
+                    </div>
+
+                    <div className="section-meta-badge">
+                      <span>PORTFOLIO</span>
+                      <strong>
+                        {liveProjectCount} Live · {sortedProjects.length} Total
+                      </strong>
+                    </div>
                   </div>
                 ) : null
               }
             />
 
-            <ProjectsGrid
-              projects={sortedProjects}
-              isPreviewModalOpen={Boolean(expandedProject)}
-              onOpenPreview={handleOpenPreview}
-              showReviewsIntegration={
-                portfolio.reviewsSection?.visible !== false &&
-                portfolio.reviewsSection?.showProjectBadges !== false
+            {(() => {
+              const sharedProjectViewProps = {
+                projects: sortedProjects,
+                isPreviewModalOpen: Boolean(expandedProject),
+                onOpenPreview: handleOpenPreview,
+                showReviewsIntegration:
+                  portfolio.reviewsSection?.visible !== false &&
+                  portfolio.reviewsSection?.showProjectBadges !== false,
+                reviews,
+                reviewsByTarget: reviewsSummary?.byTarget,
+                expandedReviewProjects,
+                onToggleProjectReviews: handleToggleProjectReviews,
+                onViewProjectReviews: handleViewProjectReviews,
+                onReviewProject: handleOpenProjectReview,
+                experiencesByProject,
+                onSelectExperience: handleSelectExperience,
               }
-              reviews={reviews}
-              reviewsByTarget={reviewsSummary?.byTarget}
-              expandedReviewProjects={expandedReviewProjects}
-              onToggleProjectReviews={handleToggleProjectReviews}
-              onViewProjectReviews={handleViewProjectReviews}
-              onReviewProject={handleOpenProjectReview}
-              experiencesByProject={experiencesByProject}
-              onSelectExperience={handleSelectExperience}
-            />
+
+              return projectViewMode === 'showcase' ? (
+                <ProjectsShowcase
+                  {...sharedProjectViewProps}
+                  focusedProjectId={focusedShowcaseProject.id}
+                  focusedProjectSignal={focusedShowcaseProject.signal}
+                />
+              ) : (
+                <ProjectsGrid {...sharedProjectViewProps} />
+              )
+            })()}
           </section>
         )}
 
@@ -979,6 +1153,7 @@ export function PortfolioPage({
         <ProjectPreviewModal
           key={expandedProject.id}
           project={expandedProject}
+          reviews={reviews}
           onClose={handleClosePreview}
         />
       )}

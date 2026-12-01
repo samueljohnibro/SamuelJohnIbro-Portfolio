@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
+import { ProjectCommentAvatar } from './ProjectReviewsWidgets.jsx'
+import { StarDisplay } from './StarRating.jsx'
 
 function getPreviewHostname(url) {
   try {
@@ -117,13 +119,193 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
   )
 }
 
-export function ProjectPreviewModal({ project, onClose }) {
+/**
+ * Periodically surfaces random reviews for the currently expanded project
+ * in the middle of the interactive preview viewport as a soft floating bubble.
+ */
+function ProjectPreviewReviewBubble({ projectReviews = [] }) {
+  const [bubble, setBubble] = useState(null)
+  const timersRef = useRef([])
+  const lastIdRef = useRef(null)
+  const hoveredRef = useRef(false)
+  const pendingLeaveRef = useRef(false)
+  const bubbleKeyRef = useRef(0)
+
+  const clearTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id)
+    }
+    timersRef.current = []
+  }, [])
+
+  const pickRandomReview = useCallback(() => {
+    if (!projectReviews.length) return null
+    if (projectReviews.length === 1) return projectReviews[0]
+    const pool = projectReviews.filter((r) => r.id !== lastIdRef.current)
+    const candidates = pool.length > 0 ? pool : projectReviews
+    return candidates[Math.floor(Math.random() * candidates.length)]
+  }, [projectReviews])
+
+  const scheduleNextCycleRef = useRef(null)
+
+  const dismissBubble = useCallback(() => {
+    clearTimers()
+    pendingLeaveRef.current = false
+    setBubble((prev) => (prev ? { ...prev, phase: 'leaving' } : null))
+    const cleanupId = window.setTimeout(() => {
+      setBubble(null)
+      const gapMs = 5200 + Math.floor(Math.random() * 3400)
+      const nextId = window.setTimeout(() => {
+        scheduleNextCycleRef.current?.()
+      }, gapMs)
+      timersRef.current.push(nextId)
+    }, 680)
+    timersRef.current.push(cleanupId)
+  }, [clearTimers])
+
+  const showRandomBubble = useCallback(() => {
+    const nextReview = pickRandomReview()
+    if (!nextReview) return
+    lastIdRef.current = nextReview.id
+    bubbleKeyRef.current += 1
+    pendingLeaveRef.current = false
+    setBubble({
+      review: nextReview,
+      phase: 'visible',
+      key: bubbleKeyRef.current,
+    })
+
+    const holdId = window.setTimeout(() => {
+      if (hoveredRef.current) {
+        pendingLeaveRef.current = true
+      } else {
+        dismissBubble()
+      }
+    }, 4800)
+    timersRef.current.push(holdId)
+  }, [dismissBubble, pickRandomReview])
+
+  useEffect(() => {
+    scheduleNextCycleRef.current = showRandomBubble
+  }, [showRandomBubble])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || projectReviews.length === 0) {
+      return undefined
+    }
+
+    const initialId = window.setTimeout(() => {
+      showRandomBubble()
+    }, 2200)
+    timersRef.current.push(initialId)
+
+    return () => {
+      clearTimers()
+    }
+  }, [clearTimers, projectReviews, showRandomBubble])
+
+  const handleMouseEnter = () => {
+    hoveredRef.current = true
+  }
+
+  const handleMouseLeave = () => {
+    hoveredRef.current = false
+    if (pendingLeaveRef.current) {
+      pendingLeaveRef.current = false
+      const graceId = window.setTimeout(() => {
+        if (!hoveredRef.current) {
+          dismissBubble()
+        }
+      }, 950)
+      timersRef.current.push(graceId)
+    }
+  }
+
+  if (!bubble || !bubble.review) return null
+
+  const { review, phase, key } = bubble
+  const metaParts = [review.reviewerRole, review.relationship].filter(Boolean)
+
+  return (
+    <div
+      className="project-review-bubble-layer"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <aside
+        key={key}
+        className={`project-review-bubble is-${phase}`}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        aria-label={`Review by ${review.reviewerName}`}
+      >
+        <div className="project-review-bubble-top">
+          <span className="project-review-bubble-kicker">
+            <span className="project-review-bubble-dot" aria-hidden="true" />
+            <span>PROJECT REVIEW</span>
+          </span>
+
+          <div className="project-review-bubble-top-right">
+            <StarDisplay rating={review.rating} size="sm" />
+            <button
+              type="button"
+              className="project-review-bubble-dismiss"
+              onClick={dismissBubble}
+              aria-label="Dismiss floating review"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <p className="project-review-bubble-quote">
+          &ldquo;{review.comment}&rdquo;
+        </p>
+
+        <div className="project-review-bubble-author">
+          <ProjectCommentAvatar
+            review={review}
+            className="project-comment-avatar project-review-bubble-avatar"
+          />
+          <div className="project-review-bubble-author-text">
+            <div className="project-review-bubble-name-row">
+              <strong>{review.reviewerName}</strong>
+              {review.verified && (
+                <span className="project-comment-verified">
+                  ✓ {review.verifiedLabel || 'Verified'}
+                </span>
+              )}
+            </div>
+            {metaParts.length > 0 && (
+              <span className="project-review-bubble-role">
+                {metaParts.join(' · ')}
+              </span>
+            )}
+          </div>
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+export function ProjectPreviewModal({ project, reviews = [], onClose }) {
   const [viewportMode, setViewportMode] = useState('desktop')
   const [loadedId, setLoadedId] = useState(null)
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const isLoaded = loadedId === project.id
   const hostname = getPreviewHostname(project.liveUrl)
+
+  const projectReviews = useMemo(
+    () =>
+      (reviews || []).filter(
+        (review) =>
+          review &&
+          review.targetType === 'project' &&
+          review.targetId === project.id
+      ),
+    [project.id, reviews]
+  )
 
   useModalFocusTrap({
     isOpen: Boolean(project),
@@ -223,6 +405,10 @@ export function ProjectPreviewModal({ project, onClose }) {
               onLoad={() => setLoadedId(project.id)}
               className={`project-modal-iframe${isLoaded ? ' is-loaded' : ''}`}
             />
+
+            {projectReviews.length > 0 && (
+              <ProjectPreviewReviewBubble projectReviews={projectReviews} />
+            )}
           </div>
         </div>
       </div>
