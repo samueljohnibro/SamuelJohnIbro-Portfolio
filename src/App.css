@@ -3076,12 +3076,22 @@ main {
 }
 
 .project-blueprint-stage.is-showcase {
+  margin-top: 0;
   min-height: 290px;
   aspect-ratio: 16 / 10;
   border-radius: 14px;
   display: grid;
   place-items: center;
   padding: 24px;
+}
+
+.project-blueprint-stage.is-showcase .project-blueprint-meta {
+  align-items: center;
+  text-align: center;
+}
+
+.project-blueprint-stage.is-showcase .project-blueprint-pill {
+  margin-inline: auto;
 }
 
 .project-blueprint-center {
