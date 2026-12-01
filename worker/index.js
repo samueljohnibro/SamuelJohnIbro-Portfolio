@@ -5063,8 +5063,13 @@ export default {
         })
       }
 
-      if (url.pathname === '/google5b2c29c38d7a2fd8.html') {
-        const body = 'google-site-verification: google5b2c29c38d7a2fd8.html'
+      const googleVerificationFiles = new Set([
+        '/google5b2c29c38d7a2fd8.html',
+        '/google1d40c2c4cac36646.html',
+      ])
+      if (googleVerificationFiles.has(url.pathname)) {
+        const filename = url.pathname.slice(1)
+        const body = `google-site-verification: ${filename}`
         return new Response(request.method === 'HEAD' ? null : body, {
           status: 200,
           headers: {
