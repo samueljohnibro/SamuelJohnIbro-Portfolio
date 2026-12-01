@@ -27,9 +27,13 @@ import {
   formatWhatsappUrl,
   parseRecipientNames,
 } from '../data/reviewsMeta.js'
+import { CredentialsAdminPanel } from './CredentialsAdminPanel.jsx'
 import { ExperienceAdminPanel } from './ExperienceAdminPanel.jsx'
 import { MediaField } from './MediaField.jsx'
+import { ResourcesAdminPanel } from './ResourcesAdminPanel.jsx'
 import { ReviewsAdminPanel } from './ReviewsAdminPanel.jsx'
+import { ServicesAdminPanel } from './ServicesAdminPanel.jsx'
+import { SystemAdminPanel } from './SystemAdminPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 import { evaluatePasswordStrength, generatePasswordHash } from './passwordCrypto.js'
 import './admin.css'
@@ -40,13 +44,16 @@ const TABS = [
   { id: 'about', label: 'About' },
   { id: 'experience', label: 'Experience' },
   { id: 'projects', label: 'Projects' },
+  { id: 'services', label: 'Services & Orders' },
+  { id: 'resources', label: 'Resource Register' },
   { id: 'skills', label: 'Skills' },
   { id: 'training', label: 'Training' },
-  { id: 'credentials', label: 'Credentials' },
+  { id: 'credentials', label: 'Credentials & AI' },
   { id: 'extras', label: 'Extras' },
   { id: 'reviews', label: 'Reviews' },
   { id: 'contact', label: 'Contact' },
   { id: 'media', label: 'Media Vault' },
+  { id: 'system', label: 'System & Audit' },
   { id: 'security', label: 'Security' },
 ]
 
@@ -513,6 +520,7 @@ export default function AdminApp() {
         customAdminPath: Boolean(info.customAdminPath),
         mediaCount: Number(info.mediaCount || 0),
         mediaBytes: Number(info.mediaBytes || 0),
+        user: info.user || null,
       })
       if (info.authenticated) {
         await loadAdminWorkspace()
@@ -569,10 +577,13 @@ export default function AdminApp() {
 
     setLoginBusy(true)
     try {
+      const loginPayload = rawUsername.includes('@')
+        ? { email: rawUsername, password: rawPassword }
+        : { password: rawPassword }
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: rawPassword }),
+        body: JSON.stringify(loginPayload),
       })
       const payload = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -3166,7 +3177,38 @@ export default function AdminApp() {
               </section>
             )}
 
+            {activeTab === 'services' && (
+              <ServicesAdminPanel
+                sectionConfig={draft.servicesSection}
+                onChangeSectionConfig={(nextCfg) =>
+                  setDraft((d) => ({ ...d, servicesSection: nextCfg }))
+                }
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'resources' && (
+              <ResourcesAdminPanel onNotify={notify} />
+            )}
+
             {activeTab === 'credentials' && (
+              <CredentialsAdminPanel
+                sectionConfig={draft.credentialsSection}
+                onChangeSectionConfig={(nextCfg) =>
+                  setDraft((d) => ({ ...d, credentialsSection: nextCfg }))
+                }
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'system' && (
+              <SystemAdminPanel
+                sessionUser={sessionState.user}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'credentials_legacy_disabled' && (
               <section className="admin-panel">
                 <div className="admin-panel-header">
                   <div>

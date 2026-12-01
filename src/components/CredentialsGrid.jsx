@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  formatCredentialDate,
+  getCredentialTypeMeta,
+  isCredentialExpired,
+} from '../data/credentialsMeta.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import {
   VALID_CREDENTIAL_SHAPES,
@@ -6,7 +11,7 @@ import {
   detectTransparentBadge,
 } from './credentialMedia.js'
 
-function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
+function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
   const [measured, setMeasured] = useState(null)
   const imgRef = useRef(null)
 
@@ -82,15 +87,69 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
     inspectImage(event.currentTarget)
   }
 
+  const typeMeta = cred.credentialType ? getCredentialTypeMeta(cred.credentialType) : null
+  const issueFormatted = formatCredentialDate(
+    cred.issueDate || cred.completionDate,
+    cred.datePrecision
+  )
+  const expired = isCredentialExpired(cred)
+
   const copyBlock = (
     <div className="credential-card-copy">
-      {cred.label && <p className="credential-label">{cred.label}</p>}
-      <h3>{cred.title}</h3>
-      {cred.institution && (
-        <p className="credential-institution">{cred.institution}</p>
+      {(cred.label || typeMeta) && (
+        <p className="credential-label">{cred.label || typeMeta?.badgeLabel}</p>
       )}
-      {cred.description && (
-        <p className="credential-description">{cred.description}</p>
+      <h3>{cred.title || cred.publicTitle || cred.officialTitle}</h3>
+      {(cred.institution || cred.issuingOrganization) && (
+        <p className="credential-institution">
+          {cred.institution || cred.issuingOrganization}
+        </p>
+      )}
+      {(issueFormatted || cred.verificationStatus === 'verified' || expired) && (
+        <div className="credential-meta-row">
+          {issueFormatted && (
+            <span className="credential-meta-chip">{issueFormatted}</span>
+          )}
+          {cred.verificationStatus === 'verified' && !expired && (
+            <span className="credential-meta-chip is-verified">Verified</span>
+          )}
+          {expired && (
+            <span className="credential-meta-chip is-expired">Expired</span>
+          )}
+        </div>
+      )}
+      {(cred.description || cred.shortDescription) && (
+        <p className="credential-description">
+          {cred.description || cred.shortDescription}
+        </p>
+      )}
+      {(cred.slug || cred.verificationUrl) && (
+        <div className="credential-card-footer">
+          {cred.slug && (
+            <a
+              href={`/credentials/${cred.slug}`}
+              className="credential-detail-link"
+              onClick={(e) => {
+                if (onNavigate) {
+                  e.preventDefault()
+                  onNavigate(`/credentials/${cred.slug}`)
+                }
+              }}
+            >
+              View Details →
+            </a>
+          )}
+          {cred.verificationUrl && (
+            <a
+              href={cred.verificationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="credential-detail-link"
+            >
+              Verify ↗
+            </a>
+          )}
+        </div>
       )}
     </div>
   )
@@ -155,7 +214,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   )
 }
 
-export function CredentialsGrid({ credentials, onOpenCredential }) {
+export function CredentialsGrid({ credentials, onOpenCredential, onNavigate }) {
   const gridRef = useRef(null)
 
   const measureAndPosition = useMasonryGrid({
@@ -174,6 +233,7 @@ export function CredentialsGrid({ credentials, onOpenCredential }) {
           cred={cred}
           onOpenCredential={onOpenCredential}
           onMediaLayout={measureAndPosition}
+          onNavigate={onNavigate}
         />
       ))}
     </div>

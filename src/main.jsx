@@ -16,6 +16,9 @@ const appNode = (
       initialReviews={bootstrap?.reviews || null}
       initialReviewsSummary={bootstrap?.reviewsSummary || null}
       initialExperiences={bootstrap?.experiences || null}
+      initialServices={bootstrap?.services || null}
+      initialServiceCategories={bootstrap?.serviceCategories || null}
+      initialCredentials={bootstrap?.credentials || null}
     />
   </StrictMode>
 )

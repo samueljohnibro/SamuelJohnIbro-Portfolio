@@ -100,6 +100,7 @@ export const DEFAULT_PORTFOLIO = {
       { id: 'nav-about', label: 'About', href: '#about', visible: true },
       { id: 'nav-experience', label: 'Experience', href: '#experience', visible: true },
       { id: 'nav-projects', label: 'Projects', href: '#projects', visible: true },
+      { id: 'nav-services', label: 'Services', href: '#services', visible: true },
       { id: 'nav-skills', label: 'Skills', href: '#skills', visible: true },
       { id: 'nav-training', label: 'Training', href: '#training', visible: true },
       { id: 'nav-credentials', label: 'Credentials', href: '#credentials', visible: true },
@@ -176,6 +177,13 @@ export const DEFAULT_PORTFOLIO = {
     visible: true,
     label: '03 — PROJECTS',
     heading: 'Selected work.',
+  },
+  servicesSection: {
+    visible: true,
+    label: 'SERVICES',
+    heading: 'Services & engagements.',
+    intro:
+      'Flexible engineering, cloud, QA, and advisory engagements—configure packages, request custom quotations, book consultations, or track active orders.',
   },
   projects: [
     {
@@ -911,7 +919,7 @@ export function normalizePortfolioData(raw) {
     }
   }
 
-  if (raw.projectsSection && typeof raw.projectsSection === 'object') {
+    if (raw.projectsSection && typeof raw.projectsSection === 'object') {
     base.projectsSection.visible = pickBool(raw.projectsSection.visible, true)
     base.projectsSection.label = pickStr(
       raw.projectsSection.label,
@@ -924,6 +932,45 @@ export function normalizePortfolioData(raw) {
       raw.projectsSection.heading,
       base.projectsSection.heading
     )
+  }
+
+  if (raw.servicesSection && typeof raw.servicesSection === 'object') {
+    base.servicesSection.visible = pickBool(raw.servicesSection.visible, true)
+    base.servicesSection.label = pickStr(
+      raw.servicesSection.label,
+      base.servicesSection.label
+    )
+    base.servicesSection.heading = pickStr(
+      raw.servicesSection.heading,
+      base.servicesSection.heading
+    )
+    base.servicesSection.intro = pickStr(
+      raw.servicesSection.intro,
+      base.servicesSection.intro
+    )
+  } else {
+    const hasServicesNav = base.site.navLinks.some(
+      (link) =>
+        link?.href === '#services' ||
+        link?.href === '/services' ||
+        link?.id === 'nav-services'
+    )
+    if (!hasServicesNav) {
+      const projIdx = base.site.navLinks.findIndex(
+        (link) => link?.href === '#projects' || link?.id === 'nav-projects'
+      )
+      const svcNavLink = {
+        id: 'nav-services',
+        label: 'Services',
+        href: '#services',
+        visible: true,
+      }
+      if (projIdx >= 0) {
+        base.site.navLinks.splice(projIdx + 1, 0, svcNavLink)
+      } else {
+        base.site.navLinks.push(svcNavLink)
+      }
+    }
   }
 
   if (Array.isArray(raw.projects)) {

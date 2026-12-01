@@ -1,12 +1,30 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import './App.css'
+import './styles/commerce.css'
+import { CredentialDetailPage } from './components/CredentialDetailPage.jsx'
+import { CredentialsCatalogPage } from './components/CredentialsCatalogPage.jsx'
+import { OrderTrackingPage } from './components/OrderTrackingPage.jsx'
 import { PortfolioPage } from './components/PortfolioPage.jsx'
+import { ServiceDetailPage } from './components/ServiceDetailPage.jsx'
+import { ServicesCatalogPage } from './components/ServicesCatalogPage.jsx'
+import { DEFAULT_PORTFOLIO, normalizePortfolioData } from './data/defaultPortfolio.js'
 
 const AdminApp = lazy(() => import('./admin/AdminApp.jsx'))
 
 function normalizeClientPath(pathname) {
   if (!pathname || pathname === '/') return '/'
   return pathname.replace(/\/+$/, '') || '/'
+}
+
+function isKnownPublicSubpath(pathname) {
+  return (
+    pathname === '/' ||
+    pathname === '/services' ||
+    pathname.startsWith('/services/') ||
+    pathname === '/credentials' ||
+    pathname.startsWith('/credentials/') ||
+    pathname.startsWith('/orders/')
+  )
 }
 
 function App({
@@ -16,19 +34,57 @@ function App({
   initialReviews = null,
   initialReviewsSummary = null,
   initialExperiences = null,
+  initialServices = null,
+  initialServiceCategories = null,
+  initialCredentials = null,
 }) {
-  const [pathname] = useState(() => {
+  const [pathname, setPathname] = useState(() => {
     if (initialPathname) return normalizeClientPath(initialPathname)
     return typeof window !== 'undefined'
       ? normalizeClientPath(window.location.pathname)
       : '/'
   })
   const [routeMode, setRouteMode] = useState(() =>
-    pathname === '/' ? 'portfolio' : 'checking'
+    isKnownPublicSubpath(pathname) ? 'portfolio' : 'checking'
   )
 
+  const [portfolioData, setPortfolioData] = useState(() =>
+    normalizePortfolioData(initialData || DEFAULT_PORTFOLIO)
+  )
+  const [services, setServices] = useState(() =>
+    Array.isArray(initialServices) ? initialServices : []
+  )
+  const [serviceCategories, setServiceCategories] = useState(() =>
+    Array.isArray(initialServiceCategories) ? initialServiceCategories : []
+  )
+  const [credentials, setCredentials] = useState(() =>
+    Array.isArray(initialCredentials) ? initialCredentials : []
+  )
+
+  const navigate = useCallback((nextPath) => {
+    if (typeof window === 'undefined') return
+    const normalized = normalizeClientPath(nextPath)
+    if (normalized !== window.location.pathname) {
+      window.history.pushState({}, '', nextPath)
+    }
+    setPathname(normalized)
+    setRouteMode(isKnownPublicSubpath(normalized) ? 'portfolio' : 'checking')
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [])
+
   useEffect(() => {
-    if (pathname === '/') return undefined
+    if (typeof window === 'undefined') return undefined
+    const onPopState = () => {
+      const next = normalizeClientPath(window.location.pathname)
+      setPathname(next)
+      setRouteMode(isKnownPublicSubpath(next) ? 'portfolio' : 'checking')
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (isKnownPublicSubpath(pathname)) return undefined
     let active = true
 
     const verifyRoute = async () => {
@@ -63,6 +119,48 @@ function App({
     }
   }, [pathname])
 
+  // Fetch live catalogue data when navigating onto subpages directly in client mode
+  useEffect(() => {
+    if (routeMode !== 'portfolio' || pathname === '/') return undefined
+    let active = true
+
+    if (pathname.startsWith('/services') && services.length === 0) {
+      fetch('/api/services', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (!active || !res) return
+          if (Array.isArray(res.services)) setServices(res.services)
+          if (Array.isArray(res.categories)) setServiceCategories(res.categories)
+        })
+        .catch(() => {})
+    }
+
+    if (pathname.startsWith('/credentials') && credentials.length === 0) {
+      fetch('/api/credentials', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (!active || !res) return
+          if (Array.isArray(res.credentials)) setCredentials(res.credentials)
+        })
+        .catch(() => {})
+    }
+
+    if (!initialData) {
+      fetch('/api/portfolio', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (active && res?.data) {
+            setPortfolioData(normalizePortfolioData(res.data))
+          }
+        })
+        .catch(() => {})
+    }
+
+    return () => {
+      active = false
+    }
+  }, [routeMode, pathname, services.length, credentials.length, initialData])
+
   if (routeMode === 'checking') {
     return (
       <div
@@ -92,6 +190,84 @@ function App({
     )
   }
 
+  const currentYear = String(initialYear || new Date().getUTCFullYear())
+  const brandName = portfolioData.site?.brandName || 'Samuel John-Ibro'
+  const footerLeftText = (
+    portfolioData.site?.footerLeft || '© {year} Samuel Silachomka John-Ibro'
+  ).replace(/\{year\}/g, currentYear)
+  const footerRightText = portfolioData.site?.footerRight || 'Built by chomkaTECH™'
+
+  if (pathname === '/services') {
+    return (
+      <ServicesCatalogPage
+        services={services}
+        categories={serviceCategories}
+        brandName={brandName}
+        footerLeftText={footerLeftText}
+        footerRightText={footerRightText}
+        onNavigate={navigate}
+      />
+    )
+  }
+
+  if (pathname.startsWith('/services/')) {
+    const slug = pathname.slice('/services/'.length).split('/')[0]
+    const matched = services.find((s) => s.slug === slug) || null
+    return (
+      <ServiceDetailPage
+        service={matched}
+        allProjects={portfolioData.projects || []}
+        allCredentials={credentials}
+        brandName={brandName}
+        footerLeftText={footerLeftText}
+        footerRightText={footerRightText}
+        onNavigate={navigate}
+      />
+    )
+  }
+
+  if (pathname === '/credentials') {
+    const effectiveCreds =
+      credentials.length > 0 ? credentials : portfolioData.credentials || []
+    return (
+      <CredentialsCatalogPage
+        credentials={effectiveCreds}
+        brandName={brandName}
+        footerLeftText={footerLeftText}
+        footerRightText={footerRightText}
+        onNavigate={navigate}
+      />
+    )
+  }
+
+  if (pathname.startsWith('/credentials/')) {
+    const slug = pathname.slice('/credentials/'.length).split('/')[0]
+    const matched = credentials.find((c) => c.slug === slug) || null
+    return (
+      <CredentialDetailPage
+        credential={matched}
+        allProjects={portfolioData.projects || []}
+        brandName={brandName}
+        footerLeftText={footerLeftText}
+        footerRightText={footerRightText}
+        onNavigate={navigate}
+      />
+    )
+  }
+
+  if (pathname.startsWith('/orders/')) {
+    const token = pathname.slice('/orders/'.length).split('/')[0]
+    return (
+      <OrderTrackingPage
+        trackingToken={token}
+        brandName={brandName}
+        footerLeftText={footerLeftText}
+        footerRightText={footerRightText}
+        onNavigate={navigate}
+      />
+    )
+  }
+
   return (
     <PortfolioPage
       initialData={initialData}
@@ -99,6 +275,9 @@ function App({
       initialReviews={initialReviews}
       initialReviewsSummary={initialReviewsSummary}
       initialExperiences={initialExperiences}
+      initialServices={initialServices}
+      initialCredentials={initialCredentials}
+      onNavigate={navigate}
     />
   )
 }

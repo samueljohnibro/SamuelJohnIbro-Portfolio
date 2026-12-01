@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { PortfolioPage } from '../src/components/PortfolioPage.jsx'
+import App from '../src/App.jsx'
 import {
   DEFAULT_PORTFOLIO,
   isSafeMediaOrLinkUrl,
@@ -38,9 +38,18 @@ import {
   buildRobotsTxt,
   buildSitemapXml,
   resolveCanonicalOrigin,
-  resolveSeoMetadata,
+  resolveRouteSeoMetadata,
   serializeJsonForHtml,
 } from '../src/seo/portfolioSeo.js'
+import { generatePortfolioContentAssist } from './ai.js'
+import {
+  ensureCredentialsSchema,
+  handleAdminCredentialRoutes,
+  handlePublicCredentialRoutes,
+  readPublicCredentialBySlug,
+  readPublicCredentials,
+  seedLegacyCredentialsIfEmpty,
+} from './credentials.js'
 import {
   ensureExperienceSchema,
   handleAdminExperienceRoutes,
@@ -48,6 +57,30 @@ import {
   readPublicExperiences,
   seedVerifiedDraftExperiencesIfFresh,
 } from './experience.js'
+import {
+  ensurePaymentsSchema,
+  handleAdminPaymentRoutes,
+  handlePublicPaymentRoutes,
+} from './payments.js'
+import {
+  ensureResourcesSchema,
+  handleAdminResourceRoutes,
+} from './resources.js'
+import {
+  authenticateAdminCredentials,
+  ensureSecuritySchema,
+  handleAdminSystemRoutes,
+  recordAuditLog,
+  requirePermission,
+  verifyPrivateMediaToken,
+} from './security.js'
+import {
+  ensureServicesSchema,
+  handleAdminServiceRoutes,
+  handlePublicServiceRoutes,
+  readPublicServiceBySlug,
+  readPublicServices,
+} from './services.js'
 
 const SESSION_COOKIE_NAME = 'sji_admin_session'
 const SESSION_TTL_SECONDS = 60 * 60 * 12 // 12 hours
@@ -81,8 +114,8 @@ const ALLOWED_MEDIA_MIME = new Set([
   'application/pdf',
 ])
 
-let schemaInitialized = false
-let schemaInitPromise = null
+const initializedDbs = new WeakSet()
+const schemaInitPromises = new WeakMap()
 
 function isMissingSchemaError(error) {
   const msg = String(error?.message || error || '')
@@ -93,6 +126,8 @@ const ICON_PREVIEW_CACHE_PATH = '/__preview-icon'
 
 const PUBLIC_EDGE_CACHE_PATHS = [
   '/',
+  '/services',
+  '/credentials',
   ICON_PREVIEW_CACHE_PATH,
   '/robots.txt',
   '/sitemap.xml',
@@ -297,58 +332,12 @@ async function sha256Hex(text) {
   return sha256BytesHex(new TextEncoder().encode(text))
 }
 
-async function verifyPassword(password, storedHash) {
-  if (typeof password !== 'string' || typeof storedHash !== 'string') {
-    return false
-  }
-  const parts = storedHash.trim().split('$')
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') {
-    return false
-  }
-  const iterations = Number(parts[1])
-  if (!Number.isInteger(iterations) || iterations < 10000 || iterations > 100000) {
-    return false
-  }
-  let salt
-  let expected
-  try {
-    salt = base64UrlDecode(parts[2])
-    expected = base64UrlDecode(parts[3])
-  } catch {
-    return false
-  }
-  if (salt.length < 8 || expected.length < 16) {
-    return false
-  }
-
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  )
-
-  const derived = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    expected.length * 8
-  )
-
-  return constantTimeEqual(new Uint8Array(derived), expected)
-}
-
 async function ensureDatabaseReady(db) {
   if (!db) return false
-  if (schemaInitialized) return true
-  if (schemaInitPromise) return schemaInitPromise
+  if (initializedDbs.has(db)) return true
+  if (schemaInitPromises.has(db)) return schemaInitPromises.get(db)
 
-  schemaInitPromise = (async () => {
+  const initPromise = (async () => {
     await db.batch([
       db.prepare(
         `CREATE TABLE IF NOT EXISTS portfolio_state (
@@ -526,17 +515,26 @@ async function ensureDatabaseReady(db) {
         .run()
     }
 
+    await ensureSecuritySchema(db)
+    await ensureCredentialsSchema(db)
+    await seedLegacyCredentialsIfEmpty(db, DEFAULT_PORTFOLIO.credentials)
+    await ensureServicesSchema(db)
+    await ensurePaymentsSchema(db)
+    await ensureResourcesSchema(db)
     await ensureExperienceSchema(db)
     await seedVerifiedDraftExperiencesIfFresh(db)
 
-    schemaInitialized = true
+    initializedDbs.add(db)
+    schemaInitPromises.delete(db)
     return true
   })()
 
+  schemaInitPromises.set(db, initPromise)
+
   try {
-    return await schemaInitPromise
+    return await initPromise
   } catch (error) {
-    schemaInitPromise = null
+    schemaInitPromises.delete(db)
     throw error
   }
 }
@@ -681,21 +679,48 @@ function assertSameOrigin(request) {
 }
 
 async function getAuthenticatedSession(request, env) {
-  if (!env.ADMIN_PASSWORD_HASH || !env.ADMIN_PASSWORD_HASH.trim()) {
-    return null
-  }
   const secret = await getSessionSecret(env)
   if (!secret) return null
   const cookies = parseCookies(request.headers.get('Cookie'))
   const token = cookies[SESSION_COOKIE_NAME]
   const payload = await verifySessionToken(token, secret)
   if (!payload) return null
-  // Bind token to current password hash fingerprint so rotating ADMIN_PASSWORD_HASH invalidates all active sessions
-  const expectedFingerprint = (await sha256Hex(env.ADMIN_PASSWORD_HASH.trim())).slice(0, 16)
-  if (payload.ph !== expectedFingerprint) {
-    return null
+
+  if (payload.sub === 'owner' || !payload.sub) {
+    if (!env.ADMIN_PASSWORD_HASH || !env.ADMIN_PASSWORD_HASH.trim()) {
+      return null
+    }
+    const expectedFingerprint = (await sha256Hex(env.ADMIN_PASSWORD_HASH.trim())).slice(0, 16)
+    if (payload.ph !== expectedFingerprint) {
+      return null
+    }
+    return {
+      ...payload,
+      sub: 'owner',
+      role: 'owner',
+      permissions: ['*'],
+    }
   }
-  return payload
+
+  if (env.DB) {
+    const user = await env.DB.prepare(
+      'SELECT id, email, display_name, role, permissions_json, password_hash, is_active FROM admin_users WHERE id = ?'
+    )
+      .bind(payload.sub)
+      .first()
+      .catch(() => null)
+    if (!user || !user.is_active) return null
+    const expectedFingerprint = (await sha256Hex(user.password_hash)).slice(0, 16)
+    if (payload.ph !== expectedFingerprint) return null
+    return {
+      ...payload,
+      email: user.email,
+      displayName: user.display_name,
+      role: user.role,
+    }
+  }
+
+  return null
 }
 
 async function getClientIpHash(request, secret) {
@@ -1989,7 +2014,7 @@ async function handleServeMedia(request, env, mediaId) {
     return new Response('Storage unavailable', { status: 503 })
   }
 
-  const mediaQuery = `SELECT id, filename, mime_type, byte_size, chunk_count, chunk_size, status
+  const mediaQuery = `SELECT id, filename, mime_type, byte_size, chunk_count, chunk_size, status, visibility
      FROM media_files WHERE id = ?`
   let file
   try {
@@ -2004,16 +2029,38 @@ async function handleServeMedia(request, env, mediaId) {
     return new Response('Media not found', { status: 404 })
   }
 
+  // Enforce server-side privacy for protected documents (never cache or serve publicly)
+  if (file.visibility === 'private') {
+    const reqUrl = new URL(request.url)
+    const token = reqUrl.searchParams.get('token') || ''
+    const secret = await getSessionSecret(env)
+    const tokenValid = token && secret ? await verifyPrivateMediaToken(token, mediaId, secret) : false
+    const session = tokenValid ? null : await getAuthenticatedSession(request, env)
+    if (!tokenValid && !session) {
+      return new Response('Private document access forbidden', {
+        status: 403,
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow',
+        },
+      })
+    }
+  }
+
   const totalBytes = Number(file.byte_size)
   const chunkSize = Number(file.chunk_size) || MAX_MEDIA_CHUNK_BYTES
   const etag = `"${file.id}-${totalBytes}"`
+  const cacheControl =
+    file.visibility === 'private'
+      ? 'private, no-store'
+      : 'public, max-age=31536000, immutable'
 
-  if (request.headers.get('If-None-Match') === etag) {
+  if (file.visibility !== 'private' && request.headers.get('If-None-Match') === etag) {
     return new Response(null, {
       status: 304,
       headers: {
         ETag: etag,
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control': cacheControl,
       },
     })
   }
@@ -2021,7 +2068,7 @@ async function handleServeMedia(request, env, mediaId) {
   const headers = {
     'Content-Type': file.mime_type || 'application/octet-stream',
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Cache-Control': cacheControl,
     ETag: etag,
     'X-Content-Type-Options': 'nosniff',
   }
@@ -2779,6 +2826,34 @@ async function handleApi(request, env, url, ctx) {
   }
 
   if (
+    env.DB &&
+    (path.startsWith('/api/credentials') ||
+      path.startsWith('/api/services') ||
+      path.startsWith('/api/orders') ||
+      path.startsWith('/api/payments') ||
+      path.startsWith('/api/webhooks/payments'))
+  ) {
+    await ensureDatabaseReady(env.DB)
+
+    if (
+      request.method !== 'GET' &&
+      !path.startsWith('/api/webhooks/payments') &&
+      !assertSameOrigin(request)
+    ) {
+      return jsonResponse({ error: 'Invalid request origin.' }, 403)
+    }
+
+    const credRes = await handlePublicCredentialRoutes(request, env, url)
+    if (credRes) return credRes
+
+    const svcRes = await handlePublicServiceRoutes(request, env, url)
+    if (svcRes) return svcRes
+
+    const payRes = await handlePublicPaymentRoutes(request, env, url)
+    if (payRes) return payRes
+  }
+
+  if (
     path === '/api/favicon' &&
     (request.method === 'GET' || request.method === 'HEAD')
   ) {
@@ -3443,21 +3518,21 @@ async function handleApi(request, env, url, ctx) {
       mediaCount,
       mediaBytes,
       maxMediaBytesPerFile: MAX_MEDIA_FILE_BYTES,
+      user: session
+        ? {
+            sub: session.sub || 'owner',
+            email: session.email || '',
+            displayName: session.displayName || 'Portfolio Owner',
+            role: session.role || 'owner',
+            permissions: session.permissions || ['*'],
+          }
+        : null,
     })
   }
 
   if (path === '/api/admin/login' && request.method === 'POST') {
     if (!assertSameOrigin(request)) {
       return jsonResponse({ error: 'Invalid request origin.' }, 403)
-    }
-    if (!env.ADMIN_PASSWORD_HASH || !env.ADMIN_PASSWORD_HASH.trim()) {
-      return jsonResponse(
-        {
-          error:
-            'Admin password secret (ADMIN_PASSWORD_HASH) is not configured yet on Cloudflare.',
-        },
-        503
-      )
     }
     if (!env.DB) {
       return jsonResponse(
@@ -3488,27 +3563,68 @@ async function handleApi(request, env, url, ctx) {
       return jsonResponse({ error: 'Invalid request payload.' }, 400)
     }
 
+    const email = typeof body?.email === 'string' ? body.email : ''
     const password = typeof body?.password === 'string' ? body.password : ''
-    const valid = await verifyPassword(password, env.ADMIN_PASSWORD_HASH)
-    if (!valid) {
+
+    if (!email.trim() && (!env.ADMIN_PASSWORD_HASH || !env.ADMIN_PASSWORD_HASH.trim())) {
+      return jsonResponse(
+        {
+          error:
+            'Admin password secret (ADMIN_PASSWORD_HASH) is not configured yet on Cloudflare.',
+        },
+        503
+      )
+    }
+
+    const authUser = await authenticateAdminCredentials(env.DB, env, { email, password })
+    if (!authUser) {
       await recordLoginFailure(env.DB, ipHash)
-      return jsonResponse({ error: 'Invalid admin password.' }, 401)
+      await recordAuditLog(env.DB, {
+        request,
+        secret,
+        action: 'admin.login_failed',
+        entityType: 'auth',
+        summary: `Failed admin login attempt${email ? ` for ${email}` : ''}`,
+      })
+      return jsonResponse({ error: 'Invalid admin credentials.' }, 401)
     }
 
     await clearLoginFailures(env.DB, ipHash)
-    const fingerprint = (await sha256Hex(env.ADMIN_PASSWORD_HASH.trim())).slice(0, 16)
     const token = await signSessionToken(
       {
-        sub: 'admin',
-        ph: fingerprint,
+        sub: authUser.sub,
+        email: authUser.email,
+        displayName: authUser.displayName,
+        role: authUser.role,
+        permissions: authUser.permissions,
+        ph: authUser.ph,
         iat: Date.now(),
         exp: Date.now() + SESSION_TTL_SECONDS * 1000,
       },
       secret
     )
 
+    await recordAuditLog(env.DB, {
+      session: authUser,
+      request,
+      secret,
+      action: 'admin.login',
+      entityType: 'auth',
+      summary: `Signed in as ${authUser.displayName} (${authUser.role})`,
+    })
+
     return jsonResponse(
-      { ok: true, authenticated: true },
+      {
+        ok: true,
+        authenticated: true,
+        user: {
+          sub: authUser.sub,
+          email: authUser.email,
+          displayName: authUser.displayName,
+          role: authUser.role,
+          permissions: authUser.permissions,
+        },
+      },
       200,
       {
         'Set-Cookie': buildCookieHeader(request, token, SESSION_TTL_SECONDS),
@@ -3619,7 +3735,7 @@ async function handleApi(request, env, url, ctx) {
 
   if (path === '/api/admin/media' && request.method === 'GET') {
     const { results } = await env.DB.prepare(
-      `SELECT id, filename, mime_type, byte_size, created_at
+      `SELECT id, filename, mime_type, byte_size, visibility, owner_scope, sha256, created_at
        FROM media_files
        WHERE status = 'ready'
        ORDER BY created_at DESC`
@@ -3630,6 +3746,9 @@ async function handleApi(request, env, url, ctx) {
       filename: row.filename,
       mimeType: row.mime_type,
       byteSize: Number(row.byte_size),
+      visibility: row.visibility || 'public',
+      ownerScope: row.owner_scope || 'general',
+      sha256: row.sha256 || '',
       createdAt: row.created_at,
       url: `/media/${row.id}/${encodeURIComponent(row.filename)}`,
     }))
@@ -3638,6 +3757,8 @@ async function handleApi(request, env, url, ctx) {
   }
 
   if (path === '/api/admin/media/init' && request.method === 'POST') {
+    const denied = requirePermission(session, 'media:write')
+    if (denied) return denied
     let body
     try {
       body = await request.json()
@@ -3648,6 +3769,8 @@ async function handleApi(request, env, url, ctx) {
     const filename = sanitizeFilename(body?.filename)
     const mimeType = String(body?.mimeType || '').toLowerCase().trim()
     const byteSize = Number(body?.byteSize)
+    const visibility = body?.visibility === 'private' ? 'private' : 'public'
+    const ownerScope = String(body?.ownerScope || 'general').slice(0, 40)
 
     if (!ALLOWED_MEDIA_MIME.has(mimeType)) {
       return jsonResponse(
@@ -3682,10 +3805,10 @@ async function handleApi(request, env, url, ctx) {
     const now = new Date().toISOString()
 
     await env.DB.prepare(
-      `INSERT INTO media_files (id, filename, mime_type, byte_size, chunk_count, chunk_size, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+      `INSERT INTO media_files (id, filename, mime_type, byte_size, chunk_count, chunk_size, status, visibility, owner_scope, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
     )
-      .bind(id, filename, mimeType, byteSize, chunkCount, MAX_MEDIA_CHUNK_BYTES, now)
+      .bind(id, filename, mimeType, byteSize, chunkCount, MAX_MEDIA_CHUNK_BYTES, visibility, ownerScope, now)
       .run()
 
     return jsonResponse({
@@ -4229,7 +4352,7 @@ async function handleApi(request, env, url, ctx) {
     return jsonResponse({ ok: true })
   }
 
-  const adminExperienceResponse = await handleAdminExperienceRoutes(
+    const adminExperienceResponse = await handleAdminExperienceRoutes(
     request,
     env,
     url,
@@ -4244,6 +4367,53 @@ async function handleApi(request, env, url, ctx) {
     return adminExperienceResponse
   }
 
+  if (path === '/api/admin/ai/assist' && request.method === 'POST') {
+    const denied = requirePermission(session, 'portfolio:write')
+    if (denied) return denied
+    let body
+    try {
+      body = await request.json()
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON payload.' }, 400)
+    }
+    const aiResult = await generatePortfolioContentAssist(env, {
+      contentType: body?.contentType,
+      context: body?.context,
+    })
+    return jsonResponse(aiResult, aiResult.ok ? 200 : aiResult.status || 502)
+  }
+
+  const adminCredentialResponse = await handleAdminCredentialRoutes(
+    request,
+    env,
+    url,
+    ctx,
+    session,
+    { purgePublicEdgeCache }
+  )
+  if (adminCredentialResponse) return adminCredentialResponse
+
+  const adminServiceResponse = await handleAdminServiceRoutes(
+    request,
+    env,
+    url,
+    ctx,
+    session,
+    { purgePublicEdgeCache }
+  )
+  if (adminServiceResponse) return adminServiceResponse
+
+  const adminPaymentResponse = await handleAdminPaymentRoutes(request, env, url, session)
+  if (adminPaymentResponse) return adminPaymentResponse
+
+  const adminResourceResponse = await handleAdminResourceRoutes(request, env, url, session)
+  if (adminResourceResponse) return adminResourceResponse
+
+  const adminSystemResponse = await handleAdminSystemRoutes(request, env, url, session, {
+    readPortfolioFromDb,
+  })
+  if (adminSystemResponse) return adminSystemResponse
+
   return jsonResponse({ error: 'API route not found.' }, 404)
 }
 
@@ -4253,7 +4423,6 @@ const SECTION_REDIRECT_SLUGS = new Set([
   'projects',
   'skills',
   'training',
-  'credentials',
   'extras',
   'reviews',
   'contact',
@@ -4377,13 +4546,24 @@ async function renderAdminShellResponse(env, url) {
   })
 }
 
-async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
+async function renderPortfolioSsrResponse(
+  request,
+  env,
+  url,
+  variant = 'card',
+  routePathname = '/'
+) {
   const shellRes = await fetchAppHtmlShell(env, url)
   if (!shellRes) {
     return new Response('Assets binding not configured.', { status: 404 })
   }
 
-  const [{ data, updatedAt }, reviewsPayload] = await Promise.all([
+  const [
+    { data, updatedAt },
+    reviewsPayload,
+    servicesPayload,
+    credentialsPayload,
+  ] = await Promise.all([
     readPortfolioFromDb(env),
     env.DB
       ? readApprovedReviewsAndSummary(env.DB, '', {
@@ -4396,6 +4576,12 @@ async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
           reviews: [],
           summary: computeReviewsSummary([]),
         }),
+    env.DB
+      ? readPublicServices(env.DB).catch(() => ({ categories: [], services: [] }))
+      : Promise.resolve({ categories: [], services: [] }),
+    env.DB
+      ? readPublicCredentials(env.DB).catch(() => ({ credentials: [] }))
+      : Promise.resolve({ credentials: [] }),
   ])
 
   const experiencesPayload = env.DB
@@ -4413,7 +4599,24 @@ async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
       }
 
   const origin = resolveCanonicalOrigin(data, request.url, env)
-  const baseSeoMeta = resolveSeoMetadata(data, origin, env)
+  const matchedService =
+    routePathname.startsWith('/services/')
+      ? servicesPayload.services.find(
+          (s) => s.slug === routePathname.slice('/services/'.length)
+        ) || null
+      : null
+  const matchedCredential =
+    routePathname.startsWith('/credentials/')
+      ? credentialsPayload.credentials.find(
+          (c) => c.slug === routePathname.slice('/credentials/'.length)
+        ) || null
+      : null
+
+  const baseSeoMeta = resolveRouteSeoMetadata(data, origin, env, {
+    pathname: routePathname,
+    service: matchedService,
+    credential: matchedCredential,
+  })
   const seoMeta =
     variant === 'icon'
       ? applyIconPreviewVariant(baseSeoMeta, origin)
@@ -4424,27 +4627,36 @@ async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
     updatedAt,
     env,
     reviewsPayload.reviews,
-    experiencesPayload.experiences
+    experiencesPayload.experiences,
+    servicesPayload.services,
+    credentialsPayload.credentials
   )
   const renderYear = String(new Date().getUTCFullYear())
 
   const ssrHtml = renderToString(
-    createElement(PortfolioPage, {
+    createElement(App, {
       initialData: data,
+      initialPathname: routePathname,
       initialYear: renderYear,
       initialReviews: reviewsPayload.reviews,
       initialReviewsSummary: reviewsPayload.summary,
       initialExperiences: experiencesPayload.experiences,
+      initialServices: servicesPayload.services,
+      initialServiceCategories: servicesPayload.categories,
+      initialCredentials: credentialsPayload.credentials,
     })
   )
 
   const bootstrapPayload = serializeJsonForHtml({
     data,
-    pathname: '/',
+    pathname: routePathname,
     year: renderYear,
     reviews: reviewsPayload.reviews,
     reviewsSummary: reviewsPayload.summary,
     experiences: experiencesPayload.experiences,
+    services: servicesPayload.services,
+    serviceCategories: servicesPayload.categories,
+    credentials: credentialsPayload.credentials,
   })
 
   const extraHeadTags = [
@@ -4494,7 +4706,8 @@ async function renderPortfolioSsrResponse(request, env, url, variant = 'card') {
       element(el) {
         el.setAttribute(
           'content',
-          'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+          seoMeta.robots ||
+            'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
         )
       },
     })
@@ -4772,14 +4985,26 @@ export default {
 
       if (url.pathname === '/sitemap.xml') {
         return cachedPublicResponse(request, '/sitemap.xml', ctx, async () => {
-          const { data, updatedAt } = await readPortfolioFromDb(env).catch(
-            () => ({
+          const [{ data, updatedAt }, svcRes, credRes] = await Promise.all([
+            readPortfolioFromDb(env).catch(() => ({
               data: DEFAULT_PORTFOLIO,
               updatedAt: null,
-            })
-          )
+            })),
+            env.DB
+              ? readPublicServices(env.DB).catch(() => ({ services: [] }))
+              : Promise.resolve({ services: [] }),
+            env.DB
+              ? readPublicCredentials(env.DB).catch(() => ({ credentials: [] }))
+              : Promise.resolve({ credentials: [] }),
+          ])
           const origin = resolveCanonicalOrigin(data, request.url, env)
-          const xml = buildSitemapXml(data, origin, updatedAt)
+          const xml = buildSitemapXml(
+            data,
+            origin,
+            updatedAt,
+            svcRes.services,
+            credRes.credentials
+          )
           const bytes = new TextEncoder().encode(xml)
           return new Response(bytes, {
             status: 200,
@@ -4795,7 +5020,7 @@ export default {
 
       if (url.pathname === '/llms.txt') {
         return cachedPublicResponse(request, '/llms.txt', ctx, async () => {
-          const [{ data }, reviewsPayload] = await Promise.all([
+          const [{ data }, reviewsPayload, svcRes, credRes] = await Promise.all([
             readPortfolioFromDb(env).catch(() => ({ data: DEFAULT_PORTFOLIO })),
             env.DB
               ? readApprovedReviewsAndSummary(env.DB, '', {
@@ -4804,6 +5029,12 @@ export default {
                   reviews: [],
                 }))
               : Promise.resolve({ reviews: [] }),
+            env.DB
+              ? readPublicServices(env.DB).catch(() => ({ services: [] }))
+              : Promise.resolve({ services: [] }),
+            env.DB
+              ? readPublicCredentials(env.DB).catch(() => ({ credentials: [] }))
+              : Promise.resolve({ credentials: [] }),
           ])
           const experiencesPayload = env.DB
             ? await readPublicExperiences(env.DB, data?.projects || []).catch(
@@ -4815,7 +5046,9 @@ export default {
             data,
             origin,
             reviewsPayload.reviews,
-            experiencesPayload.experiences
+            experiencesPayload.experiences,
+            svcRes.services,
+            credRes.credentials
           )
           const bytes = new TextEncoder().encode(body)
           return new Response(bytes, {
@@ -4847,18 +5080,110 @@ export default {
         return Response.redirect(`${origin}/#${sectionSlug}`, 301)
       }
 
-      if (url.pathname === '/') {
+      // Non-indexed private guest order tracking shell
+      if (normalizedPath.startsWith('/orders/')) {
+        const shellRes = await fetchAppHtmlShell(env, url)
+        if (shellRes) {
+          let bodyStreamOrText
+          if (typeof HTMLRewriter !== 'undefined') {
+            bodyStreamOrText = new HTMLRewriter()
+              .on('title', {
+                element(el) {
+                  el.setInnerContent('Order Tracking — Samuel John-Ibro')
+                },
+              })
+              .on('meta[name="robots"]', {
+                element(el) {
+                  el.setAttribute('content', 'noindex, nofollow, noarchive')
+                },
+              })
+              .transform(shellRes).body
+          } else {
+            const rawHtml = await shellRes.text()
+            bodyStreamOrText = rawHtml
+              .replace(/<title>[\s\S]*?<\/title>/i, '<title>Order Tracking — Samuel John-Ibro</title>')
+              .replace(
+                /<meta\s+name=["']robots["'][^>]*>/i,
+                '<meta name="robots" content="noindex, nofollow, noarchive">'
+              )
+          }
+          return new Response(bodyStreamOrText, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow, noarchive',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          })
+        }
+      }
+
+      // SSR for '/', '/services', '/services/:slug', '/credentials', '/credentials/:slug'
+      if (
+        normalizedPath === '/' ||
+        normalizedPath === '/services' ||
+        normalizedPath.startsWith('/services/') ||
+        normalizedPath === '/credentials' ||
+        normalizedPath.startsWith('/credentials/')
+      ) {
         try {
+          if (normalizedPath.startsWith('/services/') && env.DB) {
+            const slug = normalizedPath.slice('/services/'.length)
+            const svc = await readPublicServiceBySlug(env.DB, slug).catch(() => null)
+            if (!svc) {
+              const origin = resolveCanonicalOrigin(DEFAULT_PORTFOLIO, request.url, env)
+              return new Response(buildNotFoundHtml(origin), {
+                status: 404,
+                headers: {
+                  'Content-Type': 'text/html; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                  'X-Robots-Tag': 'noindex, nofollow',
+                },
+              })
+            }
+          }
+          if (normalizedPath.startsWith('/credentials/') && env.DB) {
+            const slug = normalizedPath.slice('/credentials/'.length)
+            const cred = await readPublicCredentialBySlug(env.DB, slug).catch(() => null)
+            if (!cred) {
+              const origin = resolveCanonicalOrigin(DEFAULT_PORTFOLIO, request.url, env)
+              return new Response(buildNotFoundHtml(origin), {
+                status: 404,
+                headers: {
+                  'Content-Type': 'text/html; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                  'X-Robots-Tag': 'noindex, nofollow',
+                },
+              })
+            }
+          }
+
           const previewVariant = isIconPreviewBot(
             request.headers.get('User-Agent') || ''
           )
             ? 'icon'
             : 'card'
-          return await cachedPublicResponse(
+
+          if (normalizedPath === '/' || normalizedPath === '/services' || normalizedPath === '/credentials') {
+            const cachePath =
+              normalizedPath === '/' && previewVariant === 'icon'
+                ? ICON_PREVIEW_CACHE_PATH
+                : normalizedPath
+            return await cachedPublicResponse(
+              request,
+              cachePath,
+              ctx,
+              () => renderPortfolioSsrResponse(request, env, url, previewVariant, normalizedPath)
+            )
+          }
+
+          return await renderPortfolioSsrResponse(
             request,
-            previewVariant === 'icon' ? ICON_PREVIEW_CACHE_PATH : '/',
-            ctx,
-            () => renderPortfolioSsrResponse(request, env, url, previewVariant)
+            env,
+            url,
+            previewVariant,
+            normalizedPath
           )
         } catch (error) {
           console.error(

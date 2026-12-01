@@ -392,16 +392,21 @@ export function buildJsonLdGraph(
   updatedAt = null,
   env = null,
   approvedReviews = [],
-  publishedExperiences = []
+  publishedExperiences = [],
+  publishedServices = [],
+  publishedCredentials = []
 ) {
   const meta = resolveSeoMetadata(portfolio, origin, env)
   const sortedProjects = sortProjectsByStatusAndTimeline(portfolio?.projects || [])
   const visibleExtras = (portfolio?.extras || []).filter(
     (item) => item && item.visible !== false
   )
-  const visibleCredentials = (portfolio?.credentials || []).filter(
-    (item) => item && item.visible !== false
-  )
+  const visibleCredentials =
+    Array.isArray(publishedCredentials) && publishedCredentials.length > 0
+      ? publishedCredentials
+      : (portfolio?.credentials || []).filter(
+          (item) => item && item.visible !== false
+        )
   const visibleSkills = (portfolio?.skills || []).filter(
     (item) => item && item.visible !== false
   )
@@ -441,18 +446,26 @@ export function buildJsonLdGraph(
   const hasCredential = visibleCredentials.map((cred) => {
     const entry = {
       '@type': 'EducationalOccupationalCredential',
-      name: cred.title,
-      credentialCategory: cred.label || 'Credential',
-      description: cred.description || undefined,
-      recognizedBy: cred.institution
+      name: cred.officialTitle || cred.title,
+      credentialCategory: cred.credentialTypeLabel || cred.label || 'Credential',
+      description: cred.description || cred.shortDescription || undefined,
+      ...(cred.issueDate ? { dateCreated: cred.issueDate } : {}),
+      ...(cred.expiryDate ? { expires: cred.expiryDate } : {}),
+      ...(cred.credentialId ? { identifier: cred.credentialId } : {}),
+      recognizedBy: (cred.issuingOrganization || cred.institution)
         ? {
             '@type': 'Organization',
-            name: cred.institution,
+            name: cred.issuingOrganization || cred.institution,
+            ...(cred.issuerUrl ? { url: cred.issuerUrl } : {}),
           }
         : undefined,
-      url: cred.attachment?.src
-        ? toAbsoluteUrl(cred.attachment.src, origin) || undefined
-        : undefined,
+      url: cred.slug
+        ? `${origin}/credentials/${cred.slug}`
+        : cred.verificationUrl
+          ? cred.verificationUrl
+          : cred.attachment?.src
+            ? toAbsoluteUrl(cred.attachment.src, origin) || undefined
+            : undefined,
     }
     return JSON.parse(JSON.stringify(entry))
   })
@@ -710,6 +723,41 @@ export function buildJsonLdGraph(
     },
   }
 
+  const servicesListNode =
+    Array.isArray(publishedServices) && publishedServices.length > 0
+      ? {
+          '@type': 'ItemList',
+          '@id': `${origin}/#services`,
+          name: portfolio?.servicesSection?.heading || 'Services & engagements',
+          numberOfItems: publishedServices.length,
+          itemListElement: publishedServices.map((svc, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            item: {
+              '@type': 'Service',
+              name: svc.title,
+              description: stripMarkdownBold(svc.shortDescription || svc.tagline || ''),
+              url: `${origin}/services/${svc.slug}`,
+              provider: { '@id': `${origin}/#person` },
+              ...(svc.categoryName ? { serviceType: svc.categoryName } : {}),
+              ...(svc.priceVisible && svc.basePriceMinor > 0
+                ? {
+                    offers: {
+                      '@type': 'Offer',
+                      price: (Number(svc.basePriceMinor) / 100).toFixed(2),
+                      priceCurrency: svc.currency || 'USD',
+                      availability:
+                        svc.availabilityStatus === 'unavailable'
+                          ? 'https://schema.org/OutOfStock'
+                          : 'https://schema.org/InStock',
+                    },
+                  }
+                : {}),
+            },
+          })),
+        }
+      : null
+
   const graph = [
     personNode,
     orgNode,
@@ -717,6 +765,7 @@ export function buildJsonLdGraph(
     webpageNode,
     breadcrumbNode,
     ...(projectsListNode ? [projectsListNode] : []),
+    ...(servicesListNode ? [servicesListNode] : []),
     ...(trainingNode ? [trainingNode] : []),
   ]
 
@@ -762,6 +811,7 @@ export function buildRobotsTxt(origin = DEFAULT_CANONICAL_ORIGIN) {
     'Allow: /',
     'Disallow: /api/',
     'Disallow: /admin',
+    'Disallow: /orders/',
     '',
     `Sitemap: ${origin}/sitemap.xml`,
     '',
@@ -777,10 +827,94 @@ function escapeXml(value = '') {
     .replace(/'/g, '&apos;')
 }
 
+export function resolveRouteSeoMetadata(
+  portfolio,
+  origin = DEFAULT_CANONICAL_ORIGIN,
+  env = null,
+  { pathname = '/', service = null, credential = null } = {}
+) {
+  const base = resolveSeoMetadata(portfolio, origin, env)
+  const cleanPath = String(pathname || '/').replace(/\/+$/, '') || '/'
+
+  if (cleanPath.startsWith('/orders/')) {
+    return {
+      ...base,
+      title: `Order Tracking — ${base.brandName}`,
+      description: 'Private order tracking status page.',
+      canonicalUrl: `${origin}${cleanPath}`,
+      robots: 'noindex, nofollow, noarchive',
+    }
+  }
+
+  if (cleanPath === '/services') {
+    return {
+      ...base,
+      title: `Services — ${base.brandName}`,
+      description:
+        portfolio?.servicesSection?.intro ||
+        `Software engineering, cloud architecture, QA testing, and consulting services by ${base.brandName}.`,
+      canonicalUrl: `${origin}/services`,
+      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    }
+  }
+
+  if (cleanPath.startsWith('/services/') && service) {
+    return {
+      ...base,
+      title: service.seoTitle || `${service.title} — Services | ${base.brandName}`,
+      description:
+        service.seoDescription ||
+        stripMarkdownBold(service.shortDescription || service.tagline || base.description),
+      canonicalUrl: `${origin}/services/${service.slug}`,
+      ogImageUrl: service.heroImageUrl
+        ? toAbsoluteUrl(service.heroImageUrl, origin) || base.ogImageUrl
+        : base.ogImageUrl,
+      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    }
+  }
+
+  if (cleanPath === '/credentials') {
+    return {
+      ...base,
+      title: `Credentials & Certifications — ${base.brandName}`,
+      description:
+        portfolio?.credentialsSection?.summary ||
+        `Verified academic degree, cloud certifications, and technical credentials earned by ${base.brandName}.`,
+      canonicalUrl: `${origin}/credentials`,
+      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    }
+  }
+
+  if (cleanPath.startsWith('/credentials/') && credential) {
+    return {
+      ...base,
+      title:
+        credential.seoTitle ||
+        `${credential.publicTitle || credential.officialTitle} — Credentials | ${base.brandName}`,
+      description:
+        credential.seoDescription ||
+        stripMarkdownBold(
+          credential.shortDescription ||
+            credential.summary ||
+            `${credential.officialTitle} issued by ${credential.issuingOrganization || 'verified issuer'}.`
+        ),
+      canonicalUrl: `${origin}/credentials/${credential.slug}`,
+      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    }
+  }
+
+  return {
+    ...base,
+    robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+  }
+}
+
 export function buildSitemapXml(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
-  updatedAt = null
+  updatedAt = null,
+  publishedServices = [],
+  publishedCredentials = []
 ) {
   const { brandName, fullName } = extractFullName(portfolio)
   const seoMeta = resolveSeoMetadata(portfolio, origin)
@@ -875,6 +1009,37 @@ export function buildSitemapXml(
     )
     .join('\n')
 
+  const extraUrls = [
+    `<url>
+    <loc>${escapeXml(`${origin}/services`)}</loc>
+    <lastmod>${escapeXml(lastModDate)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>`,
+    `<url>
+    <loc>${escapeXml(`${origin}/credentials`)}</loc>
+    <lastmod>${escapeXml(lastModDate)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>`,
+    ...(Array.isArray(publishedServices) ? publishedServices : []).map(
+      (svc) => `  <url>
+    <loc>${escapeXml(`${origin}/services/${svc.slug}`)}</loc>
+    <lastmod>${escapeXml((svc.updatedAt || lastModDate).slice(0, 10))}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>`
+    ),
+    ...(Array.isArray(publishedCredentials) ? publishedCredentials : []).map(
+      (cred) => `  <url>
+    <loc>${escapeXml(`${origin}/credentials/${cred.slug}`)}</loc>
+    <lastmod>${escapeXml((cred.updatedAt || lastModDate).slice(0, 10))}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>`
+    ),
+  ].join('\n')
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
@@ -885,6 +1050,7 @@ export function buildSitemapXml(
     <priority>1.0</priority>
 ${imageXml}
   </url>
+  ${extraUrls}
 </urlset>
 `
 }
@@ -893,7 +1059,9 @@ export function buildLlmsTxt(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
   approvedReviews = [],
-  publishedExperiences = []
+  publishedExperiences = [],
+  publishedServices = [],
+  publishedCredentials = []
 ) {
   const meta = resolveSeoMetadata(portfolio, origin)
   const lines = [
@@ -1031,17 +1199,28 @@ export function buildLlmsTxt(
     lines.push('')
   }
 
-  const credentials = (portfolio?.credentials || []).filter(
-    (c) => c && c.visible !== false
-  )
+  const credentials =
+    Array.isArray(publishedCredentials) && publishedCredentials.length > 0
+      ? publishedCredentials
+      : (portfolio?.credentials || []).filter((c) => c && c.visible !== false)
   if (
     portfolio?.credentialsSection?.visible !== false &&
     credentials.length > 0
   ) {
-    lines.push('## Education & Credentials', '')
+    lines.push(`## Education & Credentials (${origin}/credentials)`, '')
     for (const cred of credentials) {
       lines.push(
-        `- **${cred.title}** (${cred.institution || cred.label}): ${stripMarkdownBold(cred.description)}`
+        `- **${cred.publicTitle || cred.title}** (${cred.issuingOrganization || cred.institution || cred.label}${cred.slug ? ` — ${origin}/credentials/${cred.slug}` : ''}): ${stripMarkdownBold(cred.shortDescription || cred.description || '')}`
+      )
+    }
+    lines.push('')
+  }
+
+  if (Array.isArray(publishedServices) && publishedServices.length > 0) {
+    lines.push(`## Services (${origin}/services)`, '')
+    for (const svc of publishedServices) {
+      lines.push(
+        `- **${svc.title}** (${origin}/services/${svc.slug}): ${stripMarkdownBold(svc.shortDescription || svc.tagline || '')}`
       )
     }
     lines.push('')

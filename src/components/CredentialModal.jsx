@@ -72,15 +72,17 @@ export function CredentialModal({ credential, onClose }) {
           </div>
 
           <div className="project-modal-actions">
-            <a
-              href={attachment.src}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="project-modal-open-link"
-            >
-              <span>{isPdf ? 'Open PDF' : 'Open full image'}</span>
-              <span aria-hidden="true">↗</span>
-            </a>
+            {attachment.allowDownload !== false && (
+              <a
+                href={attachment.src}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="project-modal-open-link"
+              >
+                <span>{isPdf ? 'Open PDF' : 'Open full image'}</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            )}
 
             <button
               ref={closeButtonRef}
@@ -97,7 +99,11 @@ export function CredentialModal({ credential, onClose }) {
         <div className="project-modal-body credential-modal-body">
           {isPdf ? (
             <iframe
-              src={attachment.src}
+              src={
+                attachment.allowDownload === false
+                  ? `${attachment.src}#toolbar=0`
+                  : attachment.src
+              }
               title={`${credential.title} certificate PDF`}
               className="credential-modal-pdf"
             />

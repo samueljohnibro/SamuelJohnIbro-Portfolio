@@ -15,6 +15,7 @@ import {
   resolveCanonicalOrigin,
   resolveSeoMetadata,
 } from '../seo/portfolioSeo.js'
+import '../styles/commerce.css'
 import { renderRichText } from '../utils/richText.jsx'
 import { CredentialModal } from './CredentialModal.jsx'
 import { CredentialsGrid } from './CredentialsGrid.jsx'
@@ -23,6 +24,7 @@ import { ProjectsGrid } from './ProjectsGrid.jsx'
 import { ProjectsShowcase } from './ProjectsShowcase.jsx'
 import { ReviewModal } from './ReviewModal.jsx'
 import { ReviewsSection } from './ReviewsSection.jsx'
+import { ServicesSection } from './ServicesSection.jsx'
 import { SpaceBackground } from './SpaceBackground.jsx'
 import { TrainingCarousel } from './TrainingCarousel.jsx'
 import './brandLogo.css'
@@ -87,6 +89,9 @@ export function PortfolioPage({
   initialReviews = null,
   initialReviewsSummary = null,
   initialExperiences = null,
+  initialServices = null,
+  initialCredentials = null,
+  onNavigate = null,
 }) {
   const [portfolio, setPortfolio] = useState(() =>
     normalizePortfolioData(initialData)
@@ -105,6 +110,15 @@ export function PortfolioPage({
   )
   const [experiencesLoading, setExperiencesLoading] = useState(
     () => !Array.isArray(initialExperiences)
+  )
+  const [services, setServices] = useState(() =>
+    Array.isArray(initialServices) ? initialServices : []
+  )
+  const [servicesLoading, setServicesLoading] = useState(
+    () => !Array.isArray(initialServices)
+  )
+  const [relationalCredentials, setRelationalCredentials] = useState(() =>
+    Array.isArray(initialCredentials) ? initialCredentials : []
   )
   const [expandedExperienceId, setExpandedExperienceId] = useState(null)
   const [reviews, setReviews] = useState(() =>
@@ -225,9 +239,47 @@ export function PortfolioPage({
       }
     }
 
+    const loadLiveServices = async () => {
+      try {
+        const res = await fetch('/api/services', {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+        if (!res.ok) return
+        const payload = await res.json()
+        if (!active) return
+        if (Array.isArray(payload?.services)) {
+          setServices(payload.services)
+        }
+      } catch {
+        // Gracefully retain bootstrapped services when API is unreachable
+      } finally {
+        if (active) setServicesLoading(false)
+      }
+    }
+
+    const loadLiveCredentials = async () => {
+      try {
+        const res = await fetch('/api/credentials', {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+        if (!res.ok) return
+        const payload = await res.json()
+        if (!active) return
+        if (Array.isArray(payload?.credentials)) {
+          setRelationalCredentials(payload.credentials)
+        }
+      } catch {
+        // Gracefully retain bundled credentials when API is unreachable
+      }
+    }
+
     loadLivePortfolio()
     loadLiveReviews()
     loadLiveExperiences()
+    loadLiveServices()
+    loadLiveCredentials()
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search)
@@ -362,9 +414,18 @@ export function PortfolioPage({
       document.head.appendChild(ldScript)
     }
     ldScript.textContent = JSON.stringify(
-      buildJsonLdGraph(portfolio, origin, null, null, reviews, experiences)
+      buildJsonLdGraph(
+        portfolio,
+        origin,
+        null,
+        null,
+        reviews,
+        experiences,
+        services,
+        relationalCredentials
+      )
     )
-  }, [portfolio, reviews, experiences])
+  }, [portfolio, reviews, experiences, services, relationalCredentials])
 
   const handleOpenPreview = useCallback((project, triggerElement) => {
     previewReturnFocusRef.current = triggerElement || null
@@ -546,7 +607,7 @@ export function PortfolioPage({
   const handleCardPointerMove = useCallback((event) => {
     if (event.pointerType === 'touch') return
     const card = event.target.closest(
-      '.project-card, .credential-card, .extra-card, .review-card, .reviews-overview-card, .skill-group-card, .training-details > article, .contact-channel-card, .experience-card, .hero-telemetry-card'
+      '.project-card, .credential-card, .service-card, .extra-card, .review-card, .reviews-overview-card, .skill-group-card, .training-details > article, .contact-channel-card, .experience-card, .hero-telemetry-card'
     )
     if (!card) return
     const rect = card.getBoundingClientRect()
@@ -743,11 +804,18 @@ export function PortfolioPage({
     [portfolio.training?.details]
   )
 
-  const visibleCredentials = useMemo(
-    () =>
-      (portfolio.credentials || []).filter((item) => item.visible !== false),
-    [portfolio.credentials]
-  )
+  const visibleCredentials = useMemo(() => {
+    if (relationalCredentials.length > 0) {
+      const featured = relationalCredentials.filter((c) => c.featured)
+      return featured.length > 0 ? featured : relationalCredentials.slice(0, 6)
+    }
+    return (portfolio.credentials || []).filter((item) => item.visible !== false)
+  }, [relationalCredentials, portfolio.credentials])
+
+  const totalPublishedCredentials =
+    relationalCredentials.length > 0
+      ? relationalCredentials.length
+      : visibleCredentials.length
 
   const visibleExtras = useMemo(
     () => (portfolio.extras || []).filter((item) => item.visible !== false),
@@ -1051,6 +1119,13 @@ export function PortfolioPage({
           </section>
         )}
 
+        <ServicesSection
+          servicesSection={portfolio.servicesSection}
+          services={services}
+          loading={servicesLoading}
+          onNavigate={onNavigate}
+        />
+
         <SkillsSection
           skillsSection={portfolio.skillsSection}
           skills={visibleSkills}
@@ -1110,10 +1185,10 @@ export function PortfolioPage({
               heading={portfolio.credentialsSection.heading}
               headingId="credentials-heading"
               aside={
-                visibleCredentials.length > 0 ? (
+                totalPublishedCredentials > 0 ? (
                   <div className="section-meta-badge">
                     <span>VERIFIED</span>
-                    <strong>{visibleCredentials.length} Credentials</strong>
+                    <strong>{totalPublishedCredentials} Credentials</strong>
                   </div>
                 ) : null
               }
@@ -1122,13 +1197,31 @@ export function PortfolioPage({
             <CredentialsGrid
               credentials={visibleCredentials}
               onOpenCredential={handleOpenCredential}
+              onNavigate={onNavigate}
             />
 
-            {portfolio.credentialsSection.summary && (
-              <p className="credentials-summary">
-                {portfolio.credentialsSection.summary}
-              </p>
-            )}
+            <div className="section-footer-cta">
+              {portfolio.credentialsSection.summary && (
+                <p className="credentials-summary" style={{ marginTop: 0 }}>
+                  {portfolio.credentialsSection.summary}
+                </p>
+              )}
+              <a
+                href="/credentials"
+                className="secondary-button"
+                onClick={(e) => {
+                  if (onNavigate) {
+                    e.preventDefault()
+                    onNavigate('/credentials')
+                  }
+                }}
+              >
+                <span>Browse all credentials</span>
+                <span aria-hidden="true" style={{ marginLeft: 8 }}>
+                  →
+                </span>
+              </a>
+            </div>
           </section>
         )}
 
