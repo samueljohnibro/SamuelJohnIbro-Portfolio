@@ -5066,6 +5066,7 @@ export default {
       const googleVerificationFiles = new Set([
         '/google5b2c29c38d7a2fd8.html',
         '/google1d40c2c4cac36646.html',
+        '/google73793fcffc362959.html',
       ])
       if (googleVerificationFiles.has(url.pathname)) {
         const filename = url.pathname.slice(1)
