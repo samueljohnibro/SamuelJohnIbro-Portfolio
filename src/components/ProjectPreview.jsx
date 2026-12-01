@@ -119,6 +119,13 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
   )
 }
 
+const BUBBLE_INITIAL_DELAY_MS = 3600
+const BUBBLE_VISIBLE_DURATION_MS = 2900
+const BUBBLE_FADE_OUT_MS = 680
+const BUBBLE_BREAK_MIN_MS = 12000
+const BUBBLE_BREAK_JITTER_MS = 6000
+const BUBBLE_HOVER_GRACE_MS = 750
+
 /**
  * Periodically surfaces random reviews for the currently expanded project
  * in the middle of the interactive preview viewport as a soft floating bubble.
@@ -154,12 +161,13 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
     setBubble((prev) => (prev ? { ...prev, phase: 'leaving' } : null))
     const cleanupId = window.setTimeout(() => {
       setBubble(null)
-      const gapMs = 5200 + Math.floor(Math.random() * 3400)
+      const gapMs =
+        BUBBLE_BREAK_MIN_MS + Math.floor(Math.random() * BUBBLE_BREAK_JITTER_MS)
       const nextId = window.setTimeout(() => {
         scheduleNextCycleRef.current?.()
       }, gapMs)
       timersRef.current.push(nextId)
-    }, 680)
+    }, BUBBLE_FADE_OUT_MS)
     timersRef.current.push(cleanupId)
   }, [clearTimers])
 
@@ -181,7 +189,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
       } else {
         dismissBubble()
       }
-    }, 4800)
+    }, BUBBLE_VISIBLE_DURATION_MS)
     timersRef.current.push(holdId)
   }, [dismissBubble, pickRandomReview])
 
@@ -196,7 +204,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
 
     const initialId = window.setTimeout(() => {
       showRandomBubble()
-    }, 2200)
+    }, BUBBLE_INITIAL_DELAY_MS)
     timersRef.current.push(initialId)
 
     return () => {
@@ -216,7 +224,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
         if (!hoveredRef.current) {
           dismissBubble()
         }
-      }, 950)
+      }, BUBBLE_HOVER_GRACE_MS)
       timersRef.current.push(graceId)
     }
   }
