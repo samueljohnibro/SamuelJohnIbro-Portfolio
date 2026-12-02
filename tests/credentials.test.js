@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import worker from '../worker/index.js'
 import { validateAndSanitizeAiProfilesPayload } from '../worker/ai.js'
 import { isSafeArchiveEntryPath } from '../worker/credentials.js'
+import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
 import {
   createTestEnv,
   loginTestAdmin,
@@ -78,8 +79,9 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     const pubBefore = await (
       await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
     ).json()
-    // Only the 4 legacy credentials seeded at startup appear publicly, not the 29 drafts
-    expect(pubBefore.credentials.length).toBe(4)
+    // Only the 3 kept legacy credentials (no 27+ placeholder) appear publicly
+    expect(pubBefore.credentials.length).toBe(3)
+    expect(pubBefore.credentials.some((c) => c.id === 'cred-tech')).toBe(false)
 
     // 4. Unauthenticated visitor MUST NOT access private PDF via /media/:id/:name
     const adminList = await (
@@ -147,9 +149,72 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     const pubAfter = await (
       await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
     ).json()
-    expect(pubAfter.credentials.length).toBe(5)
+    expect(pubAfter.credentials.length).toBe(4)
     const publishedItem = pubAfter.credentials.find((c) => c.id === importedDraft.id)
     expect(publishedItem.attachment.allowDownload).toBe(false) // public_preview != public_download
+  })
+
+  it('strips owner names and derives clean titles, issuers, dates & IDs on smart naming', async () => {
+    const javaMeta = inferSmartCredentialMetadata({
+      filename: 'SAMUEL_JOHN-IBRO_JAVA_(PROGRAMMING_HUB).pdf',
+    })
+    expect(javaMeta.officialTitle).toBe('Java Programming')
+    expect(javaMeta.officialTitle.toLowerCase()).not.toContain('samuel')
+    expect(javaMeta.issuingOrganization).toBe('Programming Hub')
+
+    const htmlMeta = inferSmartCredentialMetadata({
+      filename: 'SAMUEL_JOHN-IBRO_HTML_ADVANCED_(PROGRAMMING_HUB)(1).pdf',
+    })
+    expect(htmlMeta.officialTitle).toBe('HTML Advanced')
+    expect(htmlMeta.issuingOrganization).toBe('Programming Hub')
+
+    const awsCourseMeta = inferSmartCredentialMetadata({
+      filename: 'SAMUEL_JOHN-IBRO_AWS_Course_Completion_Certificate_(AWS).pdf',
+      extractedText:
+        'Certificate of Completion Samuel John-Ibro successfully completed Getting Started with AWS Cloud Essentials on 7/9/2023 Powered by TCPDF',
+    })
+    expect(awsCourseMeta.officialTitle).toBe('Getting Started with AWS Cloud Essentials')
+    expect(awsCourseMeta.issuingOrganization).toBe('Amazon Web Services (AWS)')
+    expect(awsCourseMeta.issueDate).toBe('2023-07-09')
+
+    const isc2Meta = inferSmartCredentialMetadata({
+      filename: 'SAMUEL JOHN-IBRO ISC2 CERTIFICATE OF COMPLETION.pdf',
+      extractedText:
+        'Issued on: 05 July, 2024 Learner ID: 53b17682-492e-42cd-8076-d70e4b18d0c2 Non-transferable, valid for 3 years from the date of issue This certificate validates that Samuel John-Ibro has successfully completed all requirements for Course Pre-assessment',
+    })
+    expect(isc2Meta.officialTitle).toBe('ISC2 Course Pre-assessment Certificate')
+    expect(isc2Meta.issuingOrganization).toBe('ISC2')
+    expect(isc2Meta.issueDate).toBe('2024-07-05')
+    expect(isc2Meta.credentialId).toBe('53b17682-492e-42cd-8076-d70e4b18d0c2')
+
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    const rawPdf = makeValidPdfBytes('SAMUEL_JOHN-IBRO_PYTHON_(PROGRAMMING_HUB)')
+    const upRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/import/pdf', {
+        method: 'POST',
+        cookie,
+        body: {
+          filename: 'SAMUEL_JOHN-IBRO_PYTHON_(PROGRAMMING_HUB).pdf',
+          pdfBase64: Buffer.from(rawPdf).toString('base64'),
+          extractedText: '',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(upRes.status).toBe(201)
+    const upJson = await upRes.json()
+    expect(upJson.credentialId).toBeTruthy()
+
+    const listRes = await (
+      await worker.fetch(makeAdminRequest('/api/admin/credentials', { cookie }), env, ctx)
+    ).json()
+    const created = listRes.credentials.find((c) => c.id === upJson.credentialId)
+    expect(created.officialTitle).toBe('Python Programming')
+    expect(created.issuingOrganization).toBe('Programming Hub')
+    expect(created.officialTitle.toLowerCase()).not.toContain('samuel')
   })
 
   it('rejects disguised non-PDF files via magic byte check and sanitizes ungrounded AI URLs', async () => {

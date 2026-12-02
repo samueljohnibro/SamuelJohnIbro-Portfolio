@@ -3,13 +3,15 @@
  * AI 3-Profile Workflow & Publishing Gate.
  */
 
-import { unzipSync } from 'fflate'
+import { inflateSync, unzipSync, unzlibSync } from 'fflate'
 import {
   CREDENTIAL_TYPE_MAP,
   VALID_CREDENTIAL_PUBLICATION_STATUSES,
   VALID_CREDENTIAL_TYPES,
   VALID_DOCUMENT_VISIBILITIES,
   VALID_VERIFICATION_STATUSES,
+  inferSmartCredentialMetadata,
+  isReadableExtractedText,
 } from '../src/data/credentialsMeta.js'
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
@@ -70,26 +72,81 @@ export function isSafeArchiveEntryPath(entryPath = '') {
   return true
 }
 
+function extractTextStringsFromPdfContent(contentText = '') {
+  const matches = []
+  const literalRe = /\(([^()\\]{2,180})\)/g
+  let m
+  while ((m = literalRe.exec(contentText)) !== null && matches.length < 400) {
+    const cleaned = m[1].replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (
+      cleaned.length >= 3 &&
+      /[A-Za-z0-9]{2,}/.test(cleaned) &&
+      !/[\\^~`{}[\]|<>]{2,}/.test(cleaned)
+    ) {
+      const printableRatio = (cleaned.match(/[A-Za-z0-9\s.,:;()/@\-']/g) || []).length / cleaned.length
+      if (printableRatio >= 0.9) matches.push(cleaned)
+    }
+  }
+  return matches
+}
+
 /**
- * Lightweight uncompressed PDF text fallback when client-side pdf.js extraction isn't passed.
+ * PDF text extraction with FlateDecode stream decompression + strict printable-text filter
+ * so raw compressed binary bytes never pollute extracted_text.
  */
 export function extractBasicPdfText(pdfBytes) {
   try {
+    const arr = pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes)
     const raw = new TextDecoder('latin1').decode(
-      pdfBytes.subarray(0, Math.min(pdfBytes.length, 4 * 1024 * 1024))
+      arr.subarray(0, Math.min(arr.length, 4 * 1024 * 1024))
     )
-    const matches = []
-    const literalRe = /\(([^()\\]{3,160})\)/g
-    let m
-    while ((m = literalRe.exec(raw)) !== null && matches.length < 400) {
-      const cleaned = m[1].replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim()
-      if (cleaned.length >= 3 && /[a-zA-Z]{2,}/.test(cleaned)) {
-        matches.push(cleaned)
+    const collected = []
+
+    // 1. Decompress FlateDecode content streams when present
+    const streamRe = /stream(?:\r\n|\n|\r)/g
+    let sm
+    let streamCount = 0
+    while ((sm = streamRe.exec(raw)) !== null && streamCount < 60) {
+      streamCount += 1
+      const start = sm.index + sm[0].length
+      const end = raw.indexOf('endstream', start)
+      if (end <= start) break
+      const headerSlice = raw.slice(Math.max(0, sm.index - 220), sm.index)
+      let slice = arr.subarray(start, end)
+      while (slice.length > 0 && (slice[slice.length - 1] === 10 || slice[slice.length - 1] === 13)) {
+        slice = slice.subarray(0, slice.length - 1)
+      }
+      if (slice.length === 0 || slice.length > 2 * 1024 * 1024) continue
+
+      let textChunk = ''
+      if (/\/FlateDecode/i.test(headerSlice)) {
+        try {
+          const decompressed = slice[0] === 0x78 ? unzlibSync(slice) : inflateSync(slice)
+          textChunk = new TextDecoder('latin1').decode(decompressed)
+        } catch {
+          textChunk = ''
+        }
+      } else {
+        textChunk = raw.slice(start, end)
+      }
+
+      if (textChunk && /\bBT\b/.test(textChunk)) {
+        collected.push(...extractTextStringsFromPdfContent(textChunk))
       }
     }
+
+    // 2. Fallback: uncompressed BT...ET outside streams
+    if (collected.length === 0) {
+      const btBlocks = raw.match(/\bBT\b[\s\S]{4,4000}?\bET\b/g) || []
+      for (const block of btBlocks.slice(0, 40)) {
+        collected.push(...extractTextStringsFromPdfContent(block))
+      }
+    }
+
+    const joined = [...new Set(collected)].join('\n').slice(0, 25000).trim()
     const pageMatches = raw.match(/\/Type\s*\/Page\b/g)
     return {
-      text: matches.join('\n').slice(0, 25000),
+      text: isReadableExtractedText(joined) ? joined : '',
       pageCount: pageMatches ? pageMatches.length : 1,
     }
   } catch {
@@ -888,23 +945,40 @@ async function ingestSinglePdfBuffer(
   }
 
   const credId = crypto.randomUUID().replace(/-/g, '')
-  const seedTitle = filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Imported Certificate'
+  const smart = inferSmartCredentialMetadata({
+    filename,
+    extractedText: finalText,
+  })
+  const seedTitle = cleanSingleLine(smart.officialTitle || filename, 200) || 'Verified Technical Certificate'
   const slug = await createUniqueTableSlug(db, 'credentials', seedTitle, '', 'cred')
 
   await db
     .prepare(
       `INSERT INTO credentials (
-        id, slug, official_title, public_title, credential_type,
-        short_description, document_id, preview_image_url, document_visibility,
+        id, slug, official_title, public_title, issuing_organization, credential_type,
+        category, issue_date, expiry_date, date_precision, credential_id,
+        verification_url, verification_status, short_description, skills_json,
+        document_id, preview_image_url, document_visibility,
         selected_profile, publication_status, is_visible, is_featured, display_order,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'course_completion', '', ?, ?, 'private', 'manual', 'draft', 1, 0, 99, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'private', 'manual', 'draft', 1, 0, 99, ?, ?)`
     )
     .bind(
       credId,
       slug,
-      cleanSingleLine(seedTitle, 200),
-      cleanSingleLine(seedTitle, 200),
+      seedTitle,
+      cleanSingleLine(smart.publicTitle || seedTitle, 200),
+      cleanSingleLine(smart.issuingOrganization, 160),
+      VALID_CREDENTIAL_TYPES.has(smart.credentialType) ? smart.credentialType : 'course_completion',
+      cleanSingleLine(smart.category, 80),
+      cleanSingleLine(smart.issueDate, 20),
+      cleanSingleLine(smart.expiryDate, 20),
+      smart.datePrecision || 'unknown',
+      cleanSingleLine(smart.credentialId, 120),
+      cleanSingleLine(smart.verificationUrl, 300),
+      VALID_VERIFICATION_STATUSES.has(smart.verificationStatus) ? smart.verificationStatus : 'unverified',
+      cleanMultiline(smart.shortDescription, 1200),
+      JSON.stringify(cleanStringList(smart.skills || [], 20, 80)),
       docId,
       cleanSingleLine(previewImageUrl, 300),
       now,
@@ -939,6 +1013,122 @@ export async function handleAdminCredentialRoutes(
     const denied = requirePermission(session, 'credentials:read')
     if (denied) return denied
     return jsonResponse(resolveAiProviderConfig(env))
+  }
+
+  // Smart normalize titles, issuers, categories & grounded metadata for existing credentials
+  if (path === '/api/admin/credentials/smart-clean' && request.method === 'POST') {
+    const denied = requirePermission(session, 'credentials:write')
+    if (denied) return denied
+
+    const parsed = await readJsonBody(request, 2048 * 1024)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const body = parsed.data || {}
+    const documentTexts =
+      body.documentTexts && typeof body.documentTexts === 'object' ? body.documentTexts : {}
+    const targetIds = Array.isArray(body.credentialIds)
+      ? new Set(body.credentialIds.map((id) => cleanSingleLine(id, 64)).filter(Boolean))
+      : null
+
+    const [{ results: credRows }, { results: docRows }] = await Promise.all([
+      env.DB.prepare("SELECT * FROM credentials WHERE deleted_at = ''").all(),
+      env.DB.prepare('SELECT * FROM credential_documents').all(),
+    ])
+
+    const docMap = new Map((docRows || []).map((d) => [d.id, d]))
+    const now = new Date().toISOString()
+    let updatedCount = 0
+
+    for (const row of credRows || []) {
+      if (targetIds && !targetIds.has(row.id)) continue
+      if (!row.document_id) continue
+      const doc = docMap.get(row.document_id)
+      if (!doc) continue
+
+      const incomingDoc = documentTexts[doc.id]
+      let effectiveText =
+        typeof incomingDoc?.extractedText === 'string' && isReadableExtractedText(incomingDoc.extractedText)
+          ? cleanMultiline(incomingDoc.extractedText, 30000)
+          : isReadableExtractedText(doc.extracted_text)
+            ? doc.extracted_text
+            : ''
+
+      if (incomingDoc && (effectiveText || !isReadableExtractedText(doc.extracted_text))) {
+        await env.DB.prepare(
+          `UPDATE credential_documents
+           SET extracted_text = ?, extraction_method = ?, extraction_status = ?, updated_at = ?
+           WHERE id = ?`
+        )
+          .bind(
+            effectiveText,
+            effectiveText ? 'pdf_text' : 'none',
+            effectiveText ? 'extracted' : 'needs_ocr',
+            now,
+            doc.id
+          )
+          .run()
+      }
+
+      const smart = inferSmartCredentialMetadata({
+        filename: doc.original_filename || row.official_title,
+        extractedText: effectiveText,
+      })
+      const cleanTitle = cleanSingleLine(smart.officialTitle, 200)
+      if (!cleanTitle) continue
+
+      const newSlug = await createUniqueTableSlug(env.DB, 'credentials', cleanTitle, row.id, 'cred')
+      const existingSkills = parseJsonArraySafe(row.skills_json)
+      const finalSkills = existingSkills.length > 0 ? existingSkills : smart.skills || []
+
+      await env.DB.prepare(
+        `UPDATE credentials SET
+          slug = ?, official_title = ?, public_title = ?,
+          issuing_organization = COALESCE(NULLIF(?, ''), issuing_organization),
+          credential_type = ?, category = COALESCE(NULLIF(?, ''), category),
+          issue_date = COALESCE(NULLIF(issue_date, ''), ?),
+          expiry_date = COALESCE(NULLIF(expiry_date, ''), ?),
+          date_precision = CASE WHEN date_precision = 'unknown' THEN ? ELSE date_precision END,
+          credential_id = COALESCE(NULLIF(credential_id, ''), ?),
+          verification_url = COALESCE(NULLIF(verification_url, ''), ?),
+          verification_status = CASE WHEN verification_status = 'unverified' THEN ? ELSE verification_status END,
+          short_description = COALESCE(NULLIF(short_description, ''), ?),
+          skills_json = ?,
+          updated_at = ?
+         WHERE id = ?`
+      )
+        .bind(
+          newSlug,
+          cleanTitle,
+          cleanTitle,
+          cleanSingleLine(smart.issuingOrganization, 160),
+          VALID_CREDENTIAL_TYPES.has(smart.credentialType) ? smart.credentialType : row.credential_type,
+          cleanSingleLine(smart.category, 80),
+          cleanSingleLine(smart.issueDate, 20),
+          cleanSingleLine(smart.expiryDate, 20),
+          smart.datePrecision || 'unknown',
+          cleanSingleLine(smart.credentialId, 120),
+          cleanSingleLine(smart.verificationUrl, 300),
+          VALID_VERIFICATION_STATUSES.has(smart.verificationStatus) ? smart.verificationStatus : 'unverified',
+          cleanMultiline(smart.shortDescription, 1200),
+          JSON.stringify(cleanStringList(finalSkills, 20, 80)),
+          now,
+          row.id
+        )
+        .run()
+
+      updatedCount += 1
+    }
+
+    await recordAuditLog(env.DB, {
+      session,
+      request,
+      action: 'credential.smart_clean',
+      entityType: 'credential',
+      entityId: 'batch',
+      summary: `Smart-cleaned ${updatedCount} imported credential title(s), issuers & metadata`,
+    })
+    purgePublicEdgeCache(url.origin, env, ctx)
+
+    return jsonResponse({ ok: true, updatedCount })
   }
 
   // Authenticated preview stream for ANY credential document (even private)

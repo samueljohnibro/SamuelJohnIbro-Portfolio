@@ -3,18 +3,19 @@ import {
   CREDENTIAL_TYPES,
   CREDENTIAL_VERIFICATION_STATUSES,
   DOCUMENT_VISIBILITIES,
+  isReadableExtractedText,
 } from '../data/credentialsMeta.js'
 import { formatBytes } from './mediaUpload.js'
 
-async function extractPdfClientMetadata(file) {
+async function extractPdfMetadataFromBytes(bytes, renderThumb = true) {
   try {
     const pdfjs = await import('pdfjs-dist')
     if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
       // Use inline fake worker fallback when external worker URL isn't bundled
       pdfjs.GlobalWorkerOptions.workerSrc = ''
     }
-    const buf = await file.arrayBuffer()
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf), disableWorker: true })
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+    const loadingTask = pdfjs.getDocument({ data: arr, disableWorker: true })
     const doc = await loadingTask.promise
     const pagesText = []
     const maxPages = Math.min(doc.numPages || 1, 8)
@@ -26,23 +27,25 @@ async function extractPdfClientMetadata(file) {
     }
 
     let thumbnailBase64 = ''
-    try {
-      const firstPage = await doc.getPage(1)
-      const viewport = firstPage.getViewport({ scale: 0.9 })
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.min(900, Math.max(200, Math.round(viewport.width)))
-      canvas.height = Math.round((canvas.width / viewport.width) * viewport.height)
-      const ctx = canvas.getContext('2d')
-      if (ctx) {
-        const scale = canvas.width / viewport.width
-        await firstPage.render({
-          canvasContext: ctx,
-          viewport: firstPage.getViewport({ scale: 0.9 * scale }),
-        }).promise
-        thumbnailBase64 = canvas.toDataURL('image/png')
+    if (renderThumb && typeof document !== 'undefined') {
+      try {
+        const firstPage = await doc.getPage(1)
+        const viewport = firstPage.getViewport({ scale: 0.9 })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.min(900, Math.max(200, Math.round(viewport.width)))
+        canvas.height = Math.round((canvas.width / viewport.width) * viewport.height)
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          const scale = canvas.width / viewport.width
+          await firstPage.render({
+            canvasContext: ctx,
+            viewport: firstPage.getViewport({ scale: 0.9 * scale }),
+          }).promise
+          thumbnailBase64 = canvas.toDataURL('image/png')
+        }
+      } catch {
+        // Optional thumbnail failure is non-fatal
       }
-    } catch {
-      // Optional thumbnail failure is non-fatal
     }
 
     return {
@@ -50,6 +53,15 @@ async function extractPdfClientMetadata(file) {
       extractedText: pagesText.join('\n\n'),
       thumbnailBase64,
     }
+  } catch {
+    return { pageCount: 0, extractedText: '', thumbnailBase64: '' }
+  }
+}
+
+async function extractPdfClientMetadata(file) {
+  try {
+    const buf = await file.arrayBuffer()
+    return await extractPdfMetadataFromBytes(new Uint8Array(buf), true)
   } catch {
     return { pageCount: 0, extractedText: '', thumbnailBase64: '' }
   }
@@ -250,12 +262,95 @@ export function CredentialsAdminPanel({
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'ZIP import failed.')
+
+      // Client-side pdf.js pass over imported ZIP entries for accurate titles, dates, & IDs
+      const importedResults = (data.results || []).filter(
+        (r) => r && r.status === 'imported' && r.documentId
+      )
+      if (importedResults.length > 0) {
+        try {
+          setImportProgress(`Extracting PDF text & cleaning ${importedResults.length} certificate names...`)
+          const { unzipSync } = await import('fflate')
+          const entries = unzipSync(new Uint8Array(buf))
+          const byBase = new Map()
+          for (const [entryPath, entryBytes] of Object.entries(entries)) {
+            const base = entryPath.replace(/\\/g, '/').split('/').pop()
+            if (base && entryBytes instanceof Uint8Array && entryBytes.byteLength > 0) {
+              byBase.set(base.toLowerCase(), entryBytes)
+            }
+          }
+          const documentTexts = {}
+          for (const item of importedResults) {
+            const pdfBytes = byBase.get(String(item.filename || '').toLowerCase())
+            if (pdfBytes) {
+              const meta = await extractPdfMetadataFromBytes(pdfBytes, false)
+              documentTexts[item.documentId] = {
+                extractedText: meta.extractedText || '',
+                pageCount: meta.pageCount || 1,
+              }
+            }
+          }
+          await fetch('/api/admin/credentials/smart-clean', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ documentTexts }),
+          })
+        } catch {
+          // Worker-side smart clean already populated initial titles on import
+        }
+      }
+
       onNotify?.(
-        `ZIP imported: ${data.acceptedFiles} unique drafts, ${data.duplicateFiles} duplicates preserved, ${data.ignoredFiles} system files ignored.`,
+        `ZIP imported: ${data.acceptedFiles} unique drafts cleaned, ${data.duplicateFiles} duplicates preserved, ${data.ignoredFiles} system files ignored.`,
         'success'
       )
       setZipFile(null)
       setZipPreview(null)
+      await loadCredentials()
+    } catch (err) {
+      onNotify?.(err.message, 'error')
+    } finally {
+      setImportProgress('')
+      setBusy(false)
+    }
+  }
+
+  const handleSmartCleanAll = async () => {
+    setBusy(true)
+    try {
+      const targets = credentials.filter((c) => !c.deletedAt && c.document?.id)
+      const documentTexts = {}
+      for (let i = 0; i < targets.length; i += 1) {
+        const c = targets[i]
+        if (!isReadableExtractedText(c.document?.extractedText || '') && c.document?.adminPreviewUrl) {
+          setImportProgress(`Inspecting PDF ${i + 1}/${targets.length}: ${c.document.originalFilename || c.officialTitle}...`)
+          try {
+            const pdfRes = await fetch(c.document.adminPreviewUrl, { cache: 'no-store' })
+            if (pdfRes.ok) {
+              const pdfBuf = await pdfRes.arrayBuffer()
+              const meta = await extractPdfMetadataFromBytes(new Uint8Array(pdfBuf), false)
+              documentTexts[c.document.id] = {
+                extractedText: meta.extractedText || '',
+                pageCount: meta.pageCount || 1,
+              }
+            }
+          } catch {
+            // Skip failed preview fetch and rely on filename heuristics
+          }
+        }
+      }
+      setImportProgress('Applying smart titles, issuers & categories...')
+      const res = await fetch('/api/admin/credentials/smart-clean', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentTexts }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Smart clean failed.')
+      onNotify?.(
+        `Smart-cleaned ${data.updatedCount} certificate(s) with clean titles, issuers & metadata.`,
+        'success'
+      )
       await loadCredentials()
     } catch (err) {
       onNotify?.(err.message, 'error')
@@ -458,6 +553,15 @@ export function CredentialsAdminPanel({
             onClick={() => zipInputRef.current?.click()}
           >
             Import ZIP Archive
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            disabled={busy}
+            onClick={handleSmartCleanAll}
+            title="Strip personal name, extract readable PDF text, detect issuers, and format certificate titles"
+          >
+            Smart Clean Titles &amp; Text
           </button>
           <button
             type="button"

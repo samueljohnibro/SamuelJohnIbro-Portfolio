@@ -115,3 +115,439 @@ export function formatCredentialDate(raw = '', precision = 'unknown') {
   }
   return `${monthName} ${match[1]}`
 }
+
+const DEFAULT_OWNER_NAME_PATTERNS = [
+  'samuel\\s+silachomka\\s+john[\\s_-]*ibro',
+  'samuel\\s+s\\.?\\s+john[\\s_-]*ibro',
+  'john[\\s_-]*ibro\\s+samuel(?:\\s+silachomka)?',
+  'samuel\\s+john[\\s_-]*ibro',
+  'john[\\s_-]*ibro',
+  'silachomka',
+  'samuel',
+]
+
+const KNOWN_ISSUERS = [
+  { pattern: /\bprogramming[\s_-]*hub\b/i, name: 'Programming Hub' },
+  { pattern: /\b(amazon\s+web\s+services|aws)\b/i, name: 'Amazon Web Services (AWS)' },
+  { pattern: /\bisc2\b|\(isc\)\s*2|\(isc\)²/i, name: 'ISC2' },
+  { pattern: /\bamerican\s+university\s+of\s+nigeria\b|\baun\b/i, name: 'American University of Nigeria' },
+  { pattern: /\bmanagement\s+edge\b/i, name: 'Management Edge LTD' },
+  { pattern: /\bfreecodecamp\b/i, name: 'freeCodeCamp' },
+  { pattern: /\bcoursera\b/i, name: 'Coursera' },
+  { pattern: /\budemy\b/i, name: 'Udemy' },
+  { pattern: /\bsololearn\b/i, name: 'SoloLearn' },
+  { pattern: /\bdatacamp\b/i, name: 'DataCamp' },
+  { pattern: /\bgreat\s+learning\b/i, name: 'Great Learning' },
+  { pattern: /\bsimplilearn\b/i, name: 'Simplilearn' },
+  { pattern: /\blinkedin\s+learning\b/i, name: 'LinkedIn Learning' },
+  { pattern: /\bcisco\b/i, name: 'Cisco' },
+  { pattern: /\bmicrosoft\b/i, name: 'Microsoft' },
+  { pattern: /\bgoogle\b/i, name: 'Google' },
+  { pattern: /\bibm\b/i, name: 'IBM' },
+  { pattern: /\boracle\b/i, name: 'Oracle' },
+  { pattern: /\bmeta\b/i, name: 'Meta' },
+  { pattern: /\balx\b/i, name: 'ALX' },
+  { pattern: /\balison\b/i, name: 'Alison' },
+  { pattern: /\bdeeplearning\.ai\b/i, name: 'DeepLearning.AI' },
+]
+
+const TECH_ACRONYM_MAP = {
+  ai: 'AI',
+  ml: 'ML',
+  aws: 'AWS',
+  isc2: 'ISC2',
+  html: 'HTML',
+  css: 'CSS',
+  js: 'JavaScript',
+  javascript: 'JavaScript',
+  ts: 'TypeScript',
+  typescript: 'TypeScript',
+  ui: 'UI',
+  ux: 'UX',
+  it: 'IT',
+  sql: 'SQL',
+  nosql: 'NoSQL',
+  api: 'API',
+  rest: 'REST',
+  graphql: 'GraphQL',
+  qa: 'QA',
+  sdlc: 'SDLC',
+  php: 'PHP',
+  ios: 'iOS',
+  devops: 'DevOps',
+  'ci/cd': 'CI/CD',
+  'c++': 'C++',
+  'c#': 'C#',
+  nodejs: 'Node.js',
+  'node.js': 'Node.js',
+  reactjs: 'React',
+  nextjs: 'Next.js',
+}
+
+const LOWER_CONNECTORS = new Set(['and', 'or', 'of', 'for', 'with', 'in', 'on', 'to', 'the', 'a', 'an'])
+
+const MONTH_NAME_MAP = {
+  january: '01',
+  jan: '01',
+  february: '02',
+  feb: '02',
+  march: '03',
+  mar: '03',
+  april: '04',
+  apr: '04',
+  may: '05',
+  june: '06',
+  jun: '06',
+  july: '07',
+  jul: '07',
+  august: '08',
+  aug: '08',
+  september: '09',
+  sep: '09',
+  sept: '09',
+  october: '10',
+  oct: '10',
+  november: '11',
+  nov: '11',
+  december: '12',
+  dec: '12',
+}
+
+function parseFlexibleDateMatches(text = '') {
+  const dates = []
+  const str = String(text || '')
+
+  // Match "DD Month YYYY" (e.g. "05 July, 2024")
+  const dmyRe = /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec),?\s+(20\d{2}|19\d{2})\b/gi
+  let m
+  while ((m = dmyRe.exec(str)) !== null) {
+    const mon = MONTH_NAME_MAP[m[2].toLowerCase()]
+    if (mon) dates.push(`${m[3]}-${mon}-${String(m[1]).padStart(2, '0')}`)
+  }
+
+  // Match "Month DD, YYYY" (e.g. "June 29, 2024")
+  const mdyRe = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(20\d{2}|19\d{2})\b/gi
+  while ((m = mdyRe.exec(str)) !== null) {
+    const mon = MONTH_NAME_MAP[m[1].toLowerCase()]
+    if (mon) dates.push(`${m[3]}-${mon}-${String(m[2]).padStart(2, '0')}`)
+  }
+
+  // Match numeric US "M/D/YYYY" (e.g. "7/9/2023" or "5/31/2023")
+  const slashRe = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2}|19\d{2})\b/g
+  while ((m = slashRe.exec(str)) !== null) {
+    const n1 = Number(m[1])
+    const n2 = Number(m[2])
+    const mon = n1 <= 12 ? n1 : n2 <= 12 ? n2 : 0
+    const day = n1 <= 12 ? n2 : n1
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      dates.push(`${m[3]}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`)
+    }
+  }
+
+  return [...new Set(dates)].sort()
+}
+
+export function isReadableExtractedText(text = '') {
+  const s = String(text || '').trim()
+  if (s.length < 15) return false
+  const total = s.length
+  const printableWord = (s.match(/[A-Za-z0-9\s.,:;()/@\-']/g) || []).length
+  const weirdSymbols = (s.match(/[\\^~`{}[\]|<>]/g) || []).length
+  const alphaWords = (s.match(/\b[A-Za-z]{3,}\b/g) || []).length
+  return printableWord / total >= 0.85 && weirdSymbols / total < 0.05 && alphaWords >= 3
+}
+
+function smartTitleCase(phrase = '') {
+  const normalized = String(phrase || '')
+    .replace(/\bui[\s/_-]+ux\b/gi, 'UI/UX')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!normalized) return ''
+
+  const words = normalized.split(' ')
+  return words
+    .map((word, idx) => {
+      if (word.includes('/')) {
+        return word
+          .split('/')
+          .map((seg) => TECH_ACRONYM_MAP[seg.toLowerCase()] || seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase())
+          .join('/')
+      }
+      const lower = word.toLowerCase()
+      if (TECH_ACRONYM_MAP[lower]) return TECH_ACRONYM_MAP[lower]
+      if (idx > 0 && idx < words.length - 1 && LOWER_CONNECTORS.has(lower)) {
+        return lower
+      }
+      if (/^[A-Za-z0-9+#.-]+$/.test(word)) {
+        return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+      }
+      return word
+    })
+    .join(' ')
+    .replace(/\bUi\/Ux\b/g, 'UI/UX')
+}
+
+function classifyCredentialTopic(title = '') {
+  const t = title.toLowerCase()
+  if (/cybersecurity|ethical hacking|isc2|security|network security/.test(t)) {
+    return {
+      category: 'Cybersecurity',
+      skills: t.includes('ethical hacking')
+        ? ['Ethical Hacking', 'Cybersecurity', 'Vulnerability Assessment']
+        : ['Cybersecurity', 'Security Fundamentals', 'Risk & Compliance'],
+    }
+  }
+  if (/\baws\b|cloud|firebase/.test(t)) {
+    return {
+      category: 'Cloud & Infrastructure',
+      skills: t.includes('firebase')
+        ? ['Firebase', 'Cloud Backend', 'Realtime Databases']
+        : ['AWS', 'Cloud Computing', 'Cloud Architecture'],
+    }
+  }
+  if (/artificial intelligence|\bai\b|machine learning|data science|big data/.test(t)) {
+    return {
+      category: 'Data & AI',
+      skills: t.includes('machine learning')
+        ? ['Machine Learning', 'Predictive Modeling', 'Python']
+        : t.includes('data science')
+          ? ['Data Science', 'Data Analysis', 'Statistics']
+          : t.includes('big data')
+            ? ['Big Data Analytics', 'Data Processing', 'Analytics']
+            : ['Artificial Intelligence', 'AI Concepts', 'Automation'],
+    }
+  }
+  if (/flutter|dart|kotlin|android|ios/.test(t)) {
+    return {
+      category: 'Mobile Development',
+      skills: t.includes('flutter')
+        ? ['Flutter', 'Dart', 'Cross-Platform Mobile']
+        : t.includes('kotlin')
+          ? ['Kotlin', 'Mobile Development', 'JVM']
+          : ['Dart', 'Programming', 'Mobile Development'],
+    }
+  }
+  if (/html|css|javascript|react|typescript|ui\/ux|web/.test(t)) {
+    return {
+      category: t.includes('ui/ux') ? 'Design & Product' : 'Web Development',
+      skills: t.includes('ui/ux')
+        ? ['UI/UX Design', 'User Experience', 'Interface Prototyping']
+        : t.includes('javascript')
+          ? ['JavaScript', 'Web Development', 'Frontend Engineering']
+          : t.includes('css')
+            ? ['CSS', 'Responsive Design', 'Web Styling']
+            : ['HTML', 'Web Markup', 'Semantic Web'],
+    }
+  }
+  if (/digital marketing|social media marketing/.test(t)) {
+    return {
+      category: 'Digital Marketing',
+      skills: t.includes('social media')
+        ? ['Social Media Marketing', 'Audience Growth', 'Digital Strategy']
+        : ['Digital Marketing', 'Campaign Strategy', 'Analytics'],
+    }
+  }
+  if (/\bpython\b|\bjava\b|c\+\+|programming|software engineering|\bit basics\b/.test(t)) {
+    return {
+      category: t.includes('software engineering')
+        ? 'Software Engineering'
+        : t.includes('it basics')
+          ? 'IT Fundamentals'
+          : 'Programming Languages',
+      skills: t.includes('python')
+        ? ['Python', 'Programming', 'Problem Solving']
+        : t.includes('java')
+          ? ['Java', 'Object-Oriented Programming']
+          : t.includes('c++')
+            ? ['C++', 'Memory & Systems Programming']
+            : t.includes('software engineering')
+              ? ['Software Engineering', 'SDLC', 'Architecture']
+              : ['Programming Fundamentals', 'Computer Science Basics'],
+    }
+  }
+  return { category: 'Technical Credentials', skills: [] }
+}
+
+/**
+ * Cleanly infer title, issuing organization, credential type, category, and grounded dates/IDs
+ * from a certificate filename and readable extracted text — without keeping personal owner names
+ * or hallucinating unverified metadata.
+ */
+export function inferSmartCredentialMetadata({
+  filename = '',
+  extractedText = '',
+  ownerNames = [],
+} = {}) {
+  const readableText = isReadableExtractedText(extractedText) ? String(extractedText).trim() : ''
+  const namePatterns = [
+    ...DEFAULT_OWNER_NAME_PATTERNS,
+    ...ownerNames
+      .filter((n) => typeof n === 'string' && n.trim().length >= 3)
+      .map((n) => n.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')),
+  ]
+
+  // 1. Clean raw filename stem
+  let stem = String(filename || '')
+    .replace(/\.pdf$/i, '')
+    .replace(/\s*(?:\(\d+\)|\[\d+\]|[-_]\s*copy)\s*$/gi, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  // Strip holder names (case-insensitive)
+  for (const pat of namePatterns) {
+    stem = stem.replace(new RegExp(`\\b${pat}\\b`, 'gi'), ' ')
+  }
+  stem = stem
+    .replace(/^[\s\-–—_:,|]+/, '')
+    .replace(/[\s\-–—_:,|]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  // Extract trailing parenthetical issuer marker e.g. "(PROGRAMMING HUB)" or "(AWS)"
+  let issuerFromParen = ''
+  const parenMatch = stem.match(/\(([^()]{2,60})\)\s*$/)
+  if (parenMatch) {
+    const inside = parenMatch[1].trim()
+    if (!/^\d+$/.test(inside)) {
+      issuerFromParen = inside
+      stem = stem.slice(0, parenMatch.index).trim()
+    }
+  }
+
+  // Determine canonical issuer from parenthetical, stem, or readable PDF text
+  let issuingOrganization = ''
+  const issuerCandidates = [issuerFromParen, stem, readableText].filter(Boolean)
+  for (const candidate of issuerCandidates) {
+    const matched = KNOWN_ISSUERS.find((entry) => entry.pattern.test(candidate))
+    if (matched) {
+      issuingOrganization = matched.name
+      break
+    }
+  }
+  if (!issuingOrganization && issuerFromParen) {
+    issuingOrganization = smartTitleCase(issuerFromParen)
+  }
+
+  // Clean trailing filler words when not meaningful title
+  stem = stem
+    .replace(/\s*\(\d+\)\s*$/g, '')
+    .replace(/\s+(certificate|certification)$/i, (full, word, offset, str) => {
+      // Keep e.g. "AWS Course Completion Certificate" intact only if nothing more specific in text;
+      // strip generic trailing "certificate" after "AWS Certified Cloud Practitioner certificate"
+      if (str.slice(0, offset).trim().split(/\s+/).length >= 3) return ''
+      return full
+    })
+    .trim()
+
+  // 2. Check readable PDF text for more authoritative course/certificate titles
+  let titleFromText = ''
+  if (readableText) {
+    if (/aws\s+certified\s+cloud\s+practitioner/i.test(readableText)) {
+      titleFromText = 'AWS Certified Cloud Practitioner'
+    } else {
+      const completedMatch = readableText.match(
+        /successfully\s+completed\s+(.{4,100}?)(?:\s+on\s+\d{1,2}\/\d{1,2}\/\d{4}|\s+powered\s+by|[\r\n]|$)/i
+      )
+      if (completedMatch) {
+        let extractedCourse = completedMatch[1].trim()
+        if (/^all\s+requirements\s+for\s+/i.test(extractedCourse)) {
+          extractedCourse = extractedCourse.replace(/^all\s+requirements\s+for\s+/i, '').trim()
+          if (issuingOrganization === 'ISC2' && /^course\s+pre-assessment$/i.test(extractedCourse)) {
+            titleFromText = 'ISC2 Course Pre-assessment Certificate'
+          } else {
+            titleFromText = smartTitleCase(extractedCourse)
+          }
+        } else {
+          titleFromText = extractedCourse
+        }
+      }
+    }
+  }
+
+  // 3. Refine cleaned filename stem into authoritative portfolio title
+  let cleanTitle = titleFromText || smartTitleCase(stem)
+
+  if (!titleFromText) {
+    const lower = cleanTitle.toLowerCase()
+    if (lower === 'fundamentals' && issuingOrganization === 'Programming Hub') {
+      cleanTitle = 'Programming Fundamentals'
+    } else if (lower === 'ui/ux' || lower === 'ui ux') {
+      cleanTitle = 'UI/UX Design'
+    } else if (['python', 'java', 'dart', 'kotlin'].includes(lower)) {
+      cleanTitle = `${smartTitleCase(lower)} Programming`
+    } else if (lower === 'java advanced') {
+      cleanTitle = 'Java Advanced Programming'
+    } else if (lower === 'c++ advanced') {
+      cleanTitle = 'C++ Advanced Programming'
+    } else if (lower === 'flutter') {
+      cleanTitle = 'Flutter App Development'
+    } else if (lower === 'isc2 certificate of completion') {
+      cleanTitle = 'ISC2 Certificate of Completion'
+    } else if (lower === 'aws course completion certificate') {
+      cleanTitle = 'AWS Cloud Course Completion Certificate'
+    }
+  }
+
+  if (!cleanTitle) {
+    cleanTitle = issuingOrganization ? `${issuingOrganization} Certificate` : 'Verified Technical Certificate'
+  }
+
+  // 4. Determine credential type
+  let credentialType = 'course_completion'
+  if (/certified\s+cloud\s+practitioner/i.test(cleanTitle)) {
+    credentialType = 'professional_certification'
+  } else if (/\bb\.?sc\.?\b|\bdegree\b/i.test(cleanTitle)) {
+    credentialType = 'degree'
+  } else if (/\bpre-assessment\b|\btraining\b/i.test(cleanTitle) || issuingOrganization === 'ISC2') {
+    credentialType = 'training_certificate'
+  }
+
+  // 5. Grounded dates, credential IDs, and verification URLs from readable text only
+  const parsedDates = readableText ? parseFlexibleDateMatches(readableText) : []
+  const issueDate = parsedDates[0] || ''
+  const expiryDate = parsedDates.length >= 2 ? parsedDates[1] : ''
+  const datePrecision = issueDate ? 'day' : 'unknown'
+
+  let credentialId = ''
+  if (readableText) {
+    const idMatch = readableText.match(
+      /(?:Learner\s+ID|Certificate\s+ID|Credential\s+ID)\s*[:#]?\s*([A-Za-z0-9-]{8,64})/i
+    )
+    if (idMatch) {
+      credentialId = idMatch[1].trim()
+    } else {
+      const hexUuidMatch = readableText.match(/\b([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i)
+      if (hexUuidMatch) credentialId = hexUuidMatch[1].trim()
+    }
+  }
+
+  let verificationUrl = ''
+  if (readableText) {
+    const urlMatch = readableText.match(/https?:\/\/[^\s"'<>]+/i)
+    if (urlMatch && !/tcpdf\.org/i.test(urlMatch[0])) {
+      verificationUrl = urlMatch[0].replace(/[.,;)]+$/, '')
+    }
+  }
+
+  const { category, skills } = classifyCredentialTopic(cleanTitle)
+  const shortDescription = issuingOrganization
+    ? `${cleanTitle} issued by ${issuingOrganization}${issueDate ? ` (${issueDate.slice(0, 4)})` : ''}.`
+    : `${cleanTitle} credential.`
+
+  return {
+    officialTitle: cleanTitle,
+    publicTitle: cleanTitle,
+    issuingOrganization,
+    credentialType,
+    category,
+    skills,
+    shortDescription,
+    issueDate,
+    expiryDate,
+    datePrecision,
+    credentialId,
+    verificationUrl,
+    verificationStatus: verificationUrl ? 'link_only' : credentialId ? 'link_only' : 'unverified',
+  }
+}

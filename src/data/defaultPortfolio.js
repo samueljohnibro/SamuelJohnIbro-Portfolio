@@ -421,16 +421,6 @@ export const DEFAULT_PORTFOLIO = {
         attachment: null,
         visible: true,
       },
-      {
-        id: 'cred-tech',
-        label: 'TECHNICAL',
-        title: '27+ Technical Certifications',
-        institution: 'Software • AI • Cloud • Development',
-        description:
-          'Certifications and training across Python, Java, C++, AI, Flutter, Firebase, data structures, and related technical disciplines.',
-        attachment: null,
-        visible: true,
-      },
   ],
   extrasSection: {
     visible: true,
