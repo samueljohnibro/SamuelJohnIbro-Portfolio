@@ -22,11 +22,8 @@ import {
   MIN_REVIEW_COMMENT_LENGTH,
   REVIEW_EDIT_WINDOW_MS,
   buildInviteUrl,
-  cleanPathSegments,
   composeReviewInviteMessage,
   computeReviewsSummary,
-  isDisallowedHostname,
-  isPlaceholderOrMissingAvatar,
   normalizeProfileLinks,
 } from '../src/data/reviewsMeta.js'
 import {
@@ -67,6 +64,10 @@ import {
   handleAdminResourceRoutes,
 } from './resources.js'
 import {
+  AVATAR_RESOLVER_VERSION,
+  resolveReviewerAvatar,
+} from './reviewAvatars.js'
+import {
   authenticateAdminCredentials,
   ensureSecuritySchema,
   handleAdminSystemRoutes,
@@ -83,6 +84,7 @@ import {
 } from './services.js'
 
 const SESSION_COOKIE_NAME = 'sji_admin_session'
+const REVIEW_OWN_COOKIE_NAME = 'sji_review_own'
 const SESSION_TTL_SECONDS = 60 * 60 * 12 // 12 hours
 const MAX_LOGIN_FAILS = 5
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
@@ -310,16 +312,6 @@ function constantTimeStringEqual(a, b) {
   return constantTimeEqual(encoder.encode(a), encoder.encode(b))
 }
 
-function bytesToBase64(bytes) {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  let binary = ''
-  const chunk = 0x8000
-  for (let i = 0; i < arr.length; i += chunk) {
-    binary += String.fromCharCode(...arr.subarray(i, i + chunk))
-  }
-  return btoa(binary)
-}
-
 async function sha256BytesHex(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const digest = await crypto.subtle.digest('SHA-256', arr)
@@ -394,6 +386,7 @@ async function ensureDatabaseReady(db) {
           comment TEXT NOT NULL,
           profiles_json TEXT NOT NULL DEFAULT '[]',
           avatar_url TEXT NOT NULL DEFAULT '',
+          avatar_source TEXT NOT NULL DEFAULT '',
           avatar_checked_at TEXT NOT NULL DEFAULT '',
           edit_token_hash TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'approved',
@@ -475,6 +468,13 @@ async function ensureDatabaseReady(db) {
       await db
         .prepare(
           "ALTER TABLE reviews ADD COLUMN avatar_checked_at TEXT NOT NULL DEFAULT ''"
+        )
+        .run()
+    }
+    if (!existingColumns.has('avatar_source')) {
+      await db
+        .prepare(
+          "ALTER TABLE reviews ADD COLUMN avatar_source TEXT NOT NULL DEFAULT ''"
         )
         .run()
     }
@@ -659,6 +659,73 @@ function buildCookieHeader(request, token, maxAgeSeconds) {
   return parts.join('; ')
 }
 
+async function extractOwnedReviewTokensFromRequest(request, secret) {
+  const owned = new Map()
+  if (!secret || !request) return owned
+  const cookies = parseCookies(request.headers.get('Cookie'))
+  const rawToken = cookies[REVIEW_OWN_COOKIE_NAME]
+  if (!rawToken) return owned
+
+  const payload = await verifySessionToken(rawToken, secret)
+  if (!payload || payload.typ !== 'review-own' || !Array.isArray(payload.items)) {
+    return owned
+  }
+
+  const now = Date.now()
+  for (const item of payload.items) {
+    if (
+      item &&
+      typeof item.id === 'string' &&
+      typeof item.h === 'string' &&
+      typeof item.exp === 'number' &&
+      item.exp > now
+    ) {
+      owned.set(item.id, item.h)
+    }
+  }
+  return owned
+}
+
+async function buildReviewOwnershipCookieHeader(
+  request,
+  secret,
+  existingMap,
+  { addReviewId = '', addTokenHash = '', expiresAtMs = 0, removeReviewId = '' } = {}
+) {
+  const now = Date.now()
+  const nextItems = []
+  if (existingMap instanceof Map) {
+    for (const [id, hash] of existingMap.entries()) {
+      if (id && hash && id !== removeReviewId && id !== addReviewId) {
+        nextItems.push({ id, h: hash, exp: now + REVIEW_EDIT_WINDOW_MS })
+      }
+    }
+  }
+  if (addReviewId && addTokenHash && expiresAtMs > now) {
+    nextItems.push({ id: addReviewId, h: addTokenHash, exp: expiresAtMs })
+  }
+  const capped = nextItems.slice(-5)
+  const maxExp =
+    capped.reduce((mx, item) => Math.max(mx, item.exp), now) || now + REVIEW_EDIT_WINDOW_MS
+  const signed = await signSessionToken(
+    { typ: 'review-own', items: capped, exp: maxExp },
+    secret
+  )
+  const isHttps = new URL(request.url).protocol === 'https:'
+  const maxAge = Math.max(0, Math.ceil((maxExp - now) / 1000))
+  const parts = [
+    `${REVIEW_OWN_COOKIE_NAME}=${capped.length > 0 ? signed : ''}`,
+    'HttpOnly',
+    'Path=/api/reviews',
+    'SameSite=Lax',
+    `Max-Age=${capped.length > 0 ? maxAge : 0}`,
+  ]
+  if (isHttps) {
+    parts.push('Secure')
+  }
+  return parts.join('; ')
+}
+
 function assertSameOrigin(request) {
   const url = new URL(request.url)
   const origin = request.headers.get('Origin')
@@ -814,56 +881,27 @@ function parseJsonArraySafe(raw) {
   }
 }
 
-const AVATAR_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-const ALLOWED_AVATAR_MIME_RE = /^image\/(jpeg|jpg|png|webp|gif|avif)\b/i
-const GITHUB_RESERVED_PATHS = new Set([
-  'about',
-  'account',
-  'collections',
-  'contact',
-  'customer-stories',
-  'enterprise',
-  'events',
-  'explore',
-  'features',
-  'gist',
-  'issues',
-  'join',
-  'login',
-  'logout',
-  'marketplace',
-  'new',
-  'notifications',
-  'organizations',
-  'orgs',
-  'pricing',
-  'pulls',
-  'readme',
-  'search',
-  'security',
-  'settings',
-  'signup',
-  'site',
-  'sponsors',
-  'team',
-  'topics',
-  'trending',
-])
-
 function serializePublicReview(row, options = {}) {
   const viewerIpHash = options?.viewerIpHash || ''
+  const ownedTokenHashes = options?.ownedTokenHashes
   const createdMs = Date.parse(row.created_at)
   const editExpiresAtMs = Number.isFinite(createdMs)
     ? createdMs + REVIEW_EDIT_WINDOW_MS
     : 0
   const withinWindow = editExpiresAtMs > Date.now()
-  const canManage = Boolean(
-    withinWindow &&
-      viewerIpHash &&
+  const cookieTokenHash =
+    ownedTokenHashes instanceof Map ? ownedTokenHashes.get(row.id) || '' : ''
+  const matchesIp = Boolean(
+    viewerIpHash &&
       row.ip_hash &&
       constantTimeStringEqual(row.ip_hash, viewerIpHash)
   )
+  const matchesCookie = Boolean(
+    cookieTokenHash &&
+      row.edit_token_hash &&
+      constantTimeStringEqual(cookieTokenHash, row.edit_token_hash)
+  )
+  const canManage = Boolean(withinWindow && (matchesIp || matchesCookie))
 
   return {
     id: row.id,
@@ -877,6 +915,7 @@ function serializePublicReview(row, options = {}) {
     comment: row.comment,
     profiles: parseJsonArraySafe(row.profiles_json),
     avatarUrl: row.avatar_url || '',
+    avatarSource: row.avatar_source || '',
     verified: Boolean(row.verified),
     verifiedLabel: row.verified_label || (row.verified ? 'Verified Collaborator' : ''),
     featured: Boolean(row.featured),
@@ -886,649 +925,6 @@ function serializePublicReview(row, options = {}) {
     canManage,
     editExpiresAt: canManage ? new Date(editExpiresAtMs).toISOString() : '',
   }
-}
-
-async function readHtmlHeadChunk(response, maxBytes = 160 * 1024) {
-  const reader = response.body?.getReader()
-  if (!reader) {
-    const full = await response.text()
-    return full.slice(0, maxBytes)
-  }
-  const decoder = new TextDecoder()
-  let accumulated = ''
-  let totalBytes = 0
-  try {
-    while (totalBytes < maxBytes) {
-      const { value, done } = await reader.read()
-      if (done) break
-      if (value) {
-        totalBytes += value.byteLength
-        accumulated += decoder.decode(value, { stream: true })
-        const lower = accumulated.toLowerCase()
-        if (
-          lower.includes('</head>') &&
-          (lower.includes('og:image') || lower.includes('twitter:image'))
-        ) {
-          break
-        }
-      }
-    }
-  } finally {
-    try {
-      await reader.cancel()
-    } catch {
-      // ignore cancel errors
-    }
-  }
-  return accumulated
-}
-
-const AVATAR_RESOLVER_VERSION = 'v2'
-
-const SOCIAL_PREVIEW_UAS = [
-  'Twitterbot/1.0',
-  'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
-  'WhatsApp/2.23.20.0',
-  AVATAR_USER_AGENT,
-]
-
-const INLINE_EXPIRING_PLATFORMS = new Set([
-  'linkedin',
-  'instagram',
-  'threads',
-  'tiktok',
-  'facebook',
-  'telegram',
-])
-
-function detectAvatarPlatformFromHost(cleanHost, explicitPlatform = '') {
-  if (cleanHost === 'github.com' || cleanHost.endsWith('.github.com')) return 'github'
-  if (cleanHost === 'linkedin.com' || cleanHost.endsWith('.linkedin.com')) return 'linkedin'
-  if (
-    cleanHost === 'x.com' ||
-    cleanHost === 'twitter.com' ||
-    cleanHost.endsWith('.twitter.com')
-  ) {
-    return 'x'
-  }
-  if (cleanHost === 'instagram.com' || cleanHost.endsWith('.instagram.com')) return 'instagram'
-  if (cleanHost === 'facebook.com' || cleanHost === 'm.facebook.com' || cleanHost === 'fb.com') {
-    return 'facebook'
-  }
-  if (cleanHost === 'tiktok.com' || cleanHost.endsWith('.tiktok.com')) return 'tiktok'
-  if (cleanHost === 'threads.net' || cleanHost === 'threads.com') return 'threads'
-  if (cleanHost === 'youtube.com' || cleanHost === 'm.youtube.com' || cleanHost === 'youtu.be') {
-    return 'youtube'
-  }
-  if (cleanHost === 'bsky.app') return 'bluesky'
-  if (cleanHost === 't.me' || cleanHost === 'telegram.me') return 'telegram'
-  if (cleanHost === 'medium.com' || cleanHost.endsWith('.medium.com')) return 'medium'
-  if (cleanHost === 'twitch.tv' || cleanHost.endsWith('.twitch.tv')) return 'twitch'
-  if (cleanHost === 'reddit.com' || cleanHost.endsWith('.reddit.com')) return 'reddit'
-  if (cleanHost === 'gitlab.com') return 'gitlab'
-  if (cleanHost === 'dev.to') return 'devto'
-  if (cleanHost === 'pinterest.com' || cleanHost.endsWith('.pinterest.com')) return 'pinterest'
-  if (cleanHost === 'dribbble.com') return 'dribbble'
-  if (cleanHost === 'substack.com' || cleanHost.endsWith('.substack.com')) return 'substack'
-  if (cleanHost === 'soundcloud.com') return 'soundcloud'
-  return explicitPlatform || 'website'
-}
-
-function isLikelyGitHubIdenticonPng(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 28) return false
-  // Check PNG signature (89 50 4E 47 0D 0A 1A 0A)
-  if (
-    bytes[0] !== 0x89 ||
-    bytes[1] !== 0x50 ||
-    bytes[2] !== 0x4e ||
-    bytes[3] !== 0x47
-  ) {
-    return false
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const width = view.getUint32(16)
-  const height = view.getUint32(20)
-  // GitHub generated identicons are 420x420 2-color block PNGs (~2-8 KB);
-  // real uploaded PNG avatars on GitHub are resized to 460x460 or are much larger.
-  return width === 420 && height === 420 && bytes.byteLength < 12000
-}
-
-async function fetchVerifiedImage(
-  imageUrl,
-  platform = '',
-  { inlineIfSmall = false, maxInlineBytes = 160 * 1024 } = {}
-) {
-  // Generic pre-fetch check (platform-specific host check runs on finalUrl AFTER redirects)
-  if (!imageUrl || isPlaceholderOrMissingAvatar(imageUrl)) return null
-  let parsed
-  try {
-    parsed = new URL(imageUrl)
-  } catch {
-    return null
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-  if (isDisallowedHostname(parsed.hostname)) return null
-
-  try {
-    const res = await fetch(parsed.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        'User-Agent': AVATAR_USER_AGENT,
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
-      },
-      signal: AbortSignal.timeout(4500),
-    })
-    if (!res.ok) return null
-    const finalUrl = res.url || parsed.toString()
-    if (isPlaceholderOrMissingAvatar(finalUrl, platform)) return null
-
-    const contentType = (res.headers.get('content-type') || '')
-      .split(';')[0]
-      .trim()
-      .toLowerCase()
-    if (!ALLOWED_AVATAR_MIME_RE.test(contentType)) return null
-
-    const contentLengthHeader = Number(res.headers.get('content-length') || 0)
-    // If we don't need to inline and the image is large (> 256 KB), accept the verified URL without buffering megabytes
-    if (!inlineIfSmall && contentLengthHeader > 256 * 1024) {
-      try {
-        await res.body?.cancel()
-      } catch {
-        // ignore
-      }
-      return { url: finalUrl, bytes: null, contentType }
-    }
-
-    const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength < 300) return null
-
-    if (inlineIfSmall && buf.byteLength <= maxInlineBytes) {
-      return {
-        url: `data:${contentType};base64,${bytesToBase64(buf)}`,
-        bytes: buf,
-        contentType,
-      }
-    }
-    return { url: finalUrl, bytes: buf, contentType }
-  } catch {
-    return null
-  }
-}
-
-function extractMetaImageCandidates(html, baseOrigin) {
-  const candidates = []
-  const patterns = [
-    /<meta\s+[^>]*property=["']og:image:secure_url["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image:secure_url["']/i,
-    /<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
-    /<meta\s+[^>]*name=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']twitter:image(?::src)?["']/i,
-    /<meta\s+[^>]*property=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']twitter:image(?::src)?["']/i,
-    /"image"\s*:\s*\{[^}]*"contentUrl"\s*:\s*"([^"]+)"/i,
-    /"avatar(?:Larger|Medium)"\s*:\s*"([^"]+)"/i,
-  ]
-
-  const seen = new Set()
-  for (const regex of patterns) {
-    const match = html.match(regex)
-    if (!match?.[1]) continue
-    let raw = match[1]
-      .replace(/&amp;/g, '&')
-      .replace(/\\u002F/gi, '/')
-      .replace(/\\\//g, '/')
-      .trim()
-    if (!raw) continue
-    try {
-      if (raw.startsWith('//')) {
-        raw = `https:${raw}`
-      } else if (raw.startsWith('/')) {
-        raw = new URL(raw, baseOrigin).toString()
-      }
-      if (!seen.has(raw)) {
-        seen.add(raw)
-        candidates.push(raw)
-      }
-    } catch {
-      // ignore malformed URL
-    }
-  }
-  return candidates
-}
-
-async function resolveGitHubAvatar(username) {
-  const cleanUser = String(username || '').replace(/^@/, '').trim()
-  if (!cleanUser || GITHUB_RESERVED_PATHS.has(cleanUser.toLowerCase())) return ''
-  try {
-    // Fetch user avatar and their generated identicon in parallel to detect accounts with no custom profile photo
-    const avatarUrl = `https://github.com/${encodeURIComponent(cleanUser)}.png`
-    const identiconUrl = `https://github.com/identicons/${encodeURIComponent(cleanUser)}.png`
-    const [avatarInfo, identiconRes] = await Promise.all([
-      fetchVerifiedImage(avatarUrl, 'github', { inlineIfSmall: false }),
-      fetch(identiconUrl, {
-        redirect: 'follow',
-        headers: { 'User-Agent': AVATAR_USER_AGENT },
-        signal: AbortSignal.timeout(3500),
-      }).catch(() => null),
-    ])
-
-    if (!avatarInfo?.url) return ''
-
-    if (avatarInfo.bytes) {
-      if (isLikelyGitHubIdenticonPng(avatarInfo.bytes)) {
-        return ''
-      }
-      if (identiconRes?.ok) {
-        const identBytes = new Uint8Array(await identiconRes.arrayBuffer())
-        if (identBytes.byteLength === avatarInfo.bytes.byteLength) {
-          const [avatarHash, identHash] = await Promise.all([
-            sha256BytesHex(avatarInfo.bytes),
-            sha256BytesHex(identBytes),
-          ])
-          if (avatarHash === identHash) {
-            return ''
-          }
-        }
-      }
-    }
-
-    // Request a crisp, lightweight 200px size variant from GitHub's avatar CDN
-    try {
-      const u = new URL(avatarInfo.url)
-      u.searchParams.set('s', '200')
-      return u.toString()
-    } catch {
-      return avatarInfo.url
-    }
-  } catch {
-    return ''
-  }
-}
-
-async function resolveViaUnavatar(provider, handle, platform) {
-  const cleanHandle = String(handle || '').replace(/^@/, '').trim()
-  if (!cleanHandle) return ''
-  const inlineExpiringCdn = INLINE_EXPIRING_PLATFORMS.has(platform)
-  const jsonUrl = `https://unavatar.io/${encodeURIComponent(provider)}/${encodeURIComponent(cleanHandle)}?json&fallback=false`
-  try {
-    const res = await fetch(jsonUrl, {
-      headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-      signal: AbortSignal.timeout(5000),
-    })
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    let candidate = typeof data?.url === 'string' ? data.url.trim() : ''
-    if (!candidate) return ''
-    if (platform === 'x') {
-      candidate = candidate.replace(/_normal(\.[a-z]+)$/i, '_200x200$1')
-    }
-    if (isPlaceholderOrMissingAvatar(candidate, platform)) return ''
-
-    const verified = await fetchVerifiedImage(candidate, platform, {
-      inlineIfSmall: inlineExpiringCdn,
-    })
-    if (verified?.url) return verified.url
-
-    // Secondary fallback: fetch the already-validated image bytes through unavatar directly if CDN blocks Worker IP
-    if (inlineExpiringCdn) {
-      const directUrl = `https://unavatar.io/${encodeURIComponent(provider)}/${encodeURIComponent(cleanHandle)}?fallback=false`
-      const directRes = await fetch(directUrl, {
-        headers: {
-          'User-Agent': AVATAR_USER_AGENT,
-          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(5000),
-      })
-      if (directRes.ok) {
-        const contentType = (directRes.headers.get('content-type') || '')
-          .split(';')[0]
-          .trim()
-          .toLowerCase()
-        if (ALLOWED_AVATAR_MIME_RE.test(contentType)) {
-          const buf = new Uint8Array(await directRes.arrayBuffer())
-          if (buf.byteLength >= 300 && buf.byteLength <= 160 * 1024) {
-            return `data:${contentType};base64,${bytesToBase64(buf)}`
-          }
-        }
-      }
-    }
-  } catch {
-    // Graceful fallback to HTML crawler
-  }
-  return ''
-}
-
-async function resolveXAvatar(handle) {
-  const cleanHandle = String(handle || '').replace(/^@/, '').trim()
-  if (!cleanHandle) return ''
-  const viaUnavatar = await resolveViaUnavatar('x', cleanHandle, 'x')
-  if (viaUnavatar) return viaUnavatar
-  try {
-    const res = await fetch(
-      `https://api.fxtwitter.com/${encodeURIComponent(cleanHandle)}`,
-      {
-        headers: {
-          'User-Agent': AVATAR_USER_AGENT,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(4000),
-      }
-    )
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    let candidate = data?.user?.avatar_url || ''
-    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'x')) return ''
-    candidate = candidate.replace(/_normal(\.[a-z]+)$/i, '_200x200$1')
-    const verified = await fetchVerifiedImage(candidate, 'x', {
-      inlineIfSmall: false,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
-}
-
-async function resolveBlueskyAvatar(actor) {
-  const cleanActor = String(actor || '').replace(/^@/, '').trim()
-  if (!cleanActor) return ''
-  try {
-    const res = await fetch(
-      `https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=${encodeURIComponent(cleanActor)}`,
-      {
-        headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      }
-    )
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    const candidate = data?.avatar || ''
-    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'bluesky')) return ''
-    const verified = await fetchVerifiedImage(candidate, 'bluesky', {
-      inlineIfSmall: false,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
-}
-
-async function resolveGitLabAvatar(username) {
-  const cleanUser = String(username || '').replace(/^@/, '').trim()
-  if (!cleanUser) return ''
-  try {
-    const res = await fetch(
-      `https://gitlab.com/api/v4/users?username=${encodeURIComponent(cleanUser)}`,
-      {
-        headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      }
-    )
-    if (!res.ok) return ''
-    const users = await res.json().catch(() => null)
-    let candidate = Array.isArray(users) ? users[0]?.avatar_url || '' : ''
-    if (!candidate) return ''
-    // For Gravatar URLs, force d=404 so accounts without a custom Gravatar return 404 instead of an identicon
-    try {
-      const u = new URL(candidate)
-      if (u.hostname.includes('gravatar.com')) {
-        u.searchParams.set('d', '404')
-        u.searchParams.set('s', '200')
-        candidate = u.toString()
-      }
-    } catch {
-      // ignore
-    }
-    const verified = await fetchVerifiedImage(candidate, 'gitlab', {
-      inlineIfSmall: false,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
-}
-
-async function resolveDevtoAvatar(username) {
-  const cleanUser = String(username || '').replace(/^@/, '').trim()
-  if (!cleanUser) return ''
-  try {
-    const res = await fetch(
-      `https://dev.to/api/users/by_username?url=${encodeURIComponent(cleanUser)}`,
-      {
-        headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      }
-    )
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    const candidate = data?.profile_image || ''
-    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'devto')) return ''
-    const verified = await fetchVerifiedImage(candidate, 'devto', {
-      inlineIfSmall: false,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
-}
-
-async function resolveRedditAvatar(username) {
-  const cleanUser = String(username || '').replace(/^@/, '').trim()
-  if (!cleanUser) return ''
-  try {
-    const res = await fetch(
-      `https://unavatar.io/reddit/${encodeURIComponent(cleanUser)}?json&fallback=false`,
-      {
-        headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      }
-    )
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    const candidate = data?.url || ''
-    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'reddit')) return ''
-    const verified = await fetchVerifiedImage(candidate, 'reddit', {
-      inlineIfSmall: false,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
-}
-
-async function resolveHtmlProfileAvatar(parsed, platform) {
-  const inlineExpiringCdn = INLINE_EXPIRING_PLATFORMS.has(platform)
-  // Social platforms serve full OG profile metadata to link-preview crawlers (Twitterbot, FacebookBot, WhatsApp)
-  // while blocking generic browser UAs from datacenter IPs (e.g. LinkedIn HTTP 999).
-  const userAgents =
-    platform === 'website'
-      ? [AVATAR_USER_AGENT, SOCIAL_PREVIEW_UAS[0]]
-      : SOCIAL_PREVIEW_UAS
-
-  for (const ua of userAgents) {
-    try {
-      const pageRes = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': ua,
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(4500),
-      })
-      if (!pageRes.ok) continue
-
-      const htmlChunk = await readHtmlHeadChunk(pageRes, 160 * 1024)
-      const candidates = extractMetaImageCandidates(htmlChunk, parsed.origin)
-      if (candidates.length === 0) continue
-
-      for (const candidate of candidates) {
-        if (isPlaceholderOrMissingAvatar(candidate, platform)) continue
-        const verified = await fetchVerifiedImage(candidate, platform, {
-          inlineIfSmall: inlineExpiringCdn,
-        })
-        if (verified?.url) {
-          return verified.url
-        }
-      }
-      // If we got HTTP 200 and parsed metadata candidates, all of which were placeholders (no photo), don't retry more UAs
-      return ''
-    } catch {
-      // try next User-Agent
-    }
-  }
-  return ''
-}
-
-async function resolveAvatarFromProfileUrl(profileUrl, explicitPlatform = '') {
-  if (!profileUrl || typeof profileUrl !== 'string') return ''
-  try {
-    const parsed = new URL(profileUrl)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
-    if (isDisallowedHostname(parsed.hostname)) return ''
-
-    const cleanHost = parsed.hostname.replace(/^www\./i, '').toLowerCase()
-    const segments = cleanPathSegments(parsed.pathname)
-    const platform = detectAvatarPlatformFromHost(cleanHost, explicitPlatform)
-
-    if (platform === 'github') {
-      if (!segments[0]) return ''
-      return await resolveGitHubAvatar(segments[0])
-    }
-    if (platform === 'x') {
-      if (!segments[0]) return ''
-      return await resolveXAvatar(segments[0])
-    }
-    if (platform === 'linkedin') {
-      const slug =
-        (segments[0] === 'in' || segments[0] === 'company') && segments[1]
-          ? segments[1]
-          : segments[0]
-      if (slug) {
-        const viaUnavatar = await resolveViaUnavatar('linkedin', slug, 'linkedin')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'linkedin')
-    }
-    if (platform === 'youtube') {
-      const handle = segments[0]?.startsWith('@')
-        ? segments[0].slice(1)
-        : (segments[0] === 'c' || segments[0] === 'user') && segments[1]
-          ? segments[1]
-          : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('youtube', handle, 'youtube')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'youtube')
-    }
-    if (platform === 'tiktok') {
-      const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('tiktok', handle, 'tiktok')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'tiktok')
-    }
-    if (platform === 'telegram') {
-      const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('telegram', handle, 'telegram')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'telegram')
-    }
-    if (platform === 'twitch') {
-      const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('twitch', handle, 'twitch')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'twitch')
-    }
-    if (platform === 'dribbble') {
-      const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('dribbble', handle, 'dribbble')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'dribbble')
-    }
-    if (platform === 'substack') {
-      const handle = cleanHost.endsWith('.substack.com')
-        ? cleanHost.replace(/\.substack\.com$/, '')
-        : segments[0]
-          ? segments[0].replace(/^@/, '')
-          : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('substack', handle, 'substack')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'substack')
-    }
-    if (platform === 'soundcloud') {
-      const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      if (handle) {
-        const viaUnavatar = await resolveViaUnavatar('soundcloud', handle, 'soundcloud')
-        if (viaUnavatar) return viaUnavatar
-      }
-      return await resolveHtmlProfileAvatar(parsed, 'soundcloud')
-    }
-    if (platform === 'bluesky') {
-      const actor = segments[0] === 'profile' ? segments[1] : segments[0]
-      if (!actor) return ''
-      return await resolveBlueskyAvatar(actor)
-    }
-    if (platform === 'gitlab') {
-      if (!segments[0]) return ''
-      return await resolveGitLabAvatar(segments[0])
-    }
-    if (platform === 'devto') {
-      if (!segments[0]) return ''
-      return await resolveDevtoAvatar(segments[0])
-    }
-    if (platform === 'reddit') {
-      const user =
-        segments[0] === 'u' || segments[0] === 'user' ? segments[1] : ''
-      if (!user) return ''
-      return await resolveRedditAvatar(user)
-    }
-
-    return await resolveHtmlProfileAvatar(parsed, platform)
-  } catch {
-    // Graceful network/timeout fallback
-  }
-  return ''
-}
-
-async function resolveReviewerAvatar(uploadedPhoto, profiles = []) {
-  if (typeof uploadedPhoto === 'string') {
-    const trimmed = uploadedPhoto.trim()
-    if (
-      /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i.test(trimmed) &&
-      trimmed.length <= 240 * 1024
-    ) {
-      return trimmed
-    }
-  }
-
-  // Walk through all tagged profiles; skip any profile with no real photo so even if only the last has one, it gets used
-  if (Array.isArray(profiles) && profiles.length > 0) {
-    for (const entry of profiles) {
-      const url = typeof entry === 'string' ? entry : entry?.url
-      const platform = typeof entry === 'object' ? entry?.platform || '' : ''
-      if (!url) continue
-      const resolved = await resolveAvatarFromProfileUrl(url, platform)
-      if (resolved) {
-        return resolved
-      }
-    }
-  }
-
-  return ''
 }
 
 function serializeAdminReview(row) {
@@ -1674,9 +1070,9 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
 
   const querySql = `SELECT id, target_type, target_id, target_title, rating,
               reviewer_name, reviewer_role, relationship, comment,
-              profiles_json, avatar_url, avatar_checked_at, verified,
+              profiles_json, avatar_url, avatar_source, avatar_checked_at, verified,
               verified_label, featured, owner_reply, owner_reply_at,
-              ip_hash, created_at
+              edit_token_hash, ip_hash, created_at
        FROM reviews
        WHERE status = 'approved'
        ORDER BY featured DESC, created_at DESC
@@ -1713,13 +1109,14 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
           try {
             const profiles = parseJsonArraySafe(row.profiles_json)
             const resolved = await resolveReviewerAvatar('', profiles)
-            row.avatar_url = resolved || ''
+            row.avatar_url = resolved.avatarUrl || ''
+            row.avatar_source = resolved.avatarSource || ''
             row.avatar_checked_at = checkedStamp
             await db
               .prepare(
-                'UPDATE reviews SET avatar_url = ?, avatar_checked_at = ? WHERE id = ?'
+                'UPDATE reviews SET avatar_url = ?, avatar_source = ?, avatar_checked_at = ? WHERE id = ?'
               )
-              .bind(row.avatar_url, checkedStamp, row.id)
+              .bind(row.avatar_url, row.avatar_source, checkedStamp, row.id)
               .run()
           } catch {
             // Never fail review feed if a profile fetch fails
@@ -1730,7 +1127,10 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
   }
 
   const reviews = rows.map((row) =>
-    serializePublicReview(row, { viewerIpHash })
+    serializePublicReview(row, {
+      viewerIpHash,
+      ownedTokenHashes: options?.ownedTokenHashes,
+    })
   )
   return {
     reviews,
@@ -2874,9 +2274,12 @@ async function handleApi(request, env, url, ctx) {
 
     await ensureDatabaseReady(env.DB)
     const secret = await getSessionSecret(env)
-    const viewerIpHash = await getClientIpHash(request, secret)
+    const [viewerIpHash, ownedTokenHashes] = await Promise.all([
+      getClientIpHash(request, secret),
+      extractOwnedReviewTokensFromRequest(request, secret),
+    ])
     const [reviewPayload, settings, challengeToken] = await Promise.all([
-      readApprovedReviewsAndSummary(env.DB, viewerIpHash),
+      readApprovedReviewsAndSummary(env.DB, viewerIpHash, { ownedTokenHashes }),
       getReviewsSettings(env),
       issueReviewChallenge(secret),
     ])
@@ -3150,16 +2553,16 @@ async function handleApi(request, env, url, ctx) {
     const reviewId = crypto.randomUUID().replace(/-/g, '')
     const editToken = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '')
     const editTokenHash = await sha256Hex(editToken)
-    const avatarUrl = await resolveReviewerAvatar(body?.photo, profiles)
+    const resolvedAvatar = await resolveReviewerAvatar(body?.photo, profiles)
 
     await env.DB.prepare(
       `INSERT INTO reviews (
         id, target_type, target_id, target_title, rating,
         reviewer_name, reviewer_role, relationship, comment,
-        profiles_json, avatar_url, avatar_checked_at, edit_token_hash, status, verified, verified_label, featured,
+        profiles_json, avatar_url, avatar_source, avatar_checked_at, edit_token_hash, status, verified, verified_label, featured,
         owner_reply, owner_reply_at, invite_id, challenge_nonce,
         ip_hash, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', ?, ?, ?, ?, ?)`
     )
       .bind(
         reviewId,
@@ -3172,7 +2575,8 @@ async function handleApi(request, env, url, ctx) {
         relationship,
         comment,
         JSON.stringify(profiles),
-        avatarUrl,
+        resolvedAvatar.avatarUrl,
+        resolvedAvatar.avatarSource,
         `${AVATAR_RESOLVER_VERSION}:${nowIso}`,
         editTokenHash,
         status,
@@ -3188,10 +2592,24 @@ async function handleApi(request, env, url, ctx) {
 
     await recordReviewSubmission(env.DB, ipHash)
 
+    const existingOwnedTokens = await extractOwnedReviewTokensFromRequest(request, secret)
+    const editExpiresAtMs = Date.parse(nowIso) + REVIEW_EDIT_WINDOW_MS
+    const nextOwnedCookie = await buildReviewOwnershipCookieHeader(
+      request,
+      secret,
+      existingOwnedTokens,
+      {
+        addReviewId: reviewId,
+        addTokenHash: editTokenHash,
+        expiresAtMs: editExpiresAtMs,
+      }
+    )
+    existingOwnedTokens.set(reviewId, editTokenHash)
+
     const insertedRow = await env.DB.prepare(
       `SELECT id, target_type, target_id, target_title, rating,
               reviewer_name, reviewer_role, relationship, comment,
-              profiles_json, avatar_url, verified, verified_label, featured,
+              profiles_json, avatar_url, avatar_source, edit_token_hash, verified, verified_label, featured,
               owner_reply, owner_reply_at, ip_hash, created_at
        FROM reviews WHERE id = ?`
     )
@@ -3199,13 +2617,13 @@ async function handleApi(request, env, url, ctx) {
       .first()
 
     const [updatedFeed, freshChallenge] = await Promise.all([
-      readApprovedReviewsAndSummary(env.DB, ipHash),
+      readApprovedReviewsAndSummary(env.DB, ipHash, {
+        ownedTokenHashes: existingOwnedTokens,
+      }),
       issueReviewChallenge(secret),
     ])
 
-    const editExpiresAt = new Date(
-      Date.parse(nowIso) + REVIEW_EDIT_WINDOW_MS
-    ).toISOString()
+    const editExpiresAt = new Date(editExpiresAtMs).toISOString()
 
     purgePublicEdgeCache(url.origin, env, ctx)
 
@@ -3214,7 +2632,10 @@ async function handleApi(request, env, url, ctx) {
         ok: true,
         status,
         review: insertedRow
-          ? serializePublicReview(insertedRow, { viewerIpHash: ipHash })
+          ? serializePublicReview(insertedRow, {
+              viewerIpHash: ipHash,
+              ownedTokenHashes: existingOwnedTokens,
+            })
           : null,
         editToken,
         editExpiresAt,
@@ -3226,7 +2647,8 @@ async function handleApi(request, env, url, ctx) {
             ? 'Thank you! Your review is now live.'
             : 'Thank you! Your review has been submitted and is awaiting approval.',
       },
-      201
+      201,
+      { 'Set-Cookie': nextOwnedCookie }
     )
   }
 
@@ -3273,12 +2695,21 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const secret = await getSessionSecret(env)
-    const viewerIpHash = await getClientIpHash(request, secret)
+    const [viewerIpHash, ownedTokenHashes] = await Promise.all([
+      getClientIpHash(request, secret),
+      extractOwnedReviewTokensFromRequest(request, secret),
+    ])
     const editToken = String(body?.editToken || '').trim()
     let authorized = false
     if (editToken && existingRow.edit_token_hash) {
       const tokenHash = await sha256Hex(editToken)
       if (constantTimeStringEqual(tokenHash, existingRow.edit_token_hash)) {
+        authorized = true
+      }
+    }
+    const cookieTokenHash = ownedTokenHashes.get(reviewId) || ''
+    if (!authorized && cookieTokenHash && existingRow.edit_token_hash) {
+      if (constantTimeStringEqual(cookieTokenHash, existingRow.edit_token_hash)) {
         authorized = true
       }
     }
@@ -3348,18 +2779,29 @@ async function handleApi(request, env, url, ctx) {
     const nextProfilesJson = JSON.stringify(profiles)
     const profilesChanged = nextProfilesJson !== (existingRow.profiles_json || '[]')
     let nextAvatarUrl = existingRow.avatar_url || ''
+    let nextAvatarSource = existingRow.avatar_source || (nextAvatarUrl.startsWith('data:image/') ? 'upload' : nextAvatarUrl ? 'profile' : '')
     if (
       typeof body?.photo === 'string' &&
       /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i.test(body.photo.trim())
     ) {
-      nextAvatarUrl = await resolveReviewerAvatar(body.photo, profiles)
+      const resAv = await resolveReviewerAvatar(body.photo, profiles)
+      nextAvatarUrl = resAv.avatarUrl
+      nextAvatarSource = resAv.avatarSource
     } else if (body?.removePhoto === true) {
-      nextAvatarUrl =
-        profiles.length > 0 ? await resolveReviewerAvatar('', profiles) : ''
-    } else if (profilesChanged || (!nextAvatarUrl && profiles.length > 0)) {
-      if (!nextAvatarUrl || !nextAvatarUrl.startsWith('data:image/')) {
-        nextAvatarUrl =
-          profiles.length > 0 ? await resolveReviewerAvatar('', profiles) : ''
+      const resAv =
+        profiles.length > 0
+          ? await resolveReviewerAvatar('', profiles)
+          : { avatarUrl: '', avatarSource: '' }
+      nextAvatarUrl = resAv.avatarUrl
+      nextAvatarSource = resAv.avatarSource
+    } else if (nextAvatarSource !== 'upload') {
+      if (profilesChanged || (!nextAvatarUrl && profiles.length > 0)) {
+        const resAv =
+          profiles.length > 0
+            ? await resolveReviewerAvatar('', profiles)
+            : { avatarUrl: '', avatarSource: '' }
+        nextAvatarUrl = resAv.avatarUrl
+        nextAvatarSource = resAv.avatarSource
       }
     }
 
@@ -3373,6 +2815,7 @@ async function handleApi(request, env, url, ctx) {
            comment = ?,
            profiles_json = ?,
            avatar_url = ?,
+           avatar_source = ?,
            avatar_checked_at = ?,
            updated_at = ?
        WHERE id = ?`
@@ -3385,6 +2828,7 @@ async function handleApi(request, env, url, ctx) {
         comment,
         nextProfilesJson,
         nextAvatarUrl,
+        nextAvatarSource,
         `${AVATAR_RESOLVER_VERSION}:${nowIso}`,
         nowIso,
         reviewId
@@ -3394,21 +2838,23 @@ async function handleApi(request, env, url, ctx) {
     const updatedRow = await env.DB.prepare(
       `SELECT id, target_type, target_id, target_title, rating,
               reviewer_name, reviewer_role, relationship, comment,
-              profiles_json, avatar_url, verified, verified_label, featured,
+              profiles_json, avatar_url, avatar_source, edit_token_hash, verified, verified_label, featured,
               owner_reply, owner_reply_at, ip_hash, created_at
        FROM reviews WHERE id = ?`
     )
       .bind(reviewId)
       .first()
 
-    const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash)
+    const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash, {
+      ownedTokenHashes,
+    })
 
     purgePublicEdgeCache(url.origin, env, ctx)
 
     return jsonResponse({
       ok: true,
       review: updatedRow
-        ? serializePublicReview(updatedRow, { viewerIpHash })
+        ? serializePublicReview(updatedRow, { viewerIpHash, ownedTokenHashes })
         : null,
       reviews: updatedFeed.reviews,
       summary: updatedFeed.summary,
@@ -3453,12 +2899,21 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const secret = await getSessionSecret(env)
-    const viewerIpHash = await getClientIpHash(request, secret)
+    const [viewerIpHash, ownedTokenHashes] = await Promise.all([
+      getClientIpHash(request, secret),
+      extractOwnedReviewTokensFromRequest(request, secret),
+    ])
     const editToken = String(body?.editToken || '').trim()
     let authorized = false
     if (editToken && existingRow.edit_token_hash) {
       const tokenHash = await sha256Hex(editToken)
       if (constantTimeStringEqual(tokenHash, existingRow.edit_token_hash)) {
+        authorized = true
+      }
+    }
+    const cookieTokenHash = ownedTokenHashes.get(reviewId) || ''
+    if (!authorized && cookieTokenHash && existingRow.edit_token_hash) {
+      if (constantTimeStringEqual(cookieTokenHash, existingRow.edit_token_hash)) {
         authorized = true
       }
     }
@@ -3481,17 +2936,31 @@ async function handleApi(request, env, url, ctx) {
       .bind(reviewId)
       .run()
 
-    const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash)
+    const clearedOwnedCookie = await buildReviewOwnershipCookieHeader(
+      request,
+      secret,
+      ownedTokenHashes,
+      { removeReviewId: reviewId }
+    )
+    ownedTokenHashes.delete(reviewId)
+
+    const updatedFeed = await readApprovedReviewsAndSummary(env.DB, viewerIpHash, {
+      ownedTokenHashes,
+    })
 
     purgePublicEdgeCache(url.origin, env, ctx)
 
-    return jsonResponse({
-      ok: true,
-      deletedId: reviewId,
-      reviews: updatedFeed.reviews,
-      summary: updatedFeed.summary,
-      message: 'Your review was deleted successfully.',
-    })
+    return jsonResponse(
+      {
+        ok: true,
+        deletedId: reviewId,
+        reviews: updatedFeed.reviews,
+        summary: updatedFeed.summary,
+        message: 'Your review was deleted successfully.',
+      },
+      200,
+      { 'Set-Cookie': clearedOwnedCookie }
+    )
   }
 
   if (path === '/api/admin/session' && request.method === 'GET') {

@@ -135,6 +135,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
   const timersRef = useRef([])
   const lastIdRef = useRef(null)
   const hoveredRef = useRef(false)
+  const popoverOpenRef = useRef(false)
   const pendingLeaveRef = useRef(false)
   const bubbleKeyRef = useRef(0)
 
@@ -184,7 +185,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
     })
 
     const holdId = window.setTimeout(() => {
-      if (hoveredRef.current) {
+      if (hoveredRef.current || popoverOpenRef.current) {
         pendingLeaveRef.current = true
       } else {
         dismissBubble()
@@ -218,16 +219,32 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
 
   const handleMouseLeave = () => {
     hoveredRef.current = false
-    if (pendingLeaveRef.current) {
+    if (pendingLeaveRef.current && !popoverOpenRef.current) {
       pendingLeaveRef.current = false
       const graceId = window.setTimeout(() => {
-        if (!hoveredRef.current) {
+        if (!hoveredRef.current && !popoverOpenRef.current) {
           dismissBubble()
         }
       }, BUBBLE_HOVER_GRACE_MS)
       timersRef.current.push(graceId)
     }
   }
+
+  const handlePopoverVisibilityChange = useCallback(
+    (open) => {
+      popoverOpenRef.current = open
+      if (!open && pendingLeaveRef.current && !hoveredRef.current) {
+        pendingLeaveRef.current = false
+        const graceId = window.setTimeout(() => {
+          if (!hoveredRef.current && !popoverOpenRef.current) {
+            dismissBubble()
+          }
+        }, BUBBLE_HOVER_GRACE_MS)
+        timersRef.current.push(graceId)
+      }
+    },
+    [dismissBubble]
+  )
 
   if (!bubble || !bubble.review) return null
 
@@ -273,7 +290,9 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
         <div className="project-review-bubble-author">
           <ProjectCommentAvatar
             review={review}
-            className="project-comment-avatar project-review-bubble-avatar"
+            size="xs"
+            className="project-review-bubble-avatar"
+            onPopoverVisibilityChange={handlePopoverVisibilityChange}
           />
           <div className="project-review-bubble-author-text">
             <div className="project-review-bubble-name-row">

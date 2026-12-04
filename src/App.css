@@ -5539,6 +5539,42 @@ main {
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
+.review-author-avatar.is-sm {
+  width: 32px;
+  height: 32px;
+  font-size: 0.68rem;
+}
+
+.review-author-avatar.is-sm .review-avatar-link-badge {
+  width: 15px;
+  height: 15px;
+  right: -2px;
+  bottom: -2px;
+}
+
+.review-author-avatar.is-sm .review-avatar-link-badge svg {
+  width: 9px;
+  height: 9px;
+}
+
+.review-author-avatar.is-xs {
+  width: 30px;
+  height: 30px;
+  font-size: 0.65rem;
+}
+
+.review-author-avatar.is-xs .review-avatar-link-badge {
+  width: 14px;
+  height: 14px;
+  right: -2px;
+  bottom: -2px;
+}
+
+.review-author-avatar.is-xs .review-avatar-link-badge svg {
+  width: 8px;
+  height: 8px;
+}
+
 .review-author-avatar-img {
   width: 100%;
   height: 100%;
@@ -5638,11 +5674,34 @@ main {
 
 .review-avatar-popover-wrap:hover .review-avatar-popover,
 .review-avatar-popover-wrap:focus-within .review-avatar-popover,
-.review-avatar-popover-wrap.is-open .review-avatar-popover {
+.review-avatar-popover-wrap.is-open .review-avatar-popover,
+.review-avatar-popover.is-portal.is-open {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0) scale(1);
+}
+
+.review-avatar-popover.is-portal {
+  position: fixed;
+  left: auto;
+  bottom: auto;
+  z-index: 9999;
+}
+
+.review-avatar-popover.is-portal.is-below {
+  transform-origin: top left;
+}
+
+.review-avatar-popover.is-portal.is-below::after {
+  top: auto;
+  bottom: 100%;
+  height: 12px;
+}
+
+.project-comment-manage-bar {
+  padding: 7px 10px;
+  margin-top: 2px;
 }
 
 .review-popover-head {

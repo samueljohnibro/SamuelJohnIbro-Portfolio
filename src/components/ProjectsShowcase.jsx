@@ -38,6 +38,9 @@ export function ProjectsShowcase({
   onToggleProjectReviews,
   onViewProjectReviews,
   onReviewProject,
+  onEditReview,
+  onDeleteReview,
+  deletingReviewId = null,
   experiencesByProject = {},
   onSelectExperience,
 }) {
@@ -578,6 +581,9 @@ export function ProjectsShowcase({
                             onViewProjectReviews={onViewProjectReviews}
                             onReviewProject={onReviewProject}
                             onShareProject={setShareModalProject}
+                            onEditReview={onEditReview}
+                            onDeleteReview={onDeleteReview}
+                            deletingReviewId={deletingReviewId}
                           />
                         </div>
                       )}

@@ -25,7 +25,7 @@ function createProfileDraft(preset = PROFILE_PLATFORM_PRESETS[0]) {
   }
 }
 
-function compressAndCropAvatar(file, targetSize = 180) {
+function compressAndCropAvatar(file, targetSize = 240) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = (e) => {
@@ -235,9 +235,10 @@ export function ReviewModal({
 
   const handlePhotoChange = async (event) => {
     const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
     if (!file.type.startsWith('image/')) {
-      setError('Please select an image file (PNG, JPG, WebP).')
+      setError('Please select an image file (PNG, JPG, WebP, GIF, AVIF).')
       return
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -813,6 +814,14 @@ export function ReviewModal({
                 </div>
 
                 <div className="review-photo-uploader">
+                  <input
+                    id="review-photo-file-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    className="sr-only"
+                    onChange={handlePhotoChange}
+                    disabled={submitting || photoLoading}
+                  />
                   {photoPreview ? (
                     <div className="review-photo-preview-box">
                       <img
@@ -822,16 +831,29 @@ export function ReviewModal({
                       />
                       <div className="review-photo-preview-info">
                         <span className="review-photo-preview-label">
-                          {photoDataUrl ? 'Attached custom photo' : 'Profile photo'}
+                          {photoDataUrl
+                            ? 'Attached custom photo'
+                            : editingReview?.avatarSource === 'profile'
+                              ? 'Auto-fetched from tagged profile'
+                              : 'Attached custom photo'}
                         </span>
-                        <button
-                          type="button"
-                          className="review-photo-remove-btn"
-                          onClick={handleRemovePhoto}
-                          disabled={submitting}
-                        >
-                          ✕ Remove photo
-                        </button>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                          <label
+                            htmlFor="review-photo-file-input"
+                            className={`review-photo-remove-btn${photoLoading ? ' is-loading' : ''}`}
+                            style={{ cursor: 'pointer' }}
+                          >
+                            {photoLoading ? 'Processing...' : 'Change Photo'}
+                          </label>
+                          <button
+                            type="button"
+                            className="review-photo-remove-btn"
+                            onClick={handleRemovePhoto}
+                            disabled={submitting}
+                          >
+                            ✕ Remove photo
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -842,14 +864,6 @@ export function ReviewModal({
                       >
                         <span>📷 {photoLoading ? 'Processing...' : 'Attach Photo'}</span>
                       </label>
-                      <input
-                        id="review-photo-file-input"
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="sr-only"
-                        onChange={handlePhotoChange}
-                        disabled={submitting || photoLoading}
-                      />
                       <span className="review-photo-note">
                         If no photo is attached, we automatically check your tagged profiles and use the photo from any profile that has one.
                       </span>

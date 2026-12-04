@@ -4,32 +4,27 @@ import {
   buildProjectReviewUrl,
   composeBatchProjectShareMessages,
   formatMailtoUrl,
+  formatRemainingSeconds,
   formatReviewDate,
   formatWhatsappUrl,
-  getReviewerInitials,
 } from '../data/reviewsMeta.js'
+import { useManageableReviews } from '../hooks/useManageableReviews.js'
+import { ReviewAuthorAvatar } from './ReviewAuthorAvatar.jsx'
 import { StarDisplay } from './StarRating.jsx'
 
-export function ProjectCommentAvatar({ review, className = 'project-comment-avatar' }) {
-  const [failedUrl, setFailedUrl] = useState('')
-  const showImage = Boolean(review?.avatarUrl && failedUrl !== review.avatarUrl)
-  const initials = getReviewerInitials(review?.reviewerName)
-
+export function ProjectCommentAvatar({
+  review,
+  size = 'sm',
+  className = '',
+  onPopoverVisibilityChange,
+}) {
   return (
-    <div className={className} aria-hidden="true">
-      {showImage ? (
-        <img
-          src={review.avatarUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setFailedUrl(review.avatarUrl)}
-        />
-      ) : (
-        <span>{initials}</span>
-      )}
-    </div>
+    <ReviewAuthorAvatar
+      review={review}
+      size={size}
+      className={className}
+      onPopoverVisibilityChange={onPopoverVisibilityChange}
+    />
   )
 }
 
@@ -413,8 +408,13 @@ export function ProjectReviewsIntegration({
   onViewProjectReviews,
   onReviewProject,
   onShareProject,
+  onEditReview,
+  onDeleteReview,
+  deletingReviewId = null,
 }) {
   const commentsDrawerId = `${drawerIdPrefix}-${project.id}`
+  const manageableById = useManageableReviews(projectReviews)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
 
   return (
     <>
@@ -534,10 +534,14 @@ export function ProjectReviewsIntegration({
             </div>
           ) : (
             <ul className="project-comment-list">
-              {projectReviews.map((review) => (
+              {projectReviews.map((review) => {
+                const manageInfo = manageableById[review.id] || null
+                const isConfirmingDelete = confirmDeleteId === review.id
+                const isDeleting = deletingReviewId === review.id
+                return (
                 <li key={review.id} className="project-comment-item">
                   <div className="project-comment-header">
-                    <ProjectCommentAvatar review={review} />
+                    <ProjectCommentAvatar review={review} size="sm" />
                     <div className="project-comment-author">
                       <div className="project-comment-name-row">
                         <strong>{review.reviewerName}</strong>
@@ -568,19 +572,66 @@ export function ProjectReviewsIntegration({
 
                   <p className="project-comment-body">{review.comment}</p>
 
-                  {Array.isArray(review.profiles) && review.profiles.length > 0 && (
-                    <div className="project-comment-profiles">
-                      {review.profiles.map((prof, pIdx) => (
-                        <a
-                          key={`${review.id}-cp-${pIdx}`}
-                          href={prof.url}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow ugc"
-                          className="project-comment-profile-chip"
-                        >
-                          {prof.label || prof.display} ↗
-                        </a>
-                      ))}
+                  {manageInfo && (
+                    <div className="review-client-manage-bar project-comment-manage-bar">
+                      <span className="review-countdown-pill">
+                        <span className="countdown-pulse" aria-hidden="true" />
+                        <span>
+                          Editable{' '}
+                          <strong>
+                            {formatRemainingSeconds(manageInfo.remainingSec)}
+                          </strong>
+                        </span>
+                      </span>
+
+                      {isConfirmingDelete ? (
+                        <div className="review-delete-confirm">
+                          <button
+                            type="button"
+                            className="review-client-btn review-btn-delete-confirm"
+                            disabled={isDeleting}
+                            onClick={async () => {
+                              await onDeleteReview?.(review, manageInfo.editToken)
+                              setConfirmDeleteId(null)
+                            }}
+                          >
+                            {isDeleting ? 'Deleting...' : 'Yes, Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            className="review-client-btn review-btn-cancel"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="review-client-btns">
+                          <button
+                            type="button"
+                            className="review-client-btn review-btn-edit"
+                            onClick={(e) =>
+                              onEditReview?.(
+                                review,
+                                manageInfo.editToken,
+                                e.currentTarget
+                              )
+                            }
+                            disabled={isDeleting}
+                          >
+                            ✎ Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="review-client-btn review-btn-delete"
+                            onClick={() => setConfirmDeleteId(review.id)}
+                            disabled={isDeleting}
+                          >
+                            🗑 Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -598,7 +649,8 @@ export function ProjectReviewsIntegration({
                     </div>
                   )}
                 </li>
-              ))}
+                )
+              })}
             </ul>
           )}
         </div>

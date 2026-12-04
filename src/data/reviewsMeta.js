@@ -200,6 +200,19 @@ export function isPlaceholderOrMissingAvatar(url, platform = '') {
     'snoovatar',
     'threads_logo',
     'threads-logo',
+    'unavatar.io/fallback',
+    'profile-displaybackgroundimage',
+    'company-logo_',
+    'aero-v1',
+    'default_profile_normal',
+    'default_profile_200x200',
+    'default_profile_400x400',
+    '11906329_960233084022564',
+    'safe_image.php',
+    '/a/default-user',
+    'a/default',
+    'unnamed.jpg',
+    'avatars.githubusercontent.com/u/10137',
   ]
 
   if (placeholderMarkers.some((marker) => lower.includes(marker))) {
@@ -208,7 +221,14 @@ export function isPlaceholderOrMissingAvatar(url, platform = '') {
 
   // Platform-specific strict checks so we never grab a platform's brand logo or empty shell
   if (platform === 'linkedin') {
-    if (!hostLower.endsWith('media.licdn.com')) {
+    if (
+      !hostLower.endsWith('media.licdn.com') ||
+      pathLower.includes('profile-displaybackgroundimage') ||
+      pathLower.includes('company-logo') ||
+      pathLower.includes('ghost') ||
+      pathLower.includes('sc/h/') ||
+      pathLower.includes('aero-v1')
+    ) {
       return true
     }
   } else if (platform === 'x') {
@@ -219,7 +239,10 @@ export function isPlaceholderOrMissingAvatar(url, platform = '') {
       return true
     }
   } else if (platform === 'github') {
-    if (!hostLower.endsWith('avatars.githubusercontent.com')) {
+    if (
+      !hostLower.endsWith('avatars.githubusercontent.com') ||
+      pathLower.startsWith('/u/10137')
+    ) {
       return true
     }
   } else if (platform === 'instagram' || platform === 'threads') {
@@ -250,8 +273,10 @@ export function isPlaceholderOrMissingAvatar(url, platform = '') {
     }
   } else if (platform === 'youtube') {
     if (
-      !hostLower.endsWith('yt3.googleusercontent.com') &&
-      !hostLower.endsWith('yt3.ggpht.com')
+      (!hostLower.endsWith('yt3.googleusercontent.com') &&
+        !hostLower.endsWith('yt3.ggpht.com')) ||
+      pathLower.includes('default-user') ||
+      pathLower.includes('a/default')
     ) {
       return true
     }

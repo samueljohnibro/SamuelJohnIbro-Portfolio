@@ -1,0 +1,239 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { getReviewerInitials } from '../data/reviewsMeta.js'
+import { PlatformIcon } from './ProfilePlatformBadge.jsx'
+
+export function ReviewAuthorAvatar({
+  review,
+  size = 'md',
+  className = '',
+  onPopoverVisibilityChange,
+}) {
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState('')
+  const [isOpen, setIsOpen] = useState(false)
+  const [coords, setCoords] = useState(null)
+  const triggerRef = useRef(null)
+  const popoverRef = useRef(null)
+  const closeTimerRef = useRef(null)
+
+  const profiles = Array.isArray(review?.profiles) ? review.profiles : []
+  const hasProfiles = profiles.length > 0
+  const showImage = Boolean(
+    review?.avatarUrl && failedAvatarUrl !== review.avatarUrl
+  )
+  const initials = getReviewerInitials(review?.reviewerName)
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current
+    if (!el || typeof window === 'undefined') return
+    const rect = el.getBoundingClientRect()
+    const popoverWidth = Math.min(310, window.innerWidth - 24)
+    const preferredLeft = rect.left
+    const clampedLeft = Math.max(
+      12,
+      Math.min(preferredLeft, window.innerWidth - popoverWidth - 12)
+    )
+    const placeBelow = rect.top < 220
+    setCoords({
+      left: clampedLeft,
+      top: placeBelow ? rect.bottom + 10 : undefined,
+      bottom: placeBelow ? undefined : window.innerHeight - rect.top + 10,
+      width: popoverWidth,
+      placeBelow,
+    })
+  }, [])
+
+  const setVisibility = useCallback(
+    (next) => {
+      setIsOpen(next)
+      onPopoverVisibilityChange?.(next)
+    },
+    [onPopoverVisibilityChange]
+  )
+
+  const openPopover = useCallback(() => {
+    clearCloseTimer()
+    updatePosition()
+    setVisibility(true)
+  }, [clearCloseTimer, setVisibility, updatePosition])
+
+  const scheduleClose = useCallback(() => {
+    clearCloseTimer()
+    closeTimerRef.current = window.setTimeout(() => {
+      setVisibility(false)
+    }, 180)
+  }, [clearCloseTimer, setVisibility])
+
+  useEffect(() => {
+    return () => clearCloseTimer()
+  }, [clearCloseTimer])
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return undefined
+    const handleOutside = (event) => {
+      if (
+        triggerRef.current?.contains(event.target) ||
+        popoverRef.current?.contains(event.target)
+      ) {
+        return
+      }
+      clearCloseTimer()
+      setVisibility(false)
+    }
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        clearCloseTimer()
+        setVisibility(false)
+      }
+    }
+    const handleReposition = () => updatePosition()
+
+    document.addEventListener('click', handleOutside)
+    document.addEventListener('keydown', handleEscape)
+    window.addEventListener('scroll', handleReposition, true)
+    window.addEventListener('resize', handleReposition)
+    return () => {
+      document.removeEventListener('click', handleOutside)
+      document.removeEventListener('keydown', handleEscape)
+      window.removeEventListener('scroll', handleReposition, true)
+      window.removeEventListener('resize', handleReposition)
+    }
+  }, [clearCloseTimer, isOpen, setVisibility, updatePosition])
+
+  const sizeClass = size === 'sm' ? ' is-sm' : size === 'xs' ? ' is-xs' : ''
+
+  const avatarVisual = showImage ? (
+    <img
+      src={review.avatarUrl}
+      alt={review.reviewerName}
+      className="review-author-avatar-img"
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailedAvatarUrl(review.avatarUrl)}
+    />
+  ) : (
+    <span className="review-author-avatar-initials" aria-hidden="true">
+      {initials}
+    </span>
+  )
+
+  if (!hasProfiles) {
+    return (
+      <div
+        className={`review-author-avatar${sizeClass}${className ? ` ${className}` : ''}`}
+        aria-hidden="true"
+      >
+        {avatarVisual}
+      </div>
+    )
+  }
+
+  const popoverNode =
+    isOpen && coords && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            className={`review-avatar-popover is-portal is-open${coords.placeBelow ? ' is-below' : ''}`}
+            role="region"
+            aria-label={`${review.reviewerName}'s tagged profiles`}
+            style={{
+              left: `${coords.left}px`,
+              top: coords.top !== undefined ? `${coords.top}px` : 'auto',
+              bottom: coords.bottom !== undefined ? `${coords.bottom}px` : 'auto',
+              minWidth: `${Math.min(248, coords.width)}px`,
+              maxWidth: `${coords.width}px`,
+            }}
+            onMouseEnter={clearCloseTimer}
+            onMouseLeave={scheduleClose}
+          >
+            <div className="review-popover-head">
+              <span className="review-popover-title">
+                Tagged {profiles.length === 1 ? 'Profile' : 'Profiles'}
+              </span>
+              <span className="review-popover-sub">{review.reviewerName}</span>
+            </div>
+
+            <div className="review-popover-links">
+              {profiles.map((profile, idx) => (
+                <a
+                  key={`${review.id}-pop-${idx}`}
+                  href={profile.url}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow ugc"
+                  className={`review-popover-link platform-${profile.platform || 'website'}`}
+                  title={profile.url}
+                >
+                  <PlatformIcon platform={profile.platform} />
+                  <span className="review-popover-link-meta">
+                    <strong className="review-popover-platform">
+                      {profile.label || 'Profile'}
+                    </strong>
+                    <span className="review-popover-handle">
+                      {profile.handle || profile.display || profile.url}
+                    </span>
+                  </span>
+                  <span className="review-popover-arrow" aria-hidden="true">
+                    ↗
+                  </span>
+                </a>
+              ))}
+            </div>
+          </div>,
+          document.body
+        )
+      : null
+
+  return (
+    <div
+      className={`review-avatar-popover-wrap${isOpen ? ' is-open' : ''}`}
+      onMouseEnter={openPopover}
+      onMouseLeave={scheduleClose}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`review-author-avatar${sizeClass} review-author-avatar-interactive${className ? ` ${className}` : ''}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          clearCloseTimer()
+          if (isOpen) {
+            setVisibility(false)
+          } else {
+            updatePosition()
+            setVisibility(true)
+          }
+        }}
+        onFocus={openPopover}
+        onBlur={(e) => {
+          if (popoverRef.current?.contains(e.relatedTarget)) return
+          scheduleClose()
+        }}
+        aria-expanded={isOpen}
+        aria-haspopup="true"
+        aria-label={`View ${review.reviewerName}'s tagged ${profiles.length === 1 ? 'profile' : 'profiles'}`}
+        title={`Hover or tap to view ${review.reviewerName}'s tagged ${profiles.length === 1 ? 'profile' : 'profiles'}`}
+      >
+        {avatarVisual}
+        <span className="review-avatar-link-badge" aria-hidden="true">
+          <svg viewBox="0 0 16 16" fill="none">
+            <path
+              d="M6.7 9.3L9.3 6.7M5.5 7.5L4.4 8.6C3.5 9.5 3.5 10.9 4.4 11.8C5.3 12.7 6.7 12.7 7.6 11.8L8.7 10.7M10.5 8.5L11.6 7.4C12.5 6.5 12.5 5.1 11.6 4.2C10.7 3.3 9.3 3.3 8.4 4.2L7.3 5.3"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
+      </button>
+      {popoverNode}
+    </div>
+  )
+}

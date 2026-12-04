@@ -20,6 +20,9 @@ export function ProjectsGrid({
   onToggleProjectReviews,
   onViewProjectReviews,
   onReviewProject,
+  onEditReview,
+  onDeleteReview,
+  deletingReviewId = null,
   experiencesByProject = {},
   onSelectExperience,
 }) {
@@ -177,6 +180,9 @@ export function ProjectsGrid({
                 onViewProjectReviews={onViewProjectReviews}
                 onReviewProject={onReviewProject}
                 onShareProject={setShareModalProject}
+                onEditReview={onEditReview}
+                onDeleteReview={onDeleteReview}
+                deletingReviewId={deletingReviewId}
               />
             )}
           </article>

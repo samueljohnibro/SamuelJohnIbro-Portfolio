@@ -1102,6 +1102,9 @@ export function PortfolioPage({
                 onToggleProjectReviews: handleToggleProjectReviews,
                 onViewProjectReviews: handleViewProjectReviews,
                 onReviewProject: handleOpenProjectReview,
+                onEditReview: handleEditReview,
+                onDeleteReview: handleDeleteReview,
+                deletingReviewId,
                 experiencesByProject,
                 onSelectExperience: handleSelectExperience,
               }
