@@ -10,6 +10,8 @@ import {
   VALID_CREDENTIAL_TYPES,
 } from '../src/data/credentialsMeta.js'
 import {
+  base64UrlDecode,
+  base64UrlEncode,
   cleanMultiline,
   cleanSingleLine,
   cleanStringList,
@@ -18,18 +20,204 @@ import {
   slugify,
 } from './shared.js'
 
-export function resolveAiProviderConfig(env) {
-  const explicit = String(env?.AI_PROVIDER || '').trim().toLowerCase()
-  const geminiKey = env?.GEMINI_API_KEY?.trim() || ''
-  const openaiKey = env?.OPENAI_API_KEY?.trim() || ''
+const AI_VAULT_CONFIG_KEY = 'ai_provider_vault_v1'
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+
+function maskApiKey(rawKey = '') {
+  const s = String(rawKey || '').trim()
+  if (!s) return ''
+  if (s.length <= 10) return '••••••••'
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`
+}
+
+async function getAiVaultKeyMaterial(env) {
+  let rootSecret =
+    typeof env?.SESSION_SECRET === 'string' && env.SESSION_SECRET.trim().length >= 16
+      ? env.SESSION_SECRET.trim()
+      : ''
+
+  if (!rootSecret && env?.DB) {
+    const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+      .bind('session_secret')
+      .first()
+      .catch(() => null)
+    if (row?.value) {
+      rootSecret = row.value
+    } else {
+      const bytes = new Uint8Array(32)
+      crypto.getRandomValues(bytes)
+      rootSecret = base64UrlEncode(bytes)
+      await env.DB.prepare(
+        'INSERT OR IGNORE INTO internal_config (key, value, updated_at) VALUES (?, ?, ?)'
+      )
+        .bind('session_secret', rootSecret, new Date().toISOString())
+        .run()
+        .catch(() => null)
+    }
+  }
+
+  if (!rootSecret) {
+    throw new Error('Server encryption secret is unavailable.')
+  }
+
+  const hash = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${rootSecret}|sji-ai-vault-v1`)
+  )
+  return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+}
+
+async function encryptSecretValue(plaintext, env) {
+  const clean = String(plaintext || '').trim()
+  if (!clean) return ''
+  const aesKey = await getAiVaultKeyMaterial(env)
+  const iv = new Uint8Array(12)
+  crypto.getRandomValues(iv)
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      aesKey,
+      new TextEncoder().encode(clean)
+    )
+  )
+  return `v1.${base64UrlEncode(iv)}.${base64UrlEncode(cipher)}`
+}
+
+async function decryptSecretValue(ciphertext, env) {
+  const raw = String(ciphertext || '').trim()
+  if (!raw || !raw.startsWith('v1.')) return ''
+  const parts = raw.split('.')
+  if (parts.length !== 3) return ''
+  try {
+    const aesKey = await getAiVaultKeyMaterial(env)
+    const iv = base64UrlDecode(parts[1])
+    const data = base64UrlDecode(parts[2])
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, data)
+    return new TextDecoder().decode(plain).trim()
+  } catch {
+    return ''
+  }
+}
+
+export async function readStoredAiVaultConfig(env) {
+  const envGemini = env?.GEMINI_API_KEY?.trim() || ''
+  const envOpenai = env?.OPENAI_API_KEY?.trim() || ''
+  const envPreferred = String(env?.AI_PROVIDER || '').trim().toLowerCase()
   const cfAi = env?.AI || null
+
+  let stored = {}
+  if (env?.DB) {
+    const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+      .bind(AI_VAULT_CONFIG_KEY)
+      .first()
+      .catch(() => null)
+    if (row?.value) {
+      stored = parseJsonObjectSafe(row.value, {})
+    }
+  }
+
+  const vaultGemini = stored.geminiKeyEnc ? await decryptSecretValue(stored.geminiKeyEnc, env) : ''
+  const vaultOpenai = stored.openaiKeyEnc ? await decryptSecretValue(stored.openaiKeyEnc, env) : ''
+
+  const geminiKey = vaultGemini || envGemini
+  const openaiKey = vaultOpenai || envOpenai
+  const geminiSource = vaultGemini ? 'admin_vault' : envGemini ? 'env_secret' : 'none'
+  const openaiSource = vaultOpenai ? 'admin_vault' : envOpenai ? 'env_secret' : 'none'
+  const geminiModel = cleanSingleLine(stored.geminiModel, 80) || env?.AI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+  const openaiModel = cleanSingleLine(stored.openaiModel, 80) || env?.AI_MODEL?.trim() || DEFAULT_OPENAI_MODEL
+  const preferredProvider = ['auto', 'gemini', 'openai', 'cloudflare'].includes(stored.preferredProvider)
+    ? stored.preferredProvider
+    : ['gemini', 'openai', 'cloudflare'].includes(envPreferred)
+      ? envPreferred
+      : 'auto'
+
+  return {
+    preferredProvider,
+    geminiKey,
+    geminiSource,
+    geminiModel,
+    openaiKey,
+    openaiSource,
+    openaiModel,
+    cfAi,
+    updatedAt: stored.updatedAt || '',
+  }
+}
+
+export async function saveStoredAiVaultConfig(
+  env,
+  {
+    preferredProvider,
+    geminiApiKey,
+    clearGeminiKey = false,
+    geminiModel,
+    openaiApiKey,
+    clearOpenaiKey = false,
+    openaiModel,
+  }
+) {
+  if (!env?.DB) throw new Error('Database is unavailable.')
+
+  const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+    .bind(AI_VAULT_CONFIG_KEY)
+    .first()
+    .catch(() => null)
+  const existing = row?.value ? parseJsonObjectSafe(row.value, {}) : {}
+
+  const next = {
+    preferredProvider: ['auto', 'gemini', 'openai', 'cloudflare'].includes(preferredProvider)
+      ? preferredProvider
+      : existing.preferredProvider || 'auto',
+    geminiKeyEnc: clearGeminiKey
+      ? ''
+      : typeof geminiApiKey === 'string' && geminiApiKey.trim()
+        ? await encryptSecretValue(geminiApiKey.trim(), env)
+        : existing.geminiKeyEnc || '',
+    geminiModel:
+      typeof geminiModel === 'string' && geminiModel.trim()
+        ? cleanSingleLine(geminiModel, 80)
+        : existing.geminiModel || DEFAULT_GEMINI_MODEL,
+    openaiKeyEnc: clearOpenaiKey
+      ? ''
+      : typeof openaiApiKey === 'string' && openaiApiKey.trim()
+        ? await encryptSecretValue(openaiApiKey.trim(), env)
+        : existing.openaiKeyEnc || '',
+    openaiModel:
+      typeof openaiModel === 'string' && openaiModel.trim()
+        ? cleanSingleLine(openaiModel, 80)
+        : existing.openaiModel || DEFAULT_OPENAI_MODEL,
+    updatedAt: new Date().toISOString(),
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO internal_config (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  )
+    .bind(AI_VAULT_CONFIG_KEY, JSON.stringify(next), next.updatedAt)
+    .run()
+
+  return getSanitizedAiStatusForAdmin(env)
+}
+
+export function resolveAiProviderConfig(env, vault = null) {
+  const explicit =
+    vault?.preferredProvider && vault.preferredProvider !== 'auto'
+      ? vault.preferredProvider
+      : String(env?.AI_PROVIDER || '').trim().toLowerCase()
+  const geminiKey = vault ? vault.geminiKey : env?.GEMINI_API_KEY?.trim() || ''
+  const openaiKey = vault ? vault.openaiKey : env?.OPENAI_API_KEY?.trim() || ''
+  const cfAi = vault ? vault.cfAi : env?.AI || null
+  const geminiModel = vault?.geminiModel || env?.AI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+  const openaiModel = vault?.openaiModel || env?.AI_MODEL?.trim() || DEFAULT_OPENAI_MODEL
 
   if ((explicit === 'gemini' || (!explicit && geminiKey)) && geminiKey) {
     return {
       configured: true,
       provider: 'gemini',
       apiKey: geminiKey,
-      model: env?.AI_MODEL?.trim() || 'gemini-2.5-flash',
+      model: geminiModel,
       supportsPdfAndVision: true,
     }
   }
@@ -38,7 +226,7 @@ export function resolveAiProviderConfig(env) {
       configured: true,
       provider: 'openai',
       apiKey: openaiKey,
-      model: env?.AI_MODEL?.trim() || 'gpt-4o-mini',
+      model: openaiModel,
       supportsPdfAndVision: true,
     }
   }
@@ -51,6 +239,25 @@ export function resolveAiProviderConfig(env) {
       supportsPdfAndVision: false,
     }
   }
+  // If preferred provider has no key, fall back cleanly to the other configured provider
+  if (geminiKey) {
+    return {
+      configured: true,
+      provider: 'gemini',
+      apiKey: geminiKey,
+      model: geminiModel,
+      supportsPdfAndVision: true,
+    }
+  }
+  if (openaiKey) {
+    return {
+      configured: true,
+      provider: 'openai',
+      apiKey: openaiKey,
+      model: openaiModel,
+      supportsPdfAndVision: true,
+    }
+  }
 
   return {
     configured: false,
@@ -58,6 +265,91 @@ export function resolveAiProviderConfig(env) {
     model: '',
     supportsPdfAndVision: false,
     requiredSecrets: ['GEMINI_API_KEY (recommended for PDF/OCR) or OPENAI_API_KEY'],
+  }
+}
+
+export async function getSanitizedAiStatusForAdmin(env) {
+  const vault = await readStoredAiVaultConfig(env)
+  const resolved = resolveAiProviderConfig(env, vault)
+  return {
+    configured: resolved.configured,
+    provider: resolved.provider,
+    model: resolved.model,
+    supportsPdfAndVision: resolved.supportsPdfAndVision,
+    preferredProvider: vault.preferredProvider,
+    geminiConfigured: Boolean(vault.geminiKey),
+    geminiMasked: maskApiKey(vault.geminiKey),
+    geminiSource: vault.geminiSource,
+    geminiModel: vault.geminiModel,
+    openaiConfigured: Boolean(vault.openaiKey),
+    openaiMasked: maskApiKey(vault.openaiKey),
+    openaiSource: vault.openaiSource,
+    openaiModel: vault.openaiModel,
+    updatedAt: vault.updatedAt,
+    requiredSecrets: resolved.requiredSecrets || [],
+  }
+}
+
+export async function testAiProviderConnection(env, target = '') {
+  const vault = await readStoredAiVaultConfig(env)
+  const pick = target || (vault.preferredProvider !== 'auto' ? vault.preferredProvider : '') || (vault.geminiKey ? 'gemini' : vault.openaiKey ? 'openai' : '')
+  const started = Date.now()
+
+  if (pick === 'gemini') {
+    if (!vault.geminiKey) {
+      return { ok: false, status: 400, provider: 'gemini', error: 'No Gemini API key is saved yet.' }
+    }
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(vault.geminiKey)}`
+    )
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        provider: 'gemini',
+        error: body?.error?.message || `Gemini returned HTTP ${res.status}`,
+      }
+    }
+    return {
+      ok: true,
+      provider: 'gemini',
+      model: vault.geminiModel,
+      latencyMs: Date.now() - started,
+      availableModels: Array.isArray(body.models) ? body.models.length : 0,
+    }
+  }
+
+  if (pick === 'openai') {
+    if (!vault.openaiKey) {
+      return { ok: false, status: 400, provider: 'openai', error: 'No OpenAI API key is saved yet.' }
+    }
+    const res = await fetch('https://api.openai.com/v1/models', {
+      headers: { Authorization: `Bearer ${vault.openaiKey}` },
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        provider: 'openai',
+        error: body?.error?.message || `OpenAI returned HTTP ${res.status}`,
+      }
+    }
+    return {
+      ok: true,
+      provider: 'openai',
+      model: vault.openaiModel,
+      latencyMs: Date.now() - started,
+      availableModels: Array.isArray(body.data) ? body.data.length : 0,
+    }
+  }
+
+  return {
+    ok: false,
+    status: 503,
+    provider: 'none',
+    error: 'No Gemini or OpenAI API key is configured yet.',
   }
 }
 
@@ -350,7 +642,8 @@ export async function generateCredentialAiProfiles(
     existingProfiles = {},
   }
 ) {
-  const config = resolveAiProviderConfig(env)
+  const vault = await readStoredAiVaultConfig(env)
+  const config = resolveAiProviderConfig(env, vault)
   if (!config.configured) {
     return {
       ok: false,
@@ -417,7 +710,8 @@ export async function generatePortfolioContentAssist(
   env,
   { contentType = 'service_description', context = {} }
 ) {
-  const config = resolveAiProviderConfig(env)
+  const vault = await readStoredAiVaultConfig(env)
+  const config = resolveAiProviderConfig(env, vault)
   if (!config.configured) {
     return {
       ok: false,

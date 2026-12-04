@@ -96,6 +96,17 @@ export function CredentialsAdminPanel({
   const [activeProfileTab, setActiveProfileTab] = useState('A')
   const [busy, setBusy] = useState(false)
 
+  // AI API key configuration UI state
+  const [aiPanelOpen, setAiPanelOpen] = useState(false)
+  const [showAiKeys, setShowAiKeys] = useState(false)
+  const [aiPreferredProvider, setAiPreferredProvider] = useState('auto')
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('')
+  const [geminiModelInput, setGeminiModelInput] = useState('gemini-2.5-flash')
+  const [openaiApiKeyInput, setOpenaiApiKeyInput] = useState('')
+  const [openaiModelInput, setOpenaiModelInput] = useState('gpt-4o-mini')
+  const [aiSaving, setAiSaving] = useState(false)
+  const [aiTesting, setAiTesting] = useState(false)
+
   // ZIP / Batch import state
   const [zipFile, setZipFile] = useState(null)
   const [zipPreview, setZipPreview] = useState(null)
@@ -112,7 +123,11 @@ export function CredentialsAdminPanel({
       setCredentials(data.credentials || [])
       setDuplicateDocs(data.duplicateDocuments || [])
       setBatches(data.batches || [])
-      setAiStatus(data.aiStatus || { configured: false })
+      const status = data.aiStatus || { configured: false }
+      setAiStatus(status)
+      setAiPreferredProvider(status.preferredProvider || 'auto')
+      if (status.geminiModel) setGeminiModelInput(status.geminiModel)
+      if (status.openaiModel) setOpenaiModelInput(status.openaiModel)
       setCounts(data.counts || {})
     } catch (err) {
       onNotify?.(err.message, 'error')
@@ -617,14 +632,286 @@ export function CredentialsAdminPanel({
         </div>
       )}
 
-      {/* AI Provider Status Banner */}
+      {/* AI Provider Integration & Quick API Key Setup */}
       <div
-        className={`admin-alert ${aiStatus.configured ? 'admin-alert-info' : 'admin-alert-warn'}`}
-        style={{ marginBottom: 16 }}
+        className="admin-item-card"
+        style={{
+          marginBottom: 16,
+          borderColor: aiStatus.configured ? 'rgba(200, 155, 60, 0.35)' : 'rgba(158, 42, 71, 0.45)',
+        }}
       >
-        {aiStatus.configured
-          ? `AI Extraction & 3-Profile Generator ready: ${aiStatus.provider} (${aiStatus.model}).`
-          : `AI provider not configured yet (${(aiStatus.requiredSecrets || ['GEMINI_API_KEY']).join(', ')}). PDF upload, text extraction, duplicate detection, and manual editing work now; add an API secret on Cloudflare to enable AI generation.`}
+        <div className="admin-item-head" style={{ marginBottom: aiStatus.configured && !aiPanelOpen ? 0 : 12 }}>
+          <div>
+            <strong>
+              AI Integration (OCR &amp; 3-Profile Generator)
+            </strong>
+            <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--muted)' }}>
+              {aiStatus.configured
+                ? `Active: ${aiStatus.provider.toUpperCase()} (${aiStatus.model}) — encrypted & stored server-side.`
+                : 'Not configured yet. Create a free/paid API key using either official link below and paste it here.'}
+            </p>
+          </div>
+          <div className="admin-item-actions">
+            {aiStatus.configured && (
+              <button
+                type="button"
+                className="admin-btn admin-btn-sm"
+                disabled={aiTesting}
+                onClick={async () => {
+                  setAiTesting(true)
+                  try {
+                    const r = await fetch('/api/admin/credentials/ai-test', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({}),
+                    })
+                    const d = await r.json().catch(() => ({}))
+                    if (!r.ok || !d.ok) throw new Error(d.error || 'Connection test failed.')
+                    onNotify?.(
+                      `${d.provider.toUpperCase()} verified cleanly (${d.latencyMs}ms, ${d.availableModels} models reachable).`,
+                      'success'
+                    )
+                  } catch (err) {
+                    onNotify?.(err.message, 'error')
+                  } finally {
+                    setAiTesting(false)
+                  }
+                }}
+              >
+                {aiTesting ? 'Testing...' : 'Test Connection'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              onClick={() => setAiPanelOpen((v) => !v)}
+            >
+              {!aiStatus.configured ? (aiPanelOpen ? 'Hide Key Form' : 'Configure Keys') : aiPanelOpen ? 'Hide Key Form' : 'Manage API Keys'}
+            </button>
+          </div>
+        </div>
+
+        {(!aiStatus.configured || aiPanelOpen) && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setAiSaving(true)
+              try {
+                const res = await fetch('/api/admin/credentials/ai-config', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    preferredProvider: aiPreferredProvider,
+                    geminiApiKey: geminiApiKeyInput.trim(),
+                    geminiModel: geminiModelInput.trim(),
+                    openaiApiKey: openaiApiKeyInput.trim(),
+                    openaiModel: openaiModelInput.trim(),
+                  }),
+                })
+                const d = await res.json().catch(() => ({}))
+                if (!res.ok) throw new Error(d.error || 'Failed to save AI configuration.')
+                setAiStatus(d.aiStatus || { configured: false })
+                setGeminiApiKeyInput('')
+                setOpenaiApiKeyInput('')
+                onNotify?.('AI API keys encrypted & saved server-side cleanly.', 'success')
+              } catch (err) {
+                onNotify?.(err.message, 'error')
+              } finally {
+                setAiSaving(false)
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <div className="admin-grid-2">
+              {/* Google Gemini Card */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'rgba(255,255,255,0.02)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <strong style={{ fontSize: '0.86rem' }}>
+                    Google Gemini {aiStatus.geminiConfigured ? '✓' : '(Recommended for PDF/OCR)'}
+                  </strong>
+                  <a
+                    href="https://aistudio.google.com/app/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="admin-btn admin-btn-sm admin-btn-gold"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    Get Gemini Key ↗
+                  </a>
+                </div>
+                <div className="admin-field">
+                  <label className="admin-field-label" htmlFor="ai-gemini-key">
+                    Gemini API Key {aiStatus.geminiConfigured ? `(Saved: ${aiStatus.geminiMasked})` : ''}
+                  </label>
+                  <input
+                    id="ai-gemini-key"
+                    type={showAiKeys ? 'text' : 'password'}
+                    autoComplete="off"
+                    className="admin-input"
+                    value={geminiApiKeyInput}
+                    onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                    placeholder={
+                      aiStatus.geminiConfigured
+                        ? `Saved (${aiStatus.geminiMasked}) — paste new key to replace`
+                        : 'Paste Gemini API key (AIza...)'
+                    }
+                  />
+                </div>
+                <div className="admin-field" style={{ marginTop: 8 }}>
+                  <label className="admin-field-label" htmlFor="ai-gemini-model">
+                    Gemini Model
+                  </label>
+                  <input
+                    id="ai-gemini-model"
+                    className="admin-input"
+                    value={geminiModelInput}
+                    onChange={(e) => setGeminiModelInput(e.target.value)}
+                    placeholder="gemini-2.5-flash"
+                  />
+                </div>
+                {aiStatus.geminiConfigured && aiStatus.geminiSource === 'admin_vault' && (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm admin-btn-danger"
+                    style={{ marginTop: 8 }}
+                    disabled={aiSaving}
+                    onClick={async () => {
+                      const res = await fetch('/api/admin/credentials/ai-config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ clearGeminiKey: true }),
+                      })
+                      const d = await res.json().catch(() => ({}))
+                      if (res.ok) {
+                        setAiStatus(d.aiStatus || { configured: false })
+                        onNotify?.('Removed saved Gemini API key.', 'info')
+                      }
+                    }}
+                  >
+                    Remove Gemini Key
+                  </button>
+                )}
+              </div>
+
+              {/* OpenAI Card */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'rgba(255,255,255,0.02)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <strong style={{ fontSize: '0.86rem' }}>
+                    OpenAI {aiStatus.openaiConfigured ? '✓' : '(Vision & Text)'}
+                  </strong>
+                  <a
+                    href="https://platform.openai.com/api-keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="admin-btn admin-btn-sm admin-btn-primary"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    Get OpenAI Key ↗
+                  </a>
+                </div>
+                <div className="admin-field">
+                  <label className="admin-field-label" htmlFor="ai-openai-key">
+                    OpenAI API Key {aiStatus.openaiConfigured ? `(Saved: ${aiStatus.openaiMasked})` : ''}
+                  </label>
+                  <input
+                    id="ai-openai-key"
+                    type={showAiKeys ? 'text' : 'password'}
+                    autoComplete="off"
+                    className="admin-input"
+                    value={openaiApiKeyInput}
+                    onChange={(e) => setOpenaiApiKeyInput(e.target.value)}
+                    placeholder={
+                      aiStatus.openaiConfigured
+                        ? `Saved (${aiStatus.openaiMasked}) — paste new key to replace`
+                        : 'Paste OpenAI API key (sk-...)'
+                    }
+                  />
+                </div>
+                <div className="admin-field" style={{ marginTop: 8 }}>
+                  <label className="admin-field-label" htmlFor="ai-openai-model">
+                    OpenAI Model
+                  </label>
+                  <input
+                    id="ai-openai-model"
+                    className="admin-input"
+                    value={openaiModelInput}
+                    onChange={(e) => setOpenaiModelInput(e.target.value)}
+                    placeholder="gpt-4o-mini"
+                  />
+                </div>
+                {aiStatus.openaiConfigured && aiStatus.openaiSource === 'admin_vault' && (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm admin-btn-danger"
+                    style={{ marginTop: 8 }}
+                    disabled={aiSaving}
+                    onClick={async () => {
+                      const res = await fetch('/api/admin/credentials/ai-config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ clearOpenaiKey: true }),
+                      })
+                      const d = await res.json().catch(() => ({}))
+                      if (res.ok) {
+                        setAiStatus(d.aiStatus || { configured: false })
+                        onNotify?.('Removed saved OpenAI API key.', 'info')
+                      }
+                    }}
+                  >
+                    Remove OpenAI Key
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: 'var(--muted)' }}>
+                  Preferred Provider:
+                  <select
+                    className="admin-select"
+                    style={{ width: 'auto', padding: '4px 8px' }}
+                    value={aiPreferredProvider}
+                    onChange={(e) => setAiPreferredProvider(e.target.value)}
+                  >
+                    <option value="auto">Auto (Prefer Gemini)</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI</option>
+                  </select>
+                </label>
+                <label className="admin-switch-row" style={{ fontSize: '0.78rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={showAiKeys}
+                    onChange={(e) => setShowAiKeys(e.target.checked)}
+                  />
+                  Show pasted keys
+                </label>
+              </div>
+              <button
+                type="submit"
+                className="admin-btn admin-btn-sm admin-btn-gold"
+                disabled={aiSaving}
+              >
+                {aiSaving ? 'Encrypting & Saving...' : 'Save AI Integration'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {importProgress && (

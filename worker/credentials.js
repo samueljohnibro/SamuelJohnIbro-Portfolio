@@ -16,7 +16,9 @@ import {
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
   generateCredentialAiProfiles,
-  resolveAiProviderConfig,
+  getSanitizedAiStatusForAdmin,
+  saveStoredAiVaultConfig,
+  testAiProviderConnection,
 } from './ai.js'
 import {
   recordAuditLog,
@@ -1012,7 +1014,47 @@ export async function handleAdminCredentialRoutes(
   if (path === '/api/admin/credentials/ai-status' && request.method === 'GET') {
     const denied = requirePermission(session, 'credentials:read')
     if (denied) return denied
-    return jsonResponse(resolveAiProviderConfig(env))
+    return jsonResponse(await getSanitizedAiStatusForAdmin(env))
+  }
+
+  if (path === '/api/admin/credentials/ai-config' && request.method === 'POST') {
+    const denied = requirePermission(session, 'users:manage')
+    if (denied) return denied
+
+    const parsed = await readJsonBody(request, 64 * 1024)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const body = parsed.data || {}
+
+    const aiStatus = await saveStoredAiVaultConfig(env, {
+      preferredProvider: body.preferredProvider,
+      geminiApiKey: body.geminiApiKey,
+      clearGeminiKey: Boolean(body.clearGeminiKey),
+      geminiModel: body.geminiModel,
+      openaiApiKey: body.openaiApiKey,
+      clearOpenaiKey: Boolean(body.clearOpenaiKey),
+      openaiModel: body.openaiModel,
+    })
+
+    await recordAuditLog(env.DB, {
+      session,
+      request,
+      action: 'ai.config_update',
+      entityType: 'system',
+      entityId: 'ai_provider_vault',
+      summary: `Updated encrypted AI provider settings (active: ${aiStatus.provider || 'none'})`,
+    })
+
+    return jsonResponse({ ok: true, aiStatus })
+  }
+
+  if (path === '/api/admin/credentials/ai-test' && request.method === 'POST') {
+    const denied = requirePermission(session, 'users:manage')
+    if (denied) return denied
+
+    const parsed = await readJsonBody(request, 16 * 1024)
+    const provider = parsed.ok ? cleanSingleLine(parsed.data?.provider, 30) : ''
+    const result = await testAiProviderConnection(env, provider)
+    return jsonResponse(result, result.ok ? 200 : result.status || 400)
   }
 
   // Smart normalize titles, issuers, categories & grounded metadata for existing credentials
@@ -1239,7 +1281,7 @@ export async function handleAdminCredentialRoutes(
         summary: parseJsonObjectSafe(b.summary_json),
         createdAt: b.created_at,
       })),
-      aiStatus: resolveAiProviderConfig(env),
+      aiStatus: await getSanitizedAiStatusForAdmin(env),
       counts: {
         total: credentials.filter((c) => !c.deletedAt).length,
         published: credentials.filter((c) => !c.deletedAt && c.publicationStatus === 'published').length,

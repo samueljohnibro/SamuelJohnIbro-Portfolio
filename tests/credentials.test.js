@@ -246,4 +246,62 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     )
     expect(sanitized.profileA.verificationUrl).toBe('')
   })
+
+  it('encrypts AI provider API keys at rest and never exposes raw keys in Admin API responses', async () => {
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    const fakeGemini = 'AIzaSyFakeTestKey1234567890wXyZ'
+    const fakeOpenai = 'sk-proj-FakeOpenAiTestKey9876543210abcd'
+
+    const saveRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/ai-config', {
+        method: 'POST',
+        cookie,
+        body: {
+          preferredProvider: 'gemini',
+          geminiApiKey: fakeGemini,
+          geminiModel: 'gemini-2.5-flash',
+          openaiApiKey: fakeOpenai,
+          openaiModel: 'gpt-4o-mini',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(saveRes.status).toBe(200)
+    const saveText = await saveRes.text()
+    expect(saveText).not.toContain(fakeGemini)
+    expect(saveText).not.toContain(fakeOpenai)
+
+    const saved = JSON.parse(saveText)
+    expect(saved.aiStatus.configured).toBe(true)
+    expect(saved.aiStatus.provider).toBe('gemini')
+    expect(saved.aiStatus.geminiConfigured).toBe(true)
+    expect(saved.aiStatus.geminiMasked).toBe('AIza••••wXyZ')
+    expect(saved.aiStatus.openaiConfigured).toBe(true)
+    expect(saved.aiStatus.openaiMasked).toBe('sk-p••••abcd')
+
+    // Verify D1 stored value is AES-GCM encrypted, not plaintext
+    const rawRow = await env.DB.prepare("SELECT value FROM internal_config WHERE key = 'ai_provider_vault_v1'").first()
+    expect(rawRow?.value).toBeTruthy()
+    expect(rawRow.value).not.toContain(fakeGemini)
+    expect(rawRow.value).not.toContain(fakeOpenai)
+
+    // Clear only Gemini key and confirm OpenAI becomes fallback
+    const clearRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/ai-config', {
+        method: 'POST',
+        cookie,
+        body: { clearGeminiKey: true },
+      }),
+      env,
+      ctx
+    )
+    expect(clearRes.status).toBe(200)
+    const cleared = await clearRes.json()
+    expect(cleared.aiStatus.geminiConfigured).toBe(false)
+    expect(cleared.aiStatus.openaiConfigured).toBe(true)
+    expect(cleared.aiStatus.provider).toBe('openai')
+  })
 })
