@@ -6539,6 +6539,49 @@ main {
   gap: 8px;
 }
 
+.review-profile-handle-box {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 163, 163, 0.22);
+  background: rgba(9, 9, 9, 0.88);
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.review-profile-handle-box:focus-within {
+  border-color: rgba(200, 155, 60, 0.68);
+  box-shadow: 0 0 0 3px rgba(200, 155, 60, 0.15);
+}
+
+.review-profile-url-prefix {
+  padding: 0 2px 0 12px;
+  color: rgba(200, 155, 60, 0.86);
+  font-size: 0.78rem;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.review-profile-handle-input,
+.review-profile-handle-input:focus {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-left: 4px;
+  min-width: 0;
+}
+
 .review-profile-remove {
   width: 36px;
   height: 36px;
@@ -6558,6 +6601,7 @@ main {
 .review-profile-preview-ok {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   color: #d6eedf;
   font-size: 0.72rem;
@@ -6568,9 +6612,9 @@ main {
 }
 
 .review-profile-platform-select {
-  height: 42px;
+  height: 44px;
   padding: 0 10px;
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px solid rgba(163, 163, 163, 0.22);
   background: rgba(18, 18, 18, 0.95);
   color: var(--text);
@@ -6579,12 +6623,28 @@ main {
   font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
-  max-width: 140px;
+  max-width: 145px;
 }
 
 .review-profile-platform-select:focus {
   outline: none;
   border-color: rgba(200, 155, 60, 0.6);
+}
+
+.review-profile-route-link {
+  display: inline-block;
+  margin-left: 6px;
+  color: rgba(246, 227, 179, 0.88);
+  font-size: 0.69rem;
+  text-decoration: underline;
+  text-decoration-color: rgba(200, 155, 60, 0.45);
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.review-profile-route-link:hover {
+  color: #ffffff;
+  text-decoration-color: rgba(200, 155, 60, 0.9);
 }
 
 .review-profile-url-hint {
@@ -6598,6 +6658,26 @@ main {
 .review-profile-preview-err {
   color: #ffb8c6;
   font-size: 0.72rem;
+}
+
+@media (max-width: 600px) {
+  .review-profile-input-row {
+    flex-wrap: wrap;
+  }
+
+  .review-profile-platform-select {
+    max-width: none;
+    flex: 1 1 130px;
+  }
+
+  .review-profile-handle-box {
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .review-profile-remove {
+    margin-left: auto;
+  }
 }
 
 /* ========================================================

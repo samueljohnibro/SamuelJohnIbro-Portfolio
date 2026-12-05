@@ -10,6 +10,9 @@ import {
   PROFILE_PLATFORM_PRESETS,
   REVIEW_RELATIONSHIPS,
   classifyProfileUrl,
+  extractEditableProfileInput,
+  getProfilePlatformPreset,
+  looksLikeFullOrDomainUrl,
   saveMyReviewSession,
 } from '../data/reviewsMeta.js'
 import { PlatformIcon } from './ProfilePlatformBadge.jsx'
@@ -18,10 +21,11 @@ import { StarSelector } from './StarRating.jsx'
 function createProfileDraft(preset = PROFILE_PLATFORM_PRESETS[0]) {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    platform: preset?.platform || 'linkedin',
+    platform: preset?.platform || 'instagram',
     url: '',
-    placeholder: preset?.placeholder || '@username, in/username or full URL',
-    hintLabel: preset?.label || 'LinkedIn',
+    urlPrefix: preset?.urlPrefix ?? 'instagram.com/',
+    placeholder: preset?.placeholder || 'username (e.g. samuel.john)',
+    hintLabel: preset?.label || 'Instagram',
   }
 }
 
@@ -76,6 +80,7 @@ export function ReviewModal({
   const closeButtonRef = useRef(null)
   const turnstileContainerRef = useRef(null)
   const turnstileWidgetIdRef = useRef(null)
+  const profileInputRefs = useRef({})
 
   const defaultTargetId = useMemo(() => {
     if (editingReview?.targetId) {
@@ -117,14 +122,13 @@ export function ReviewModal({
   const [profileInputs, setProfileInputs] = useState(() => {
     if (Array.isArray(editingReview?.profiles) && editingReview.profiles.length > 0) {
       return editingReview.profiles.map((p) => {
-        const preset =
-          PROFILE_PLATFORM_PRESETS.find(
-            (pre) => pre.platform === p.platform
-          ) || PROFILE_PLATFORM_PRESETS[0]
+        const mappedPlatform = p.platform === 'portfolio' ? 'website' : p.platform
+        const preset = getProfilePlatformPreset(mappedPlatform)
         return {
           key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          platform: p.platform || preset.platform,
-          url: p.url || '',
+          platform: preset.platform,
+          url: extractEditableProfileInput(p),
+          urlPrefix: preset.urlPrefix,
           placeholder: preset.placeholder,
           hintLabel: p.label || preset.label,
         }
@@ -266,14 +270,17 @@ export function ReviewModal({
   }
 
   const addProfileRow = (preset) => {
+    let targetKey = ''
     setProfileInputs((prev) => {
-      const emptyIndex = prev.findIndex((row) => !row.url.trim())
-      if (emptyIndex !== -1) {
-        return prev.map((row, idx) =>
-          idx === emptyIndex
+      const emptyRow = prev.find((row) => !row.url.trim())
+      if (emptyRow) {
+        targetKey = emptyRow.key
+        return prev.map((row) =>
+          row.key === emptyRow.key
             ? {
                 ...row,
                 platform: preset.platform,
+                urlPrefix: preset?.urlPrefix ?? row.urlPrefix,
                 placeholder: preset?.placeholder || row.placeholder,
                 hintLabel: preset?.label || row.hintLabel,
               }
@@ -281,23 +288,28 @@ export function ReviewModal({
         )
       }
       if (prev.length >= MAX_PROFILES_PER_REVIEW) return prev
-      return [...prev, createProfileDraft(preset)]
+      const nextDraft = createProfileDraft(preset)
+      targetKey = nextDraft.key
+      return [...prev, nextDraft]
     })
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        if (targetKey && profileInputRefs.current[targetKey]) {
+          profileInputRefs.current[targetKey].focus()
+        }
+      })
+    }
   }
 
   const updateProfilePlatform = (key, nextPlatform) => {
-    const preset =
-      PROFILE_PLATFORM_PRESETS.find((p) => p.platform === nextPlatform) || {
-        platform: nextPlatform,
-        label: nextPlatform === 'website' ? 'Website' : nextPlatform,
-        placeholder: '@username or full URL',
-      }
+    const preset = getProfilePlatformPreset(nextPlatform)
     setProfileInputs((prev) =>
       prev.map((row) =>
         row.key === key
           ? {
               ...row,
               platform: preset.platform,
+              urlPrefix: preset.urlPrefix,
               placeholder: preset.placeholder,
               hintLabel: preset.label,
             }
@@ -307,8 +319,32 @@ export function ReviewModal({
   }
 
   const updateProfileRow = (key, nextUrl) => {
+    let detectedPreset = null
+    if (looksLikeFullOrDomainUrl(nextUrl)) {
+      const classified = classifyProfileUrl(nextUrl)
+      if (
+        classified &&
+        classified.platform !== 'website' &&
+        classified.platform !== 'portfolio'
+      ) {
+        detectedPreset = getProfilePlatformPreset(classified.platform)
+      }
+    }
     setProfileInputs((prev) =>
-      prev.map((row) => (row.key === key ? { ...row, url: nextUrl } : row))
+      prev.map((row) => {
+        if (row.key !== key) return row
+        if (detectedPreset) {
+          return {
+            ...row,
+            url: nextUrl,
+            platform: detectedPreset.platform,
+            urlPrefix: detectedPreset.urlPrefix,
+            placeholder: detectedPreset.placeholder,
+            hintLabel: detectedPreset.label,
+          }
+        }
+        return { ...row, url: nextUrl }
+      })
     )
   }
 
@@ -879,31 +915,38 @@ export function ReviewModal({
                     {MAX_PROFILES_PER_REVIEW})
                   </span>
                   <span className="review-field-hint-inline">
-                    Enter your username (e.g. @samuel) or full URL so visitors can see who you are
+                    Pick a platform and enter just your username — we build the exact link automatically (full URLs work too).
                   </span>
                 </div>
 
                 <div className="review-profile-presets">
-                  {PROFILE_PLATFORM_PRESETS.map((preset) => (
-                    <button
-                      key={preset.platform}
-                      type="button"
-                      className="review-preset-btn"
-                      disabled={
-                        submitting ||
-                        profileInputs.length >= MAX_PROFILES_PER_REVIEW
-                      }
-                      onClick={() => addProfileRow(preset)}
-                    >
-                      <PlatformIcon platform={preset.platform} />
-                      <span>+ {preset.label}</span>
-                    </button>
-                  ))}
+                  {PROFILE_PLATFORM_PRESETS.filter((preset) => preset.quick).map(
+                    (preset) => (
+                      <button
+                        key={preset.platform}
+                        type="button"
+                        className="review-preset-btn"
+                        disabled={
+                          submitting ||
+                          (profileInputs.length >= MAX_PROFILES_PER_REVIEW &&
+                            profileInputs.every((row) => row.url.trim()))
+                        }
+                        onClick={() => addProfileRow(preset)}
+                      >
+                        <PlatformIcon platform={preset.platform} />
+                        <span>+ {preset.label}</span>
+                      </button>
+                    )
+                  )}
                 </div>
 
                 <div className="review-profile-inputs">
                   {profileInputs.map((row, idx) => {
                     const trimmed = row.url.trim()
+                    const activePreset = getProfilePlatformPreset(row.platform)
+                    const showPrefix =
+                      Boolean(activePreset.urlPrefix) &&
+                      !looksLikeFullOrDomainUrl(row.url)
                     const parsed = trimmed
                       ? classifyProfileUrl(trimmed, row.hintLabel, row.platform)
                       : null
@@ -912,7 +955,7 @@ export function ReviewModal({
                         <div className="review-profile-input-row">
                           <select
                             className="review-profile-platform-select"
-                            value={row.platform || 'linkedin'}
+                            value={activePreset.platform}
                             onChange={(e) =>
                               updateProfilePlatform(row.key, e.target.value)
                             }
@@ -924,20 +967,38 @@ export function ReviewModal({
                                 {p.label}
                               </option>
                             ))}
-                            <option value="website">Custom Website</option>
                           </select>
 
-                          <input
-                            type="text"
-                            className="review-input"
-                            value={row.url}
-                            onChange={(e) =>
-                              updateProfileRow(row.key, e.target.value)
-                            }
-                            disabled={submitting}
-                            aria-label={`Profile link or username ${idx + 1}`}
-                            placeholder={row.placeholder}
-                          />
+                          <div className="review-profile-handle-box">
+                            {showPrefix && (
+                              <span
+                                className="review-profile-url-prefix"
+                                aria-hidden="true"
+                              >
+                                {activePreset.urlPrefix}
+                              </span>
+                            )}
+                            <input
+                              ref={(el) => {
+                                if (el) {
+                                  profileInputRefs.current[row.key] = el
+                                } else {
+                                  delete profileInputRefs.current[row.key]
+                                }
+                              }}
+                              type="text"
+                              className="review-input review-profile-handle-input"
+                              value={row.url}
+                              onChange={(e) =>
+                                updateProfileRow(row.key, e.target.value)
+                              }
+                              disabled={submitting}
+                              aria-label={`Profile link or username ${idx + 1}`}
+                              placeholder={
+                                row.placeholder || activePreset.placeholder
+                              }
+                            />
+                          </div>
                           {(profileInputs.length > 1 || trimmed) && (
                             <button
                               type="button"
@@ -955,17 +1016,23 @@ export function ReviewModal({
                           <div className="review-profile-preview-ok">
                             <PlatformIcon platform={parsed.platform} />
                             <span>
-                              Tagged as <strong>{parsed.display}</strong>
-                              <span className="review-profile-url-hint">
-                                ({parsed.url})
-                              </span>
+                              Route: <strong>{parsed.display}</strong>
+                              <a
+                                href={parsed.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="review-profile-route-link"
+                              >
+                                {parsed.url.replace(/^https?:\/\//, '')} ↗
+                              </a>
                             </span>
                           </div>
                         )}
 
                         {trimmed && !parsed && (
                           <div className="review-profile-preview-err">
-                            Enter a username (e.g. @{row.hintLabel?.toLowerCase() || 'username'}) or full profile URL
+                            Enter your {activePreset.label} username (e.g.{' '}
+                            {activePreset.example || 'samuel.john'}) or paste the full profile URL.
                           </div>
                         )}
                       </div>

@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import worker from '../worker/index.js'
-import { isPlaceholderOrMissingAvatar } from '../src/data/reviewsMeta.js'
+import {
+  classifyProfileUrl,
+  extractEditableProfileInput,
+  isPlaceholderOrMissingAvatar,
+  looksLikeFullOrDomainUrl,
+  normalizeProfileLinks,
+} from '../src/data/reviewsMeta.js'
 import {
   isLikelyGitHubIdenticonPng,
   resolveReviewerAvatar,
@@ -553,5 +559,243 @@ describe('5-Minute Review Ownership, Locking & Admin Override', () => {
     expect(deleteData.ok).toBe(true)
     expect(deleteData.deletedId).toBe(createdId)
     expect(deleteData.reviews).toHaveLength(0)
+  })
+})
+
+describe('Username-First Profile Routing & Normalization', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('routes bare usernames (including dots) to exact platform URLs across supported social networks', () => {
+    expect(classifyProfileUrl('samuel.john', '', 'instagram')).toEqual({
+      url: 'https://www.instagram.com/samuel.john/',
+      platform: 'instagram',
+      label: 'Instagram',
+      handle: '@samuel.john',
+      display: 'Instagram · @samuel.john',
+    })
+    expect(classifyProfileUrl('@samuel.john', '', 'instagram')?.url).toBe(
+      'https://www.instagram.com/samuel.john/'
+    )
+    expect(classifyProfileUrl('samuel.john/', '', 'instagram')?.url).toBe(
+      'https://www.instagram.com/samuel.john/'
+    )
+    expect(looksLikeFullOrDomainUrl('samuel.john/')).toBe(false)
+    expect(classifyProfileUrl('https://instagram.com/@samuel.john')).toMatchObject({
+      url: 'https://www.instagram.com/samuel.john/',
+      platform: 'instagram',
+      handle: '@samuel.john',
+    })
+
+    expect(classifyProfileUrl('samuel-john-ibro', '', 'linkedin')).toMatchObject({
+      url: 'https://www.linkedin.com/in/samuel-john-ibro',
+      platform: 'linkedin',
+      handle: '/in/samuel-john-ibro',
+    })
+    expect(classifyProfileUrl('in/samuel-john-ibro', '', 'linkedin')?.url).toBe(
+      'https://www.linkedin.com/in/samuel-john-ibro'
+    )
+    expect(classifyProfileUrl('company/chomkatech', '', 'linkedin')).toMatchObject({
+      url: 'https://www.linkedin.com/company/chomkatech',
+      platform: 'linkedin',
+      handle: '/company/chomkatech',
+    })
+
+    expect(classifyProfileUrl('john.doe', '', 'tiktok')?.url).toBe(
+      'https://www.tiktok.com/@john.doe'
+    )
+    expect(classifyProfileUrl('john.doe.99', '', 'facebook')?.url).toBe(
+      'https://www.facebook.com/john.doe.99'
+    )
+    expect(classifyProfileUrl('john.doe', '', 'threads')?.url).toBe(
+      'https://www.threads.net/@john.doe'
+    )
+    expect(classifyProfileUrl('chomkatech', '', 'youtube')).toMatchObject({
+      url: 'https://www.youtube.com/@chomkatech',
+      platform: 'youtube',
+      handle: '@chomkatech',
+    })
+    expect(classifyProfileUrl('channel/UC12345', '', 'youtube')).toMatchObject({
+      url: 'https://www.youtube.com/channel/UC12345',
+      platform: 'youtube',
+      handle: 'channel/UC12345',
+    })
+
+    expect(classifyProfileUrl('jack', '', 'x')?.url).toBe('https://x.com/jack')
+    expect(classifyProfileUrl('octocat', '', 'github')?.url).toBe(
+      'https://github.com/octocat'
+    )
+    expect(classifyProfileUrl('samuel_dev', '', 'telegram')?.url).toBe(
+      'https://t.me/samuel_dev'
+    )
+    expect(classifyProfileUrl('john.s', '', 'snapchat')).toMatchObject({
+      url: 'https://www.snapchat.com/add/john.s',
+      platform: 'snapchat',
+      handle: '@john.s',
+    })
+    expect(classifyProfileUrl('alice', '', 'bluesky')?.url).toBe(
+      'https://bsky.app/profile/alice.bsky.social'
+    )
+    expect(classifyProfileUrl('alice.dev', '', 'bluesky')?.url).toBe(
+      'https://bsky.app/profile/alice.dev'
+    )
+    expect(classifyProfileUrl('spez', '', 'reddit')?.url).toBe(
+      'https://www.reddit.com/u/spez'
+    )
+    expect(classifyProfileUrl('u/spez', '', 'reddit')?.url).toBe(
+      'https://www.reddit.com/u/spez'
+    )
+    expect(classifyProfileUrl('samuel', '', 'medium')?.url).toBe(
+      'https://medium.com/@samuel'
+    )
+    expect(classifyProfileUrl('samuel', '', 'substack')).toMatchObject({
+      url: 'https://substack.com/@samuel',
+      platform: 'substack',
+      handle: '@samuel',
+    })
+    expect(classifyProfileUrl('samuel', '', 'dribbble')).toMatchObject({
+      url: 'https://dribbble.com/samuel',
+      platform: 'dribbble',
+      handle: '@samuel',
+    })
+    expect(classifyProfileUrl('samuel', '', 'behance')).toMatchObject({
+      url: 'https://www.behance.net/samuel',
+      platform: 'behance',
+      handle: '@samuel',
+    })
+    expect(classifyProfileUrl('samueljohnibro.dev', '', 'website')).toMatchObject({
+      url: 'https://samueljohnibro.dev/',
+      platform: 'website',
+    })
+    expect(classifyProfileUrl('justahandle', '', 'website')).toBeNull()
+  })
+
+  it('supports shorthand prefixes, rejects unsafe schemes/inputs, and detects pasted cross-platform URLs', () => {
+    expect(classifyProfileUrl('ig:samuel.john')).toMatchObject({
+      url: 'https://www.instagram.com/samuel.john/',
+      platform: 'instagram',
+    })
+    expect(classifyProfileUrl('gh:octocat')).toMatchObject({
+      url: 'https://github.com/octocat',
+      platform: 'github',
+    })
+    expect(classifyProfileUrl('tt:john.doe')).toMatchObject({
+      url: 'https://www.tiktok.com/@john.doe',
+      platform: 'tiktok',
+    })
+
+    expect(classifyProfileUrl('javascript:alert(1)')).toBeNull()
+    expect(classifyProfileUrl('data:text/html,hi')).toBeNull()
+    expect(classifyProfileUrl('bad..user', '', 'instagram')).toBeNull()
+    expect(classifyProfileUrl('bad user', '', 'instagram')).toBeNull()
+
+    // Pasting another platform's schemeless or full URL when dropdown says instagram still resolves correctly
+    expect(classifyProfileUrl('github.com/octocat', '', 'instagram')).toMatchObject({
+      url: 'https://github.com/octocat',
+      platform: 'github',
+    })
+    expect(classifyProfileUrl('https://x.com/jack', '', 'instagram')).toMatchObject({
+      url: 'https://x.com/jack',
+      platform: 'x',
+    })
+  })
+
+  it('round-trips editable usernames cleanly and deduplicates www / trailing slashes', () => {
+    expect(
+      extractEditableProfileInput({
+        platform: 'instagram',
+        url: 'https://www.instagram.com/samuel.john/',
+      })
+    ).toBe('samuel.john')
+    expect(
+      extractEditableProfileInput({
+        platform: 'linkedin',
+        url: 'https://www.linkedin.com/in/jane-doe',
+      })
+    ).toBe('jane-doe')
+    expect(
+      extractEditableProfileInput({
+        platform: 'linkedin',
+        url: 'https://www.linkedin.com/company/acme',
+      })
+    ).toBe('company/acme')
+    expect(
+      extractEditableProfileInput({
+        platform: 'youtube',
+        url: 'https://www.youtube.com/channel/UC123',
+      })
+    ).toBe('channel/UC123')
+    expect(
+      extractEditableProfileInput({
+        platform: 'snapchat',
+        url: 'https://www.snapchat.com/add/john.s',
+      })
+    ).toBe('john.s')
+    expect(
+      extractEditableProfileInput({
+        platform: 'website',
+        url: 'https://samueljohnibro.dev/',
+      })
+    ).toBe('https://samueljohnibro.dev/')
+
+    const { profiles, invalidUrls } = normalizeProfileLinks([
+      { platform: 'instagram', username: 'samuel.john' },
+      { platform: 'instagram', url: 'https://instagram.com/samuel.john' },
+      { platform: 'instagram', url: 'https://www.instagram.com/samuel.john/' },
+    ])
+    expect(invalidUrls).toHaveLength(0)
+    expect(profiles).toHaveLength(1)
+    expect(profiles[0].url).toBe('https://www.instagram.com/samuel.john/')
+  })
+
+  it('accepts username-only profile entries on POST /api/reviews and stores canonical routes', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-05T07:00:00Z'))
+    const { env } = createTestEnv()
+
+    const initRes = await worker.fetch(
+      new Request(`${ORIGIN}/api/reviews`, {
+        method: 'GET',
+        headers: { 'CF-Connecting-IP': '198.51.100.77' },
+      }),
+      env,
+      ctx
+    )
+    const { challengeToken } = await initRes.json()
+    vi.advanceTimersByTime(3000)
+
+    const postRes = await worker.fetch(
+      new Request(`${ORIGIN}/api/reviews`, {
+        method: 'POST',
+        headers: {
+          Origin: ORIGIN,
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '198.51.100.77',
+        },
+        body: JSON.stringify({
+          targetType: 'overall',
+          targetId: 'overall',
+          rating: 5,
+          reviewerName: 'Ngozi Okafor',
+          comment: 'Seamless collaboration and crisp engineering quality.',
+          profiles: [{ platform: 'instagram', username: 'samuel.john' }],
+          photo: makeUploadedJpegDataUrl(),
+          challengeToken,
+        }),
+      }),
+      env,
+      ctx
+    )
+    const data = await postRes.json()
+    expect(postRes.status, JSON.stringify(data)).toBe(201)
+    expect(data.review.profiles).toHaveLength(1)
+    expect(data.review.profiles[0]).toEqual({
+      url: 'https://www.instagram.com/samuel.john/',
+      platform: 'instagram',
+      label: 'Instagram',
+      handle: '@samuel.john',
+      display: 'Instagram · @samuel.john',
+    })
   })
 })

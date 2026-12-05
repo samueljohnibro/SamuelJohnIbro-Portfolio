@@ -124,6 +124,92 @@ export function PlatformIcon({ platform = 'website' }) {
           />
         </svg>
       )
+    case 'snapchat':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+            d="M12 3.5C8.9 3.5 7 5.7 7 8.8V11.2L5.2 12.1C4.7 12.3 4.8 13.1 5.4 13.2L6.9 13.6C6.4 15.1 5 16.4 3.5 17C4.8 18.2 6.8 18.6 8.3 18.5C9.2 19.6 10.5 20.5 12 20.5C13.5 20.5 14.8 19.6 15.7 18.5C17.2 18.6 19.2 18.2 20.5 17C19 16.4 17.6 15.1 17.1 13.6L18.6 13.2C19.2 13.1 19.3 12.3 18.8 12.1L17 11.2V8.8C17 5.7 15.1 3.5 12 3.5Z"
+          />
+        </svg>
+      )
+    case 'medium':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <circle cx="7.2" cy="12" r="4.2" fill="currentColor" />
+          <ellipse cx="14.8" cy="12" rx="2.3" ry="4" fill="currentColor" />
+          <ellipse cx="19.3" cy="12" rx="1" ry="3.5" fill="currentColor" />
+        </svg>
+      )
+    case 'pinterest':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <path
+            fill="currentColor"
+            d="M12 2.5C6.75 2.5 2.5 6.75 2.5 12C2.5 16.03 5.01 19.47 8.55 20.85C8.47 20.1 8.4 18.95 8.58 18.14L9.73 13.27C9.73 13.27 9.44 12.69 9.44 11.83C9.44 10.48 10.22 9.47 11.2 9.47C12.03 9.47 12.43 10.09 12.43 10.84C12.43 11.67 11.9 12.92 11.63 14.07C11.4 15.04 12.12 15.83 13.07 15.83C14.8 15.83 16.13 14.01 16.13 11.38C16.13 9.05 14.46 7.42 12.07 7.42C9.3 7.42 7.68 9.5 7.68 11.64C7.68 12.48 8 13.38 8.41 13.87C8.49 13.97 8.5 14.06 8.48 14.16L8.21 15.27C8.17 15.44 8.07 15.48 7.89 15.4C6.69 14.84 5.94 13.08 5.94 11.66C5.94 8.62 8.15 5.83 12.31 5.83C15.66 5.83 18.26 8.21 18.26 11.4C18.26 14.72 16.17 17.39 13.26 17.39C12.28 17.39 11.37 16.88 11.05 16.29L10.45 18.58C10.23 19.42 9.64 20.47 9.25 21.1C10.12 21.36 11.04 21.5 12 21.5C17.25 21.5 21.5 17.25 21.5 12C21.5 6.75 17.25 2.5 12 2.5Z"
+          />
+        </svg>
+      )
+    case 'devto':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <rect
+            x="3"
+            y="5.5"
+            width="18"
+            height="13"
+            rx="2.4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+          />
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M6.4 9.5H7.7C8.6 9.5 9.2 10.1 9.2 12C9.2 13.9 8.6 14.5 7.7 14.5H6.4V9.5ZM11.3 9.5H13.6M11.3 12H13.1M11.3 14.5H13.6M11.3 9.5V14.5M15.4 9.5L16.7 14.5L18 9.5"
+          />
+        </svg>
+      )
+    case 'dribbble':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <circle cx="12" cy="12" r="8.8" fill="none" stroke="currentColor" strokeWidth="1.75" />
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            d="M8.8 3.9C11.4 7.3 13.4 11.2 14.8 19.9M3.5 10.8C9.2 10.9 14.4 9.6 18.3 6.2M5.5 17.8C9 14.1 13.7 12.6 20.6 13.6"
+          />
+        </svg>
+      )
+    case 'behance':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M4 8H8.2C9.4 8 10.2 8.7 10.2 9.8C10.2 10.8 9.5 11.4 8.5 11.6C9.7 11.8 10.6 12.5 10.6 13.8C10.6 15.1 9.6 16 8.2 16H4V8ZM4 11.7H8.2M14.2 8.5H18.4M13.5 13.3C13.5 11.6 14.7 10.4 16.4 10.4C18.1 10.4 19.3 11.6 19.3 13.3H13.5ZM13.5 13.3C13.5 15 14.7 16 16.6 16C17.6 16 18.5 15.6 19 14.9"
+          />
+        </svg>
+      )
+    case 'substack':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">
+          <path
+            fill="currentColor"
+            d="M5 4H19V6.2H5V4ZM5 8H19V10.2H5V8ZM5 12H19V20L12 16.2L5 20V12Z"
+          />
+        </svg>
+      )
     case 'portfolio':
       return (
         <svg viewBox="0 0 24 24" aria-hidden="true" className="review-platform-icon">

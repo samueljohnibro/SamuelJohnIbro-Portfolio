@@ -2485,7 +2485,7 @@ async function handleApi(request, env, url, ctx) {
 
     const rawProfiles = Array.isArray(body?.profiles) ? body.profiles : []
     const nonEmptyProfileInputs = rawProfiles.filter((entry) => {
-      const u = typeof entry === 'string' ? entry : entry?.url
+      const u = typeof entry === 'string' ? entry : entry?.url || entry?.username
       return typeof u === 'string' && u.trim().length > 0
     })
     if (nonEmptyProfileInputs.length > MAX_PROFILES_PER_REVIEW) {
@@ -2500,7 +2500,7 @@ async function handleApi(request, env, url, ctx) {
       return jsonResponse(
         {
           error:
-            'One or more profile URLs look invalid. Use real public URLs like https://linkedin.com/in/username or https://github.com/username.',
+            'One or more tagged usernames or profile links look invalid. Pick a platform and enter a username (e.g. samuel.john) or full public profile URL.',
         },
         400
       )
@@ -2755,7 +2755,7 @@ async function handleApi(request, env, url, ctx) {
 
     const rawProfiles = Array.isArray(body?.profiles) ? body.profiles : []
     const nonEmptyProfileInputs = rawProfiles.filter((entry) => {
-      const u = typeof entry === 'string' ? entry : entry?.url
+      const u = typeof entry === 'string' ? entry : entry?.url || entry?.username
       return typeof u === 'string' && u.trim().length > 0
     })
     if (nonEmptyProfileInputs.length > MAX_PROFILES_PER_REVIEW) {
@@ -2770,7 +2770,7 @@ async function handleApi(request, env, url, ctx) {
       return jsonResponse(
         {
           error:
-            'One or more profile URLs look invalid. Use real public URLs like https://linkedin.com/in/username or https://github.com/username.',
+            'One or more tagged usernames or profile links look invalid. Pick a platform and enter a username (e.g. samuel.john) or full public profile URL.',
         },
         400
       )
