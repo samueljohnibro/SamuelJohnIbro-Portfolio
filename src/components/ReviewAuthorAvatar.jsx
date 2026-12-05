@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { getReviewerInitials } from '../data/reviewsMeta.js'
+import {
+  getReviewerInitials,
+  repairStoredProfiles,
+} from '../data/reviewsMeta.js'
 import { PlatformIcon } from './ProfilePlatformBadge.jsx'
 
 export function ReviewAuthorAvatar({
@@ -16,7 +19,7 @@ export function ReviewAuthorAvatar({
   const popoverRef = useRef(null)
   const closeTimerRef = useRef(null)
 
-  const profiles = Array.isArray(review?.profiles) ? review.profiles : []
+  const profiles = repairStoredProfiles(review?.profiles).profiles
   const hasProfiles = profiles.length > 0
   const showImage = Boolean(
     review?.avatarUrl && failedAvatarUrl !== review.avatarUrl

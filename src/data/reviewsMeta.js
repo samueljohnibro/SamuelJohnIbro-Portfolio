@@ -237,6 +237,7 @@ const PROFILE_PREFIX_ALIASES = {
 
 const KNOWN_SOCIAL_HOSTS = new Set([
   'instagram.com',
+  'instagr.am',
   'linkedin.com',
   'github.com',
   'x.com',
@@ -245,6 +246,7 @@ const KNOWN_SOCIAL_HOSTS = new Set([
   'facebook.com',
   'm.facebook.com',
   'fb.com',
+  'fb.me',
   'youtube.com',
   'm.youtube.com',
   'youtu.be',
@@ -282,6 +284,206 @@ const SHORTHAND_SUBPATH_PREFIXES = new Set([
 
 const SHORTHAND_PREFIX_RE =
   /^(instagram|ig|linkedin|in|github|gh|x|twitter|tiktok|tt|facebook|fb|threads|youtube|yt|telegram|tg|snapchat|snap|bluesky|bsky|reddit|gitlab|medium|twitch|pinterest|devto|dev|dribbble|behance|substack):(.+)$/i
+
+const LABEL_TO_PLATFORM = {
+  instagram: 'instagram',
+  linkedin: 'linkedin',
+  x: 'x',
+  'x (twitter)': 'x',
+  twitter: 'x',
+  github: 'github',
+  tiktok: 'tiktok',
+  facebook: 'facebook',
+  youtube: 'youtube',
+  threads: 'threads',
+  telegram: 'telegram',
+  snapchat: 'snapchat',
+  bluesky: 'bluesky',
+  reddit: 'reddit',
+  gitlab: 'gitlab',
+  twitch: 'twitch',
+  medium: 'medium',
+  pinterest: 'pinterest',
+  dev: 'devto',
+  'dev.to': 'devto',
+  devto: 'devto',
+  dribbble: 'dribbble',
+  behance: 'behance',
+  substack: 'substack',
+}
+
+const MOBILE_TRACKING_QUERY_PARAMS = new Set([
+  'igsh',
+  'igshid',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+  'mibextid',
+  'fbclid',
+  's',
+  't',
+  '_t',
+  '_r',
+  'si',
+  'ref',
+  'src',
+])
+
+const LINKEDIN_RESERVED_PATHS = new Set([
+  'in',
+  'company',
+  'school',
+  'showcase',
+  'pub',
+  'feed',
+  'jobs',
+  'learning',
+  'sales',
+  'talent',
+  'pulse',
+  'groups',
+  'events',
+  'messaging',
+  'notifications',
+  'mynetwork',
+  'help',
+  'about',
+  'legal',
+  'authwall',
+  'login',
+  'signup',
+  'uas',
+])
+
+const TIKTOK_RESERVED_PATHS = new Set([
+  'explore',
+  'following',
+  'live',
+  'friends',
+  'upload',
+  'login',
+  'signup',
+  'about',
+  'tag',
+  'music',
+  'discover',
+  'messages',
+  'settings',
+  'business',
+  'legal',
+])
+
+const THREADS_RESERVED_PATHS = new Set([
+  'login',
+  'search',
+  'activity',
+  'about',
+  'settings',
+  'privacy',
+  'terms',
+])
+
+const YOUTUBE_RESERVED_PATHS = new Set([
+  'watch',
+  'shorts',
+  'playlist',
+  'results',
+  'feed',
+  'channel',
+  'c',
+  'user',
+  'live',
+  'gaming',
+  'about',
+  'premium',
+  'music',
+  'kids',
+  'tv',
+  'howyoutubeworks',
+  'account',
+])
+
+const SNAPCHAT_RESERVED_PATHS = new Set([
+  'add',
+  'discover',
+  'spotlight',
+  't',
+  'lens',
+  'about',
+  'download',
+  'support',
+  'safety',
+  'privacy',
+])
+
+const REDDIT_RESERVED_PATHS = new Set([
+  'r',
+  'u',
+  'user',
+  'submit',
+  'search',
+  'login',
+  'register',
+  'about',
+  'prefs',
+  'message',
+  'chat',
+  'coins',
+  'premium',
+  'explore',
+  'popular',
+  'all',
+  'wiki',
+])
+
+const BLUESKY_RESERVED_PATHS = new Set([
+  'profile',
+  'search',
+  'feeds',
+  'lists',
+  'settings',
+  'notifications',
+  'messages',
+  'about',
+  'intent',
+])
+
+const MEDIUM_RESERVED_PATHS = new Set([
+  'm',
+  'me',
+  'p',
+  'tag',
+  'tags',
+  'topics',
+  'search',
+  'about',
+  'plans',
+  'membership',
+  'partner-program',
+  'creators',
+  'jobs-at-medium',
+])
+
+const SUBSTACK_RESERVED_PATHS = new Set([
+  'home',
+  'inbox',
+  'browse',
+  'about',
+  'sign-in',
+  'app',
+  'notes',
+  'chat',
+  'leaderboard',
+  'publish',
+])
+
+export function resolvePlatformFromLabel(label = '') {
+  if (typeof label !== 'string') return ''
+  const key = label.trim().toLowerCase()
+  return LABEL_TO_PLATFORM[key] || ''
+}
 
 function isKnownPlatformHost(host = '') {
   const clean = String(host || '')
@@ -705,7 +907,7 @@ function buildCanonicalSocialProfileUrl(targetPlatform, rawCandidate) {
   const withoutEdgeSlashes = String(rawCandidate || '')
     .trim()
     .replace(/^\/+|\/+$/g, '')
-  const clean = withoutEdgeSlashes.replace(/^@/, '').trim()
+  const clean = withoutEdgeSlashes.replace(/^@+/, '').trim()
   if (!clean || clean.includes('..') || !/[a-zA-Z0-9]/.test(clean)) {
     return null
   }
@@ -787,6 +989,63 @@ function buildCanonicalSocialProfileUrl(targetPlatform, rawCandidate) {
   }
 }
 
+function detectPlatformFromCleanHost(cleanHost = '') {
+  if (cleanHost === 'linkedin.com' || cleanHost.endsWith('.linkedin.com')) return 'linkedin'
+  if (cleanHost === 'github.com' || cleanHost.endsWith('.github.com')) return 'github'
+  if (
+    cleanHost === 'x.com' ||
+    cleanHost === 'twitter.com' ||
+    cleanHost.endsWith('.twitter.com')
+  ) {
+    return 'x'
+  }
+  if (
+    cleanHost === 'instagram.com' ||
+    cleanHost.endsWith('.instagram.com') ||
+    cleanHost === 'instagr.am'
+  ) {
+    return 'instagram'
+  }
+  if (
+    cleanHost === 'youtube.com' ||
+    cleanHost === 'm.youtube.com' ||
+    cleanHost === 'youtu.be'
+  ) {
+    return 'youtube'
+  }
+  if (
+    cleanHost === 'facebook.com' ||
+    cleanHost === 'm.facebook.com' ||
+    cleanHost === 'fb.com' ||
+    cleanHost === 'fb.me'
+  ) {
+    return 'facebook'
+  }
+  if (cleanHost === 'tiktok.com' || cleanHost.endsWith('.tiktok.com')) return 'tiktok'
+  if (cleanHost === 'threads.net' || cleanHost === 'threads.com') return 'threads'
+  if (cleanHost === 'bsky.app') return 'bluesky'
+  if (cleanHost === 't.me' || cleanHost === 'telegram.me') return 'telegram'
+  if (cleanHost === 'medium.com' || cleanHost.endsWith('.medium.com')) return 'medium'
+  if (cleanHost === 'twitch.tv' || cleanHost.endsWith('.twitch.tv')) return 'twitch'
+  if (cleanHost === 'reddit.com' || cleanHost.endsWith('.reddit.com')) return 'reddit'
+  if (cleanHost === 'gitlab.com') return 'gitlab'
+  if (cleanHost === 'dev.to') return 'devto'
+  if (cleanHost === 'pinterest.com' || cleanHost.endsWith('.pinterest.com')) return 'pinterest'
+  if (cleanHost === 'snapchat.com' || cleanHost.endsWith('.snapchat.com')) return 'snapchat'
+  if (cleanHost === 'dribbble.com') return 'dribbble'
+  if (cleanHost === 'behance.net') return 'behance'
+  if (cleanHost === 'substack.com' || cleanHost.endsWith('.substack.com')) return 'substack'
+  if (
+    cleanHost === 'figma.com' ||
+    cleanHost === 'read.cv' ||
+    cleanHost === 'bento.me' ||
+    cleanHost === 'linktr.ee'
+  ) {
+    return 'portfolio'
+  }
+  return 'website'
+}
+
 export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') {
   if (typeof rawUrl !== 'string') return null
   const trimmed = rawUrl.trim()
@@ -795,7 +1054,9 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
   if (/[\s<>"'`\\]/.test(trimmed)) return null
 
   let candidate = trimmed
-  let explicitPlatform = String(platformHint || '').toLowerCase().trim()
+  const labelPlatform = resolvePlatformFromLabel(customLabel)
+  let explicitPlatform =
+    String(platformHint || '').toLowerCase().trim() || labelPlatform
 
   // Match optional platform shorthand first (e.g. "ig:samuel.john", "github:username", "in/username")
   const prefixMatch = candidate.match(SHORTHAND_PREFIX_RE)
@@ -852,16 +1113,123 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
     return null
   }
 
-  const cleanHost = parsed.hostname.replace(/^www\./i, '').toLowerCase()
+  let cleanHost = parsed.hostname.replace(/^www\./i, '').toLowerCase()
   let segments = cleanPathSegments(parsed.pathname)
 
-  // Normalize pasted URLs where routes omit leading '@' or prefer canonical host/trailing slash
-  if (cleanHost === 'instagram.com' || cleanHost.endsWith('.instagram.com')) {
+  // Strip noisy mobile share / tracking parameters on known social networks
+  if (isKnownPlatformHost(cleanHost) && parsed.search) {
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (MOBILE_TRACKING_QUERY_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key)
+      }
+    }
+  }
+
+  // Canonicalize pasted URLs across platforms (short domains, missing '@', missing route prefix)
+  if (
+    cleanHost === 'instagram.com' ||
+    cleanHost.endsWith('.instagram.com') ||
+    cleanHost === 'instagr.am'
+  ) {
     if (segments.length === 1) {
-      const handleClean = segments[0].replace(/^@/, '')
-      parsed = new URL(`https://www.instagram.com/${handleClean}/`)
+      const handleClean = segments[0].replace(/^@+/, '')
+      parsed = new URL(`https://www.instagram.com/${handleClean}/${parsed.search}`)
+      cleanHost = 'instagram.com'
+      segments = cleanPathSegments(parsed.pathname)
+    } else if (cleanHost === 'instagr.am') {
+      parsed = new URL(`https://www.instagram.com${parsed.pathname}${parsed.search}`)
+      cleanHost = 'instagram.com'
       segments = cleanPathSegments(parsed.pathname)
     }
+  } else if (
+    (cleanHost === 'linkedin.com' || cleanHost.endsWith('.linkedin.com')) &&
+    segments.length === 1 &&
+    !LINKEDIN_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    const slugClean = segments[0].replace(/^@+/, '')
+    parsed = new URL(`https://www.linkedin.com/in/${slugClean}${parsed.search}`)
+    cleanHost = 'linkedin.com'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'tiktok.com' || cleanHost.endsWith('.tiktok.com')) &&
+    segments.length === 1 &&
+    !segments[0].startsWith('@') &&
+    !TIKTOK_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    parsed = new URL(`https://www.tiktok.com/@${segments[0]}${parsed.search}`)
+    cleanHost = 'tiktok.com'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'threads.net' || cleanHost === 'threads.com') &&
+    segments.length === 1 &&
+    !segments[0].startsWith('@') &&
+    !THREADS_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    parsed = new URL(`https://www.threads.net/@${segments[0]}${parsed.search}`)
+    cleanHost = 'threads.net'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'youtube.com' || cleanHost === 'm.youtube.com') &&
+    segments.length === 1 &&
+    !segments[0].startsWith('@') &&
+    !YOUTUBE_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    parsed = new URL(`https://www.youtube.com/@${segments[0]}${parsed.search}`)
+    cleanHost = 'youtube.com'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'snapchat.com' || cleanHost.endsWith('.snapchat.com')) &&
+    segments.length === 1 &&
+    !SNAPCHAT_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    const slugClean = segments[0].replace(/^@+/, '')
+    parsed = new URL(`https://www.snapchat.com/add/${slugClean}${parsed.search}`)
+    cleanHost = 'snapchat.com'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'reddit.com' || cleanHost.endsWith('.reddit.com')) &&
+    segments.length === 1 &&
+    !REDDIT_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    const slugClean = segments[0].replace(/^@+/, '')
+    parsed = new URL(`https://www.reddit.com/u/${slugClean}${parsed.search}`)
+    cleanHost = 'reddit.com'
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    cleanHost === 'bsky.app' &&
+    segments.length === 1 &&
+    !BLUESKY_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    const actorClean = segments[0].replace(/^@+/, '')
+    const fullActor = actorClean.includes('.') ? actorClean : `${actorClean}.bsky.social`
+    parsed = new URL(`https://bsky.app/profile/${fullActor}${parsed.search}`)
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    (cleanHost === 'medium.com' || cleanHost.endsWith('.medium.com')) &&
+    cleanHost === 'medium.com' &&
+    segments.length === 1 &&
+    !segments[0].startsWith('@') &&
+    !MEDIUM_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    parsed = new URL(`https://medium.com/@${segments[0]}${parsed.search}`)
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (
+    cleanHost === 'substack.com' &&
+    segments.length === 1 &&
+    !segments[0].startsWith('@') &&
+    !SUBSTACK_RESERVED_PATHS.has(segments[0].toLowerCase())
+  ) {
+    parsed = new URL(`https://substack.com/@${segments[0]}${parsed.search}`)
+    segments = cleanPathSegments(parsed.pathname)
+  } else if (cleanHost === 'fb.me') {
+    const segClean = segments.length === 1 ? segments[0].replace(/^@+/, '') : ''
+    parsed = new URL(
+      segClean
+        ? `https://www.facebook.com/${segClean}${parsed.search}`
+        : `https://www.facebook.com${parsed.pathname}${parsed.search}`
+    )
+    cleanHost = 'facebook.com'
+    segments = cleanPathSegments(parsed.pathname)
   } else if (
     (cleanHost === 'github.com' ||
       cleanHost === 'x.com' ||
@@ -880,7 +1248,7 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
     segments.length === 1 &&
     segments[0].startsWith('@')
   ) {
-    parsed.pathname = `/${segments[0].slice(1)}`
+    parsed.pathname = `/${segments[0].replace(/^@+/, '')}`
     segments = cleanPathSegments(parsed.pathname)
   }
 
@@ -904,7 +1272,7 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
   } else if (cleanHost === 'github.com' || cleanHost.endsWith('.github.com')) {
     platform = 'github'
     label = 'GitHub'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (
     cleanHost === 'x.com' ||
     cleanHost === 'twitter.com' ||
@@ -912,11 +1280,15 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
   ) {
     platform = 'x'
     label = 'X'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
-  } else if (cleanHost === 'instagram.com' || cleanHost.endsWith('.instagram.com')) {
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
+  } else if (
+    cleanHost === 'instagram.com' ||
+    cleanHost.endsWith('.instagram.com') ||
+    cleanHost === 'instagr.am'
+  ) {
     platform = 'instagram'
     label = 'Instagram'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (
     cleanHost === 'youtube.com' ||
     cleanHost === 'm.youtube.com' ||
@@ -934,40 +1306,41 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
   } else if (
     cleanHost === 'facebook.com' ||
     cleanHost === 'm.facebook.com' ||
-    cleanHost === 'fb.com'
+    cleanHost === 'fb.com' ||
+    cleanHost === 'fb.me'
   ) {
     platform = 'facebook'
     label = 'Facebook'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'tiktok.com' || cleanHost.endsWith('.tiktok.com')) {
     platform = 'tiktok'
     label = 'TikTok'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'threads.net' || cleanHost === 'threads.com') {
     platform = 'threads'
     label = 'Threads'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'bsky.app') {
     platform = 'bluesky'
     label = 'Bluesky'
     handle =
       firstSeg === 'profile' && secondSeg
-        ? `@${secondSeg.replace(/^@/, '')}`
+        ? `@${secondSeg.replace(/^@+/, '')}`
         : firstSeg
-          ? `@${firstSeg.replace(/^@/, '')}`
+          ? `@${firstSeg.replace(/^@+/, '')}`
           : cleanHost
   } else if (cleanHost === 't.me' || cleanHost === 'telegram.me') {
     platform = 'telegram'
     label = 'Telegram'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'medium.com' || cleanHost.endsWith('.medium.com')) {
     platform = 'medium'
     label = 'Medium'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'twitch.tv' || cleanHost.endsWith('.twitch.tv')) {
     platform = 'twitch'
     label = 'Twitch'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'reddit.com' || cleanHost.endsWith('.reddit.com')) {
     platform = 'reddit'
     label = 'Reddit'
@@ -978,15 +1351,15 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
   } else if (cleanHost === 'gitlab.com') {
     platform = 'gitlab'
     label = 'GitLab'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'dev.to') {
     platform = 'devto'
     label = 'DEV'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'pinterest.com' || cleanHost.endsWith('.pinterest.com')) {
     platform = 'pinterest'
     label = 'Pinterest'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'snapchat.com' || cleanHost.endsWith('.snapchat.com')) {
     platform = 'snapchat'
     label = 'Snapchat'
@@ -994,21 +1367,21 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
       firstSeg === 'add' && secondSeg
         ? `@${secondSeg}`
         : firstSeg
-          ? `@${firstSeg.replace(/^@/, '')}`
+          ? `@${firstSeg.replace(/^@+/, '')}`
           : cleanHost
   } else if (cleanHost === 'dribbble.com') {
     platform = 'dribbble'
     label = 'Dribbble'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'behance.net') {
     platform = 'behance'
     label = 'Behance'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   } else if (cleanHost === 'substack.com' || cleanHost.endsWith('.substack.com')) {
     platform = 'substack'
     label = 'Substack'
     handle = firstSeg
-      ? `@${firstSeg.replace(/^@/, '')}`
+      ? `@${firstSeg.replace(/^@+/, '')}`
       : cleanHost.endsWith('.substack.com')
         ? `@${cleanHost.replace(/\.substack\.com$/, '')}`
         : cleanHost
@@ -1027,7 +1400,7 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
           : cleanHost === 'bento.me'
             ? 'Bento'
             : 'Linktree'
-    handle = firstSeg ? `@${firstSeg.replace(/^@/, '')}` : cleanHost
+    handle = firstSeg ? `@${firstSeg.replace(/^@+/, '')}` : cleanHost
   }
 
   if (explicitLabel && platform === 'website') {
@@ -1048,6 +1421,112 @@ export function classifyProfileUrl(rawUrl, customLabel = '', platformHint = '') 
     handle,
     display,
   }
+}
+
+export function repairStoredProfile(profile) {
+  if (!profile || typeof profile !== 'object') {
+    return { profile: null, changed: Boolean(profile) }
+  }
+
+  const rawUrl = typeof profile.url === 'string' ? profile.url.trim() : ''
+  const labelPlatform = resolvePlatformFromLabel(profile.label)
+  const storedPlatform = String(profile.platform || '').toLowerCase().trim()
+  const intendedPlatform =
+    labelPlatform ||
+    (storedPlatform && storedPlatform !== 'website' && storedPlatform !== 'portfolio'
+      ? storedPlatform
+      : '')
+
+  if (rawUrl && intendedPlatform) {
+    try {
+      const parsed = new URL(rawUrl)
+      const cleanHost = parsed.hostname.replace(/^www\./i, '').toLowerCase()
+      const segments = cleanPathSegments(parsed.pathname)
+      const detectedUrlPlatform = detectPlatformFromCleanHost(cleanHost)
+
+      // Repair legacy broken rows where a dotted username like "amy.ibro" became "https://amy.ibro/"
+      if (detectedUrlPlatform !== intendedPlatform && segments.length === 0) {
+        const candidateHandle =
+          cleanHost || String(profile.handle || '').replace(/^@+/, '').trim()
+        const repaired = classifyProfileUrl(
+          candidateHandle,
+          profile.label || '',
+          intendedPlatform
+        )
+        if (repaired) {
+          return { profile: repaired, changed: true }
+        }
+      }
+    } catch {
+      const fallbackInput =
+        rawUrl || String(profile.handle || '').replace(/^@+/, '').trim()
+      const repaired = classifyProfileUrl(
+        fallbackInput,
+        profile.label || '',
+        intendedPlatform
+      )
+      if (repaired) {
+        return { profile: repaired, changed: true }
+      }
+    }
+  }
+
+  const sourceInput =
+    rawUrl || String(profile.handle || profile.username || '').trim()
+  if (!sourceInput) {
+    return { profile: null, changed: true }
+  }
+
+  const normalized = classifyProfileUrl(
+    sourceInput,
+    profile.label || '',
+    intendedPlatform || storedPlatform
+  )
+  if (!normalized) {
+    return { profile, changed: false }
+  }
+
+  const changed =
+    normalized.url !== profile.url ||
+    normalized.platform !== profile.platform ||
+    normalized.label !== profile.label ||
+    normalized.handle !== profile.handle ||
+    normalized.display !== profile.display
+
+  return { profile: normalized, changed }
+}
+
+export function repairStoredProfiles(rawProfiles = []) {
+  if (!Array.isArray(rawProfiles)) {
+    return { profiles: [], changed: false }
+  }
+
+  const profiles = []
+  const seenUrls = new Set()
+  let changed = false
+
+  for (const entry of rawProfiles) {
+    const res = repairStoredProfile(entry)
+    if (res.changed) changed = true
+    if (!res.profile) continue
+
+    const dedupeKey = res.profile.url
+      .replace(/^(https?:\/\/)www\./i, '$1')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+    if (seenUrls.has(dedupeKey)) {
+      changed = true
+      continue
+    }
+    seenUrls.add(dedupeKey)
+    profiles.push(res.profile)
+
+    if (profiles.length >= MAX_PROFILES_PER_REVIEW) {
+      break
+    }
+  }
+
+  return { profiles, changed }
 }
 
 export function normalizeProfileLinks(rawProfiles = []) {

@@ -6,6 +6,7 @@ import {
   isPlaceholderOrMissingAvatar,
   looksLikeFullOrDomainUrl,
   normalizeProfileLinks,
+  repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
 import {
   isLikelyGitHubIdenticonPng,
@@ -797,5 +798,220 @@ describe('Username-First Profile Routing & Normalization', () => {
       handle: '@samuel.john',
       display: 'Instagram · @samuel.john',
     })
+  })
+
+  it('repairs legacy dotted-username-as-domain profiles across platforms without touching real websites', () => {
+    const legacyRows = [
+      {
+        url: 'https://amy.ibro/',
+        platform: 'website',
+        label: 'Instagram',
+        handle: 'amy.ibro',
+        display: 'amy.ibro',
+      },
+      {
+        url: 'https://john.studio/',
+        platform: 'website',
+        label: 'TikTok',
+        handle: 'john.studio',
+        display: 'john.studio',
+      },
+      {
+        url: 'https://jane.doe/',
+        platform: 'website',
+        label: 'LinkedIn',
+        handle: 'jane.doe',
+        display: 'jane.doe',
+      },
+      {
+        url: 'https://sam.dev/',
+        platform: 'website',
+        label: 'Threads',
+        handle: 'sam.dev',
+        display: 'sam.dev',
+      },
+      {
+        url: 'https://dev.example.org/',
+        platform: 'website',
+        label: 'Website',
+        handle: 'dev.example.org',
+        display: 'dev.example.org',
+      },
+    ]
+
+    const { profiles, changed } = repairStoredProfiles([legacyRows[0]])
+    expect(changed).toBe(true)
+    expect(profiles[0]).toEqual({
+      url: 'https://www.instagram.com/amy.ibro/',
+      platform: 'instagram',
+      label: 'Instagram',
+      handle: '@amy.ibro',
+      display: 'Instagram · @amy.ibro',
+    })
+
+    expect(repairStoredProfiles([legacyRows[1]]).profiles[0]).toMatchObject({
+      url: 'https://www.tiktok.com/@john.studio',
+      platform: 'tiktok',
+      handle: '@john.studio',
+    })
+    expect(repairStoredProfiles([legacyRows[2]]).profiles[0]).toMatchObject({
+      url: 'https://www.linkedin.com/in/jane.doe',
+      platform: 'linkedin',
+      handle: '/in/jane.doe',
+    })
+    expect(repairStoredProfiles([legacyRows[3]]).profiles[0]).toMatchObject({
+      url: 'https://www.threads.net/@sam.dev',
+      platform: 'threads',
+      handle: '@sam.dev',
+    })
+    // Genuine custom website must remain untouched
+    const genuine = repairStoredProfiles([legacyRows[4]])
+    expect(genuine.changed).toBe(false)
+    expect(genuine.profiles[0]).toEqual(legacyRows[4])
+  })
+
+  it('strips mobile share tracking params and normalizes missing route prefixes across platforms', () => {
+    expect(
+      classifyProfileUrl('https://www.instagram.com/amy.ibro/?igsh=abc123&utm_source=ig_web_copy_link')
+    ).toMatchObject({
+      url: 'https://www.instagram.com/amy.ibro/',
+      platform: 'instagram',
+      handle: '@amy.ibro',
+    })
+    expect(classifyProfileUrl('instagr.am/amy.ibro')).toMatchObject({
+      url: 'https://www.instagram.com/amy.ibro/',
+      platform: 'instagram',
+    })
+    expect(classifyProfileUrl('fb.me/amy.ibro')).toMatchObject({
+      url: 'https://www.facebook.com/amy.ibro',
+      platform: 'facebook',
+    })
+    expect(
+      classifyProfileUrl('https://www.tiktok.com/@amy.ibro?_t=8abc&_r=1')
+    ).toMatchObject({
+      url: 'https://www.tiktok.com/@amy.ibro',
+      platform: 'tiktok',
+    })
+    expect(classifyProfileUrl('linkedin.com/amy-ibro')).toMatchObject({
+      url: 'https://www.linkedin.com/in/amy-ibro',
+      platform: 'linkedin',
+    })
+    expect(classifyProfileUrl('tiktok.com/amy.ibro')).toMatchObject({
+      url: 'https://www.tiktok.com/@amy.ibro',
+      platform: 'tiktok',
+    })
+    expect(classifyProfileUrl('threads.net/amy.ibro')).toMatchObject({
+      url: 'https://www.threads.net/@amy.ibro',
+      platform: 'threads',
+    })
+    expect(classifyProfileUrl('snapchat.com/amy.ibro')).toMatchObject({
+      url: 'https://www.snapchat.com/add/amy.ibro',
+      platform: 'snapchat',
+    })
+    expect(classifyProfileUrl('reddit.com/amyibro')).toMatchObject({
+      url: 'https://www.reddit.com/u/amyibro',
+      platform: 'reddit',
+    })
+    expect(classifyProfileUrl('bsky.app/amy')).toMatchObject({
+      url: 'https://bsky.app/profile/amy.bsky.social',
+      platform: 'bluesky',
+    })
+    expect(classifyProfileUrl('youtube.com/amyibro')).toMatchObject({
+      url: 'https://www.youtube.com/@amyibro',
+      platform: 'youtube',
+    })
+    expect(classifyProfileUrl('medium.com/amy.ibro')).toMatchObject({
+      url: 'https://medium.com/@amy.ibro',
+      platform: 'medium',
+    })
+    expect(classifyProfileUrl('substack.com/amy')).toMatchObject({
+      url: 'https://substack.com/@amy',
+      platform: 'substack',
+    })
+    // Label-based inference when no platformHint is passed
+    expect(classifyProfileUrl('amy.ibro', 'Instagram')).toMatchObject({
+      url: 'https://www.instagram.com/amy.ibro/',
+      platform: 'instagram',
+    })
+  })
+
+  it('self-heals legacy broken profile URLs during GET /api/reviews and persists repair in D1', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('', { status: 404 }))
+    try {
+      const { env } = createTestEnv()
+      // Initialize schema cleanly first
+      await worker.fetch(
+        new Request(`${ORIGIN}/api/reviews`, {
+          method: 'GET',
+          headers: { 'CF-Connecting-IP': '198.51.100.12' },
+        }),
+        env,
+        ctx
+      )
+
+      const nowIso = new Date().toISOString()
+      const brokenProfilesJson = JSON.stringify([
+        {
+          url: 'https://amy.ibro/',
+          platform: 'website',
+          label: 'Instagram',
+          handle: 'amy.ibro',
+          display: 'amy.ibro',
+        },
+      ])
+
+      await env.DB.prepare(
+        `INSERT INTO reviews (
+          id, target_type, target_id, target_title, rating,
+          reviewer_name, reviewer_role, relationship, comment,
+          profiles_json, avatar_url, avatar_source, avatar_checked_at, edit_token_hash, status, verified, verified_label, featured,
+          owner_reply, owner_reply_at, invite_id, challenge_nonce,
+          ip_hash, created_at, updated_at
+        ) VALUES (?, 'overall', 'overall', 'Samuel John-Ibro (Overall)', 5, 'Amy John', '', 'Collaborator', 'Great collaborator!', ?, '', '', ?, '', 'approved', 0, '', 0, '', '', '', '', '', ?, ?)`
+      )
+        .bind(
+          'legacy-amy-row',
+          brokenProfilesJson,
+          'v3:2026-11-28T00:00:00.000Z',
+          nowIso,
+          nowIso
+        )
+        .run()
+
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/api/reviews`, {
+          method: 'GET',
+          headers: { 'CF-Connecting-IP': '198.51.100.12' },
+        }),
+        env,
+        ctx
+      )
+      expect(res.status).toBe(200)
+      const payload = await res.json()
+      const amy = payload.reviews.find((r) => r.id === 'legacy-amy-row')
+      expect(amy).toBeTruthy()
+      expect(amy.profiles).toEqual([
+        {
+          url: 'https://www.instagram.com/amy.ibro/',
+          platform: 'instagram',
+          label: 'Instagram',
+          handle: '@amy.ibro',
+          display: 'Instagram · @amy.ibro',
+        },
+      ])
+
+      const storedRow = await env.DB.prepare(
+        'SELECT profiles_json FROM reviews WHERE id = ?'
+      )
+        .bind('legacy-amy-row')
+        .first()
+      expect(JSON.parse(storedRow.profiles_json)[0].url).toBe(
+        'https://www.instagram.com/amy.ibro/'
+      )
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })

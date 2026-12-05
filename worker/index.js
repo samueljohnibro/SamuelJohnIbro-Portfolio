@@ -25,6 +25,7 @@ import {
   composeReviewInviteMessage,
   computeReviewsSummary,
   normalizeProfileLinks,
+  repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
 import {
   applyIconPreviewVariant,
@@ -913,7 +914,7 @@ function serializePublicReview(row, options = {}) {
     reviewerRole: row.reviewer_role || '',
     relationship: row.relationship || '',
     comment: row.comment,
-    profiles: parseJsonArraySafe(row.profiles_json),
+    profiles: repairStoredProfiles(parseJsonArraySafe(row.profiles_json)).profiles,
     avatarUrl: row.avatar_url || '',
     avatarSource: row.avatar_source || '',
     verified: Boolean(row.verified),
@@ -1088,6 +1089,27 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
   }
 
   const rows = results || []
+
+  for (const row of rows) {
+    const rawProfiles = parseJsonArraySafe(row.profiles_json)
+    if (rawProfiles.length === 0) continue
+    const { profiles: repairedProfiles, changed } = repairStoredProfiles(rawProfiles)
+    if (!changed) continue
+    row.profiles_json = JSON.stringify(repairedProfiles)
+    row.avatar_checked_at = ''
+    if (!options?.skipAvatarBackfill) {
+      try {
+        await db
+          .prepare(
+            "UPDATE reviews SET profiles_json = ?, avatar_checked_at = '' WHERE id = ?"
+          )
+          .bind(row.profiles_json, row.id)
+          .run()
+      } catch {
+        // Never fail review feed if self-heal write hits transient error
+      }
+    }
+  }
 
   if (!options?.skipAvatarBackfill) {
     // Lazily backfill avatars ONCE per resolver version for reviews that have tagged profiles but no stored avatar
