@@ -151,8 +151,14 @@ export function ReviewAuthorAvatar({
               minWidth: `${Math.min(248, coords.width)}px`,
               maxWidth: `${coords.width}px`,
             }}
-            onMouseEnter={clearCloseTimer}
-            onMouseLeave={scheduleClose}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'mouse') return
+              clearCloseTimer()
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType !== 'mouse') return
+              scheduleClose()
+            }}
           >
             <div className="review-popover-head">
               <span className="review-popover-title">
@@ -194,12 +200,19 @@ export function ReviewAuthorAvatar({
   return (
     <div
       className={`review-avatar-popover-wrap${isOpen ? ' is-open' : ''}`}
-      onMouseEnter={openPopover}
-      onMouseLeave={scheduleClose}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return
+        openPopover()
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return
+        scheduleClose()
+      }}
     >
       <button
         ref={triggerRef}
         type="button"
+        data-profile-count={profiles.length}
         className={`review-author-avatar${sizeClass} review-author-avatar-interactive${className ? ` ${className}` : ''}`}
         onClick={(e) => {
           e.stopPropagation()
@@ -218,17 +231,17 @@ export function ReviewAuthorAvatar({
         }}
         aria-expanded={isOpen}
         aria-haspopup="true"
-        aria-label={`View ${review.reviewerName}'s tagged ${profiles.length === 1 ? 'profile' : 'profiles'}`}
-        title={`Hover or tap to view ${review.reviewerName}'s tagged ${profiles.length === 1 ? 'profile' : 'profiles'}`}
+        aria-label={`${review.reviewerName} (${profiles.length} tagged ${profiles.length === 1 ? 'profile' : 'profiles'})`}
       >
         {avatarVisual}
         <span className="review-avatar-link-badge" aria-hidden="true">
           <svg viewBox="0 0 16 16" fill="none">
             <path
-              d="M6.7 9.3L9.3 6.7M5.5 7.5L4.4 8.6C3.5 9.5 3.5 10.9 4.4 11.8C5.3 12.7 6.7 12.7 7.6 11.8L8.7 10.7M10.5 8.5L11.6 7.4C12.5 6.5 12.5 5.1 11.6 4.2C10.7 3.3 9.3 3.3 8.4 4.2L7.3 5.3"
+              d="M4.75 11.25L11.25 4.75M6.25 4.75H11.25V9.75"
               stroke="currentColor"
-              strokeWidth="1.5"
+              strokeWidth="2.1"
               strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </svg>
         </span>
