@@ -10,6 +10,7 @@ import {
 } from '../src/data/reviewsMeta.js'
 import {
   isLikelyGitHubIdenticonPng,
+  resolveAvatarFromProfileUrl,
   resolveReviewerAvatar,
 } from '../worker/reviewAvatars.js'
 import {
@@ -213,6 +214,125 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
     expect(result).toEqual({
       avatarUrl: '',
       avatarSource: '',
+    })
+  })
+
+  it('continues across preview User-Agents when the first UA returns a placeholder image', async () => {
+    const realJpeg = buildJpegBytes(1400)
+    const mockFetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      const ua = init?.headers?.['User-Agent'] || ''
+      if (url === 'https://www.instagram.com/ua.retry/') {
+        if (ua.includes('facebookexternalhit')) {
+          return new Response(
+            '<html><head><meta property="og:image" content="https://static.cdninstagram.com/rsrc.php/placeholder.jpg" /></head></html>',
+            { status: 200, headers: { 'Content-Type': 'text/html' } }
+          )
+        }
+        return new Response(
+          '<html><head><meta property="og:image" content="https://scontent.cdninstagram.com/v/t51/real_photo.jpg" /></head></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        )
+      }
+      if (url === 'https://scontent.cdninstagram.com/v/t51/real_photo.jpg') {
+        return new Response(realJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const avatar = await resolveAvatarFromProfileUrl(
+      'https://www.instagram.com/ua.retry/',
+      'instagram',
+      { fetchImpl: mockFetch }
+    )
+    expect(avatar).toMatch(/^data:image\/jpeg;base64,/)
+  })
+
+  it('falls back to bound Threads scontent avatar when direct Instagram HTML is blocked', async () => {
+    const realJpeg = buildJpegBytes(1500)
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.startsWith('https://www.instagram.com/')) {
+        return new Response('<html><head><title>Login • Instagram</title></head></html>', {
+          status: 403,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      }
+      if (url.includes('unavatar.io/threads/amy.ibro')) {
+        return new Response(
+          JSON.stringify({
+            url: 'https://scontent.cdninstagram.com/v/t51/amy_threads_avatar.jpg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url === 'https://scontent.cdninstagram.com/v/t51/amy_threads_avatar.jpg') {
+        return new Response(realJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [{ platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/amy.ibro/' }],
+      { fetchImpl: mockFetch }
+    )
+    expect(result.avatarSource).toBe('profile')
+    expect(result.avatarUrl).toMatch(/^data:image\/jpeg;base64,/)
+  })
+
+  it('skips Meta default silhouette (464760996_1254146839119862) and picks the next profile with a real photo', async () => {
+    const realXAvatar = buildJpegBytes(1600)
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.startsWith('https://www.instagram.com/default.user/')) {
+        return new Response(
+          '<html><head><meta property="og:image" content="https://scontent.cdninstagram.com/v/t51/464760996_1254146839119862_7177076715743511653_n.jpg" /></head></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        )
+      }
+      if (url.includes('unavatar.io/threads/default.user')) {
+        return new Response(
+          JSON.stringify({
+            url: 'https://scontent.cdninstagram.com/v/t51/464760996_1254146839119862_n.jpg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.includes('unavatar.io/x/nextuser')) {
+        return new Response(
+          JSON.stringify({
+            url: 'https://pbs.twimg.com/profile_images/4242/nextuser_200x200.jpg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url === 'https://pbs.twimg.com/profile_images/4242/nextuser_200x200.jpg') {
+        return new Response(realXAvatar, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [
+        { platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/default.user/' },
+        { platform: 'x', label: 'X', url: 'https://x.com/nextuser' },
+      ],
+      { fetchImpl: mockFetch }
+    )
+    expect(result).toEqual({
+      avatarUrl: 'https://pbs.twimg.com/profile_images/4242/nextuser_200x200.jpg',
+      avatarSource: 'profile',
     })
   })
 })

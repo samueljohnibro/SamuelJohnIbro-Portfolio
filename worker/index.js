@@ -1112,15 +1112,19 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
   }
 
   if (!options?.skipAvatarBackfill) {
-    // Lazily backfill avatars ONCE per resolver version for reviews that have tagged profiles but no stored avatar
+    // Lazily backfill avatars for reviews with tagged profiles when no avatar is stored yet,
+    // retrying once per resolver version or every 6 hours if an earlier lookup returned empty.
     const versionPrefix = `${AVATAR_RESOLVER_VERSION}:`
+    const retryAfterMs = 6 * 60 * 60 * 1000
+    const nowMs = Date.now()
     const uncheckedRows = rows
       .filter((row) => {
         if (row.avatar_url) return false
-        if (String(row.avatar_checked_at || '').startsWith(versionPrefix)) {
-          return false
-        }
-        return parseJsonArraySafe(row.profiles_json).length > 0
+        if (parseJsonArraySafe(row.profiles_json).length === 0) return false
+        const checkedAt = String(row.avatar_checked_at || '')
+        if (!checkedAt.startsWith(versionPrefix)) return true
+        const checkedMs = Date.parse(checkedAt.slice(versionPrefix.length))
+        return !Number.isFinite(checkedMs) || nowMs - checkedMs > retryAfterMs
       })
       .slice(0, 5)
 
