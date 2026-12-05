@@ -397,12 +397,158 @@ export function ProjectShareModal({ project, onClose, onReviewProject }) {
   )
 }
 
+export function ProjectReviewList({
+  projectReviews = [],
+  manageableById = {},
+  confirmDeleteId = null,
+  setConfirmDeleteId,
+  deletingReviewId = null,
+  onEditReview,
+  onDeleteReview,
+  compact = false,
+  listClassName = 'project-comment-list',
+}) {
+  return (
+    <ul className={listClassName}>
+      {projectReviews.map((review) => {
+        const manageInfo = manageableById[review.id] || null
+        const isConfirmingDelete = confirmDeleteId === review.id
+        const isDeleting = deletingReviewId === review.id
+        return (
+          <li
+            key={review.id}
+            className={`project-comment-item${compact ? ' is-compact' : ''}`}
+          >
+            <div className="project-comment-header">
+              <ProjectCommentAvatar review={review} size="sm" />
+              <div className="project-comment-author">
+                <div className="project-comment-name-row">
+                  <strong>{review.reviewerName}</strong>
+                  {review.verified && (
+                    <span
+                      className="project-comment-verified"
+                      title={review.verifiedLabel || 'Verified'}
+                    >
+                      ✓ {review.verifiedLabel || 'Verified'}
+                    </span>
+                  )}
+                </div>
+                {(review.reviewerRole || review.relationship) && (
+                  <span className="project-comment-role">
+                    {[review.reviewerRole, review.relationship]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+              </div>
+              <div className="project-comment-meta">
+                <StarDisplay rating={review.rating} size="sm" />
+                <time dateTime={review.createdAt}>
+                  {formatReviewDate(review.createdAt)}
+                </time>
+              </div>
+            </div>
+
+            <p className={`project-comment-body${compact ? ' is-clamped' : ''}`}>
+              {review.comment}
+            </p>
+
+            {compact && review.ownerReply && (
+              <span className="project-comment-reply-pill">
+                ↳ Samuel replied
+              </span>
+            )}
+
+            {manageInfo && (
+              <div className="review-client-manage-bar project-comment-manage-bar">
+                <span className="review-countdown-pill">
+                  <span className="countdown-pulse" aria-hidden="true" />
+                  <span>
+                    Editable{' '}
+                    <strong>
+                      {formatRemainingSeconds(manageInfo.remainingSec)}
+                    </strong>
+                  </span>
+                </span>
+
+                {isConfirmingDelete ? (
+                  <div className="review-delete-confirm">
+                    <button
+                      type="button"
+                      className="review-client-btn review-btn-delete-confirm"
+                      disabled={isDeleting}
+                      onClick={async () => {
+                        await onDeleteReview?.(review, manageInfo.editToken)
+                        setConfirmDeleteId?.(null)
+                      }}
+                    >
+                      {isDeleting ? 'Deleting...' : 'Yes, Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      className="review-client-btn review-btn-cancel"
+                      disabled={isDeleting}
+                      onClick={() => setConfirmDeleteId?.(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="review-client-btns">
+                    <button
+                      type="button"
+                      className="review-client-btn review-btn-edit"
+                      onClick={(e) =>
+                        onEditReview?.(
+                          review,
+                          manageInfo.editToken,
+                          e.currentTarget
+                        )
+                      }
+                      disabled={isDeleting}
+                    >
+                      ✎ Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="review-client-btn review-btn-delete"
+                      onClick={() => setConfirmDeleteId?.(review.id)}
+                      disabled={isDeleting}
+                    >
+                      🗑 Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!compact && review.ownerReply && (
+              <div className="project-comment-reply">
+                <div className="project-comment-reply-head">
+                  <span>↳ Samuel John-Ibro</span>
+                  {review.ownerReplyAt && (
+                    <time dateTime={review.ownerReplyAt}>
+                      {formatReviewDate(review.ownerReplyAt)}
+                    </time>
+                  )}
+                </div>
+                <p>{review.ownerReply}</p>
+              </div>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export function ProjectReviewsIntegration({
   project,
   projectReviews = [],
   reviewCount = 0,
   averageRating = 0,
   isReviewsExpanded = false,
+  layout = 'grid',
   drawerIdPrefix = 'project-comments',
   onToggleProjectReviews,
   onViewProjectReviews,
@@ -413,8 +559,25 @@ export function ProjectReviewsIntegration({
   deletingReviewId = null,
 }) {
   const commentsDrawerId = `${drawerIdPrefix}-${project.id}`
-  const manageableById = useManageableReviews(projectReviews)
+  const orderedReviews = useMemo(() => {
+    if (!Array.isArray(projectReviews) || projectReviews.length <= 1) {
+      return projectReviews || []
+    }
+    const featured = projectReviews.filter((r) => r?.featured)
+    const regular = projectReviews.filter((r) => !r?.featured)
+    return [...featured, ...regular]
+  }, [projectReviews])
+
+  const manageableById = useManageableReviews(orderedReviews)
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+
+  const previewLimit = layout === 'showcase' ? 2 : 1
+  const previewReviews = orderedReviews.slice(0, previewLimit)
+  const hasMoreOrLong =
+    orderedReviews.length > previewLimit ||
+    previewReviews.some(
+      (r) => (r.comment?.length || 0) > 140 || Boolean(r.ownerReply)
+    )
 
   return (
     <>
@@ -496,6 +659,38 @@ export function ProjectReviewsIntegration({
         )}
       </div>
 
+      {orderedReviews.length > 0 && !isReviewsExpanded && (
+        <div
+          className={`project-inline-reviews${layout === 'showcase' ? ' is-showcase' : ''}`}
+        >
+          <ProjectReviewList
+            projectReviews={previewReviews}
+            manageableById={manageableById}
+            confirmDeleteId={confirmDeleteId}
+            setConfirmDeleteId={setConfirmDeleteId}
+            deletingReviewId={deletingReviewId}
+            onEditReview={onEditReview}
+            onDeleteReview={onDeleteReview}
+            compact
+            listClassName={`project-inline-review-list${layout === 'showcase' && previewReviews.length > 1 ? ' is-two-col' : ''}`}
+          />
+
+          {hasMoreOrLong && (
+            <button
+              type="button"
+              className="project-inline-reviews-more"
+              onClick={() => onToggleProjectReviews?.(project.id)}
+              aria-expanded={false}
+              aria-controls={commentsDrawerId}
+            >
+              {orderedReviews.length > previewLimit
+                ? `View all ${orderedReviews.length} reviews ▾`
+                : 'Read full review ▾'}
+            </button>
+          )}
+        </div>
+      )}
+
       {isReviewsExpanded && (
         <div
           id={commentsDrawerId}
@@ -505,20 +700,29 @@ export function ProjectReviewsIntegration({
         >
           <div className="project-comments-head">
             <span className="project-comments-title">
-              Project Comments ({projectReviews.length})
+              Project Reviews ({orderedReviews.length})
             </span>
-            {projectReviews.length > 0 && (
+            <div className="project-comments-head-actions">
+              {orderedReviews.length > 0 && (
+                <button
+                  type="button"
+                  className="project-comments-jump"
+                  onClick={() => onViewProjectReviews?.(project.id)}
+                >
+                  All in Reviews ↓
+                </button>
+              )}
               <button
                 type="button"
                 className="project-comments-jump"
-                onClick={() => onViewProjectReviews?.(project.id)}
+                onClick={() => onToggleProjectReviews?.(project.id)}
               >
-                All in Reviews ↓
+                Show less ▴
               </button>
-            )}
+            </div>
           </div>
 
-          {projectReviews.length === 0 ? (
+          {orderedReviews.length === 0 ? (
             <div className="project-comments-empty">
               <p>
                 No reviews for {project.title} yet. Be the first to share your
@@ -533,125 +737,15 @@ export function ProjectReviewsIntegration({
               </button>
             </div>
           ) : (
-            <ul className="project-comment-list">
-              {projectReviews.map((review) => {
-                const manageInfo = manageableById[review.id] || null
-                const isConfirmingDelete = confirmDeleteId === review.id
-                const isDeleting = deletingReviewId === review.id
-                return (
-                <li key={review.id} className="project-comment-item">
-                  <div className="project-comment-header">
-                    <ProjectCommentAvatar review={review} size="sm" />
-                    <div className="project-comment-author">
-                      <div className="project-comment-name-row">
-                        <strong>{review.reviewerName}</strong>
-                        {review.verified && (
-                          <span
-                            className="project-comment-verified"
-                            title={review.verifiedLabel || 'Verified'}
-                          >
-                            ✓ {review.verifiedLabel || 'Verified'}
-                          </span>
-                        )}
-                      </div>
-                      {(review.reviewerRole || review.relationship) && (
-                        <span className="project-comment-role">
-                          {[review.reviewerRole, review.relationship]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="project-comment-meta">
-                      <StarDisplay rating={review.rating} size="sm" />
-                      <time dateTime={review.createdAt}>
-                        {formatReviewDate(review.createdAt)}
-                      </time>
-                    </div>
-                  </div>
-
-                  <p className="project-comment-body">{review.comment}</p>
-
-                  {manageInfo && (
-                    <div className="review-client-manage-bar project-comment-manage-bar">
-                      <span className="review-countdown-pill">
-                        <span className="countdown-pulse" aria-hidden="true" />
-                        <span>
-                          Editable{' '}
-                          <strong>
-                            {formatRemainingSeconds(manageInfo.remainingSec)}
-                          </strong>
-                        </span>
-                      </span>
-
-                      {isConfirmingDelete ? (
-                        <div className="review-delete-confirm">
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-delete-confirm"
-                            disabled={isDeleting}
-                            onClick={async () => {
-                              await onDeleteReview?.(review, manageInfo.editToken)
-                              setConfirmDeleteId(null)
-                            }}
-                          >
-                            {isDeleting ? 'Deleting...' : 'Yes, Delete'}
-                          </button>
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-cancel"
-                            disabled={isDeleting}
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="review-client-btns">
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-edit"
-                            onClick={(e) =>
-                              onEditReview?.(
-                                review,
-                                manageInfo.editToken,
-                                e.currentTarget
-                              )
-                            }
-                            disabled={isDeleting}
-                          >
-                            ✎ Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-delete"
-                            onClick={() => setConfirmDeleteId(review.id)}
-                            disabled={isDeleting}
-                          >
-                            🗑 Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {review.ownerReply && (
-                    <div className="project-comment-reply">
-                      <div className="project-comment-reply-head">
-                        <span>↳ Samuel John-Ibro</span>
-                        {review.ownerReplyAt && (
-                          <time dateTime={review.ownerReplyAt}>
-                            {formatReviewDate(review.ownerReplyAt)}
-                          </time>
-                        )}
-                      </div>
-                      <p>{review.ownerReply}</p>
-                    </div>
-                  )}
-                </li>
-                )
-              })}
-            </ul>
+            <ProjectReviewList
+              projectReviews={orderedReviews}
+              manageableById={manageableById}
+              confirmDeleteId={confirmDeleteId}
+              setConfirmDeleteId={setConfirmDeleteId}
+              deletingReviewId={deletingReviewId}
+              onEditReview={onEditReview}
+              onDeleteReview={onDeleteReview}
+            />
           )}
         </div>
       )}

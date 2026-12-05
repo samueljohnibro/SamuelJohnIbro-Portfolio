@@ -1273,6 +1273,10 @@ export function PortfolioPage({
           project={expandedProject}
           reviews={reviews}
           onClose={handleClosePreview}
+          onReviewProject={handleOpenProjectReview}
+          onEditReview={handleEditReview}
+          onDeleteReview={handleDeleteReview}
+          deletingReviewId={deletingReviewId}
         />
       )}
 

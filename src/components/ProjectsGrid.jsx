@@ -175,6 +175,7 @@ export function ProjectsGrid({
                 reviewCount={reviewCount}
                 averageRating={averageRating}
                 isReviewsExpanded={isReviewsExpanded}
+                layout="grid"
                 drawerIdPrefix="project-comments"
                 onToggleProjectReviews={onToggleProjectReviews}
                 onViewProjectReviews={onViewProjectReviews}

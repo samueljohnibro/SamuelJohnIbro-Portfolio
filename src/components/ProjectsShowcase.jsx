@@ -298,6 +298,12 @@ export function ProjectsShowcase({
                 const isCurrent = idx === safeIndex
                 const projLive = isProjectLive(proj)
                 const numLabel = proj.number || String(idx + 1).padStart(2, '0')
+                const { reviewCount: tabReviewCount, averageRating: tabRating } =
+                  getProjectReviewMeta(
+                    proj.id,
+                    reviewsGroupedByProject[proj.id] || [],
+                    reviewsByTarget
+                  )
                 return (
                   <button
                     key={proj.id}
@@ -310,6 +316,14 @@ export function ProjectsShowcase({
                     <span className="project-deck-tab-dot" aria-hidden="true" />
                     <span className="project-deck-tab-num">{numLabel}</span>
                     <span className="project-deck-tab-title">{proj.title}</span>
+                    {showReviewsIntegration && tabReviewCount > 0 && (
+                      <span
+                        className="project-deck-tab-rating"
+                        aria-label={`${tabRating.toFixed(1)} stars`}
+                      >
+                        ★ {tabRating.toFixed(1)}
+                      </span>
+                    )}
                   </button>
                 )
               })}
@@ -576,6 +590,7 @@ export function ProjectsShowcase({
                             reviewCount={reviewCount}
                             averageRating={averageRating}
                             isReviewsExpanded={isReviewsExpanded}
+                            layout="showcase"
                             drawerIdPrefix="project-deck-comments"
                             onToggleProjectReviews={onToggleProjectReviews}
                             onViewProjectReviews={onViewProjectReviews}

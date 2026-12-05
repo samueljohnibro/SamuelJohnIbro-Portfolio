@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useManageableReviews } from '../hooks/useManageableReviews.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
-import { ProjectCommentAvatar } from './ProjectReviewsWidgets.jsx'
+import {
+  ProjectCommentAvatar,
+  ProjectReviewList,
+} from './ProjectReviewsWidgets.jsx'
 import { StarDisplay } from './StarRating.jsx'
 
 function getPreviewHostname(url) {
@@ -130,7 +134,7 @@ const BUBBLE_HOVER_GRACE_MS = 750
  * Periodically surfaces random reviews for the currently expanded project
  * in the middle of the interactive preview viewport as a soft floating bubble.
  */
-function ProjectPreviewReviewBubble({ projectReviews = [] }) {
+function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
   const [bubble, setBubble] = useState(null)
   const timersRef = useRef([])
   const lastIdRef = useRef(null)
@@ -309,36 +313,81 @@ function ProjectPreviewReviewBubble({ projectReviews = [] }) {
               </span>
             )}
           </div>
+          {onOpenAllReviews && projectReviews.length > 0 && (
+            <button
+              type="button"
+              className="project-review-bubble-all-btn"
+              onClick={(e) => {
+                e.stopPropagation()
+                dismissBubble()
+                onOpenAllReviews()
+              }}
+            >
+              All ({projectReviews.length})
+            </button>
+          )}
         </div>
       </aside>
     </div>
   )
 }
 
-export function ProjectPreviewModal({ project, reviews = [], onClose }) {
+export function ProjectPreviewModal({
+  project,
+  reviews = [],
+  onClose,
+  onReviewProject,
+  onEditReview,
+  onDeleteReview,
+  deletingReviewId = null,
+}) {
   const [viewportMode, setViewportMode] = useState('desktop')
   const [loadedId, setLoadedId] = useState(null)
+  const [showReviewsPanel, setShowReviewsPanel] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const isLoaded = loadedId === project.id
   const hostname = getPreviewHostname(project.liveUrl)
 
-  const projectReviews = useMemo(
-    () =>
-      (reviews || []).filter(
-        (review) =>
-          review &&
-          review.targetType === 'project' &&
-          review.targetId === project.id
-      ),
-    [project.id, reviews]
-  )
+  const projectReviews = useMemo(() => {
+    const matched = (reviews || []).filter(
+      (review) =>
+        review &&
+        review.targetType === 'project' &&
+        review.targetId === project.id
+    )
+    if (matched.length <= 1) return matched
+    return [
+      ...matched.filter((r) => r.featured),
+      ...matched.filter((r) => !r.featured),
+    ]
+  }, [project.id, reviews])
+
+  const averageRating = useMemo(() => {
+    if (projectReviews.length === 0) return 0
+    const sum = projectReviews.reduce(
+      (acc, r) => acc + Number(r.rating || 0),
+      0
+    )
+    return Number((sum / projectReviews.length).toFixed(1))
+  }, [projectReviews])
+
+  const manageableById = useManageableReviews(projectReviews)
 
   useModalFocusTrap({
     isOpen: Boolean(project),
     containerRef: modalRef,
     initialFocusRef: closeButtonRef,
-    onClose,
+    onClose: () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('.review-modal-backdrop')
+      ) {
+        return
+      }
+      onClose?.()
+    },
   })
 
   const modalContent = (
@@ -370,6 +419,22 @@ export function ProjectPreviewModal({ project, reviews = [], onClose }) {
           </div>
 
           <div className="project-modal-actions">
+            <button
+              type="button"
+              className={`project-modal-reviews-btn${showReviewsPanel ? ' is-active' : ''}`}
+              aria-expanded={showReviewsPanel}
+              onClick={() => setShowReviewsPanel((prev) => !prev)}
+            >
+              <span aria-hidden="true">
+                {projectReviews.length > 0 ? '★' : '☆'}
+              </span>
+              <span>
+                {projectReviews.length > 0
+                  ? `${averageRating.toFixed(1)} (${projectReviews.length})`
+                  : 'Reviews'}
+              </span>
+            </button>
+
             <div
               className="project-modal-viewport-toggle"
               role="group"
@@ -416,7 +481,7 @@ export function ProjectPreviewModal({ project, reviews = [], onClose }) {
         </div>
 
         <div
-          className={`project-modal-body${viewportMode === 'mobile' ? ' is-mobile' : ''}`}
+          className={`project-modal-body${viewportMode === 'mobile' ? ' is-mobile' : ''}${showReviewsPanel ? ' has-reviews-open' : ''}`}
         >
           <div
             className={`project-modal-stage${viewportMode === 'mobile' ? ' is-mobile' : ''}`}
@@ -433,10 +498,85 @@ export function ProjectPreviewModal({ project, reviews = [], onClose }) {
               className={`project-modal-iframe${isLoaded ? ' is-loaded' : ''}`}
             />
 
-            {projectReviews.length > 0 && (
-              <ProjectPreviewReviewBubble projectReviews={projectReviews} />
+            {projectReviews.length > 0 && !showReviewsPanel && (
+              <ProjectPreviewReviewBubble
+                projectReviews={projectReviews}
+                onOpenAllReviews={() => setShowReviewsPanel(true)}
+              />
             )}
           </div>
+
+          {showReviewsPanel && (
+            <aside
+              className="project-modal-reviews-panel"
+              aria-label={`Reviews for ${project.title}`}
+            >
+              <div className="project-modal-reviews-head">
+                <div className="project-modal-reviews-heading">
+                  <span className="project-comments-title">
+                    {project.title} Reviews ({projectReviews.length})
+                  </span>
+                  {projectReviews.length > 0 && (
+                    <span className="project-modal-reviews-avg">
+                      ★ {averageRating.toFixed(1)} avg
+                    </span>
+                  )}
+                </div>
+
+                <div className="project-modal-reviews-controls">
+                  {onReviewProject && (
+                    <button
+                      type="button"
+                      className="project-review-action"
+                      onClick={(e) => onReviewProject(project.id, e.currentTarget)}
+                    >
+                      + Review
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="project-modal-close"
+                    onClick={() => setShowReviewsPanel(false)}
+                    aria-label="Close project reviews panel"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              <div className="project-modal-reviews-body">
+                {projectReviews.length === 0 ? (
+                  <div className="project-comments-empty">
+                    <p>
+                      No reviews for {project.title} yet. Be the first to share
+                      your experience!
+                    </p>
+                    {onReviewProject && (
+                      <button
+                        type="button"
+                        className="project-review-action"
+                        onClick={(e) =>
+                          onReviewProject(project.id, e.currentTarget)
+                        }
+                      >
+                        + Write First Review
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <ProjectReviewList
+                    projectReviews={projectReviews}
+                    manageableById={manageableById}
+                    confirmDeleteId={confirmDeleteId}
+                    setConfirmDeleteId={setConfirmDeleteId}
+                    deletingReviewId={deletingReviewId}
+                    onEditReview={onEditReview}
+                    onDeleteReview={onDeleteReview}
+                  />
+                )}
+              </div>
+            </aside>
+          )}
         </div>
       </div>
     </div>
