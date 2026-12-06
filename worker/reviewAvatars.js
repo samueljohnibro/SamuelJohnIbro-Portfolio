@@ -5,7 +5,7 @@ import {
 } from '../src/data/reviewsMeta.js'
 import { sha256BytesHex } from './shared.js'
 
-export const AVATAR_RESOLVER_VERSION = 'v4'
+export const AVATAR_RESOLVER_VERSION = 'v5'
 
 const AVATAR_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -13,10 +13,11 @@ const ALLOWED_AVATAR_MIME_RE = /^image\/(jpeg|jpg|png|webp|gif|avif)\b/i
 const UPLOADED_PHOTO_RE = /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i
 
 const SOCIAL_PREVIEW_UAS = [
-  'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
-  'WhatsApp/2.23.20.0',
   'Twitterbot/1.0',
-  'Discordbot/2.0',
+  'WhatsApp/2.23.20.0',
+  'TelegramBot (like TwitterBot)',
+  'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
+  'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
   AVATAR_USER_AGENT,
 ]
 
@@ -310,14 +311,24 @@ async function resolveGitHubAvatar(username, { fetchImpl = fetch } = {}) {
   }
 }
 
-async function resolveViaUnavatar(provider, handle, platform, { fetchImpl = fetch } = {}) {
+async function resolveViaUnavatar(
+  provider,
+  handle,
+  platform,
+  { fetchImpl = fetch, apiKey = '' } = {}
+) {
   const cleanHandle = String(handle || '').replace(/^@/, '').trim()
   if (!cleanHandle) return ''
   const inlineExpiringCdn = INLINE_EXPIRING_PLATFORMS.has(platform)
   const jsonUrl = `https://unavatar.io/${encodeURIComponent(provider)}/${encodeURIComponent(cleanHandle)}?json&fallback=false`
+  const apiHeaders = apiKey ? { 'x-api-key': apiKey } : {}
   try {
     const res = await fetchImpl(jsonUrl, {
-      headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
+      headers: {
+        'User-Agent': AVATAR_USER_AGENT,
+        Accept: 'application/json',
+        ...apiHeaders,
+      },
       signal: AbortSignal.timeout(3500),
     })
     if (!res.ok) return ''
@@ -341,6 +352,7 @@ async function resolveViaUnavatar(provider, handle, platform, { fetchImpl = fetc
       headers: {
         'User-Agent': AVATAR_USER_AGENT,
         Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
+        ...apiHeaders,
       },
       redirect: 'follow',
       signal: AbortSignal.timeout(3500),
@@ -368,16 +380,48 @@ async function resolveViaUnavatar(provider, handle, platform, { fetchImpl = fetc
       }
     }
   } catch {
-    // Graceful fallback to HTML crawler
+    // Graceful fallback
   }
   return ''
 }
 
-async function resolveXAvatar(handle, { fetchImpl = fetch } = {}) {
+async function resolveInstagramProfileApi(handle, { fetchImpl = fetch } = {}) {
   const cleanHandle = String(handle || '').replace(/^@/, '').trim()
   if (!cleanHandle) return ''
-  const viaUnavatar = await resolveViaUnavatar('x', cleanHandle, 'x', { fetchImpl })
-  if (viaUnavatar) return viaUnavatar
+  try {
+    const res = await fetchImpl(
+      `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(cleanHandle)}`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+          'x-ig-app-id': '936619743392459',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(4000),
+      }
+    )
+    if (!res.ok) return ''
+    const payload = await res.json().catch(() => null)
+    const user = payload?.data?.user
+    const candidate = String(
+      user?.profile_pic_url_hd || user?.profile_pic_url || ''
+    ).trim()
+    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'instagram')) {
+      return ''
+    }
+    const verified = await fetchVerifiedImage(candidate, 'instagram', {
+      inlineIfSmall: true,
+      maxInlineBytes: 220 * 1024,
+      fetchImpl,
+    })
+    return verified?.url || ''
+  } catch {
+    return ''
+  }
+}
+
+async function resolveFxTwitterAvatar(cleanHandle, { fetchImpl = fetch } = {}) {
   try {
     const res = await fetchImpl(
       `https://api.fxtwitter.com/${encodeURIComponent(cleanHandle)}`,
@@ -402,6 +446,22 @@ async function resolveXAvatar(handle, { fetchImpl = fetch } = {}) {
   } catch {
     return ''
   }
+}
+
+async function resolveXAvatar(
+  handle,
+  { fetchImpl = fetch, unavatarApiKey = '' } = {}
+) {
+  const cleanHandle = String(handle || '').replace(/^@/, '').trim()
+  if (!cleanHandle) return ''
+  return await resolveFirstValid([
+    () => resolveFxTwitterAvatar(cleanHandle, { fetchImpl }),
+    () =>
+      resolveViaUnavatar('x', cleanHandle, 'x', {
+        fetchImpl,
+        apiKey: unavatarApiKey,
+      }),
+  ])
 }
 
 async function resolveBlueskyAvatar(actor, { fetchImpl = fetch } = {}) {
@@ -489,29 +549,57 @@ async function resolveDevtoAvatar(username, { fetchImpl = fetch } = {}) {
   }
 }
 
-async function resolveRedditAvatar(username, { fetchImpl = fetch } = {}) {
+async function resolveRedditAvatar(
+  username,
+  { fetchImpl = fetch, unavatarApiKey = '' } = {}
+) {
   const cleanUser = String(username || '').replace(/^@/, '').trim()
   if (!cleanUser) return ''
-  try {
-    const res = await fetchImpl(
-      `https://unavatar.io/reddit/${encodeURIComponent(cleanUser)}?json&fallback=false`,
-      {
-        headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+  return await resolveFirstValid([
+    async () => {
+      try {
+        const res = await fetchImpl(
+          `https://www.reddit.com/user/${encodeURIComponent(cleanUser)}/about.json`,
+          {
+            headers: {
+              'User-Agent': AVATAR_USER_AGENT,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(3500),
+          }
+        )
+        if (!res.ok) return ''
+        const data = await res.json().catch(() => null)
+        const rawCandidate = String(
+          data?.data?.icon_img || data?.data?.snoovatar_img || ''
+        )
+          .replace(/&amp;/g, '&')
+          .trim()
+        if (
+          !rawCandidate ||
+          isPlaceholderOrMissingAvatar(rawCandidate, 'reddit')
+        ) {
+          return ''
+        }
+        const verified = await fetchVerifiedImage(rawCandidate, 'reddit', {
+          inlineIfSmall: false,
+          fetchImpl,
+        })
+        return verified?.url || ''
+      } catch {
+        return ''
       }
-    )
-    if (!res.ok) return ''
-    const data = await res.json().catch(() => null)
-    const candidate = data?.url || ''
-    if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'reddit')) return ''
-    const verified = await fetchVerifiedImage(candidate, 'reddit', {
-      inlineIfSmall: false,
-      fetchImpl,
-    })
-    return verified?.url || ''
-  } catch {
-    return ''
-  }
+    },
+    ...(unavatarApiKey
+      ? [
+          () =>
+            resolveViaUnavatar('reddit', cleanUser, 'reddit', {
+              fetchImpl,
+              apiKey: unavatarApiKey,
+            }),
+        ]
+      : []),
+  ])
 }
 
 async function resolveFirstValid(tasks = []) {
@@ -531,45 +619,48 @@ async function resolveHtmlProfileAvatar(parsed, platform, { fetchImpl = fetch } 
       ? [AVATAR_USER_AGENT, SOCIAL_PREVIEW_UAS[0]]
       : SOCIAL_PREVIEW_UAS
 
-  for (const ua of userAgents) {
-    try {
-      const pageRes = await fetchImpl(parsed.toString(), {
-        headers: {
-          'User-Agent': ua,
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(3200),
-      })
-      if (!pageRes.ok) continue
-
-      const htmlChunk = await readHtmlHeadChunk(pageRes, 384 * 1024)
-      const candidates = extractMetaImageCandidates(htmlChunk, parsed.origin)
-      if (candidates.length === 0) continue
-
-      for (const candidate of candidates) {
-        if (isPlaceholderOrMissingAvatar(candidate, platform)) continue
-        const verified = await fetchVerifiedImage(candidate, platform, {
-          inlineIfSmall: inlineExpiringCdn,
-          fetchImpl,
+  return await resolveFirstValid(
+    userAgents.map((ua) => async () => {
+      try {
+        const pageRes = await fetchImpl(parsed.toString(), {
+          headers: {
+            'User-Agent': ua,
+            Accept:
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(4500),
         })
-        if (verified?.url) {
-          return verified.url
+        if (!pageRes.ok) return ''
+
+        const htmlChunk = await readHtmlHeadChunk(pageRes, 384 * 1024)
+        const candidates = extractMetaImageCandidates(htmlChunk, parsed.origin)
+        if (candidates.length === 0) return ''
+
+        for (const candidate of candidates) {
+          if (isPlaceholderOrMissingAvatar(candidate, platform)) continue
+          const verified = await fetchVerifiedImage(candidate, platform, {
+            inlineIfSmall: inlineExpiringCdn,
+            maxInlineBytes: 220 * 1024,
+            fetchImpl,
+          })
+          if (verified?.url) {
+            return verified.url
+          }
         }
+      } catch {
+        // Ignore single UA error
       }
-    } catch {
-      // try next User-Agent
-    }
-  }
-  return ''
+      return ''
+    })
+  )
 }
 
 export async function resolveAvatarFromProfileUrl(
   profileUrl,
   explicitPlatform = '',
-  { fetchImpl = fetch } = {}
+  { fetchImpl = fetch, unavatarApiKey = '' } = {}
 ) {
   if (!profileUrl || typeof profileUrl !== 'string') return ''
   try {
@@ -587,7 +678,7 @@ export async function resolveAvatarFromProfileUrl(
     }
     if (platform === 'x') {
       if (!segments[0]) return ''
-      return await resolveXAvatar(segments[0], { fetchImpl })
+      return await resolveXAvatar(segments[0], { fetchImpl, unavatarApiKey })
     }
     if (platform === 'linkedin') {
       const slug =
@@ -595,47 +686,64 @@ export async function resolveAvatarFromProfileUrl(
           ? segments[1]
           : segments[0]
       return await resolveFirstValid([
-        ...(slug
-          ? [() => resolveViaUnavatar('linkedin', slug, 'linkedin', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'linkedin', { fetchImpl }),
+        ...(slug
+          ? [
+              () =>
+                resolveViaUnavatar('linkedin', slug, 'linkedin', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'instagram') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
-      const tasks = [
+      return await resolveFirstValid([
         () => resolveHtmlProfileAvatar(parsed, 'instagram', { fetchImpl }),
-      ]
-      if (handle) {
-        // Meta's Threads profile is 1:1 bound to the same Instagram account and mirrors its scontent.cdninstagram.com avatar
-        tasks.push(
-          () => resolveViaUnavatar('threads', handle, 'instagram', { fetchImpl }),
-          () =>
-            resolveHtmlProfileAvatar(
-              new URL(`https://www.threads.net/@${encodeURIComponent(handle)}`),
-              'instagram',
-              { fetchImpl }
-            )
-        )
-      }
-      return await resolveFirstValid(tasks)
+        ...(handle
+          ? [() => resolveInstagramProfileApi(handle, { fetchImpl })]
+          : []),
+        ...(handle && unavatarApiKey
+          ? [
+              () =>
+                resolveViaUnavatar('instagram', handle, 'instagram', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
+      ])
     }
     if (platform === 'facebook') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle && handle !== 'profile.php'
-          ? [() => resolveViaUnavatar('facebook', handle, 'facebook', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'facebook', { fetchImpl }),
+        ...(handle && handle !== 'profile.php'
+          ? [
+              () =>
+                resolveViaUnavatar('facebook', handle, 'facebook', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'threads') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('threads', handle, 'threads', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'threads', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('threads', handle, 'threads', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'youtube') {
@@ -645,46 +753,76 @@ export async function resolveAvatarFromProfileUrl(
           ? segments[1]
           : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('youtube', handle, 'youtube', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'youtube', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('youtube', handle, 'youtube', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'tiktok') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('tiktok', handle, 'tiktok', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'tiktok', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('tiktok', handle, 'tiktok', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'telegram') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('telegram', handle, 'telegram', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'telegram', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('telegram', handle, 'telegram', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'twitch') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('twitch', handle, 'twitch', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'twitch', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('twitch', handle, 'twitch', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'dribbble') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('dribbble', handle, 'dribbble', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'dribbble', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('dribbble', handle, 'dribbble', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'substack') {
@@ -693,10 +831,16 @@ export async function resolveAvatarFromProfileUrl(
     if (platform === 'soundcloud') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        ...(handle
-          ? [() => resolveViaUnavatar('soundcloud', handle, 'soundcloud', { fetchImpl })]
-          : []),
         () => resolveHtmlProfileAvatar(parsed, 'soundcloud', { fetchImpl }),
+        ...(handle
+          ? [
+              () =>
+                resolveViaUnavatar('soundcloud', handle, 'soundcloud', {
+                  fetchImpl,
+                  apiKey: unavatarApiKey,
+                }),
+            ]
+          : []),
       ])
     }
     if (platform === 'bluesky') {
@@ -708,7 +852,11 @@ export async function resolveAvatarFromProfileUrl(
       if (!segments[0]) return ''
       return await resolveFirstValid([
         () => resolveGitLabAvatar(segments[0], { fetchImpl }),
-        () => resolveViaUnavatar('gitlab', segments[0], 'gitlab', { fetchImpl }),
+        () =>
+          resolveViaUnavatar('gitlab', segments[0], 'gitlab', {
+            fetchImpl,
+            apiKey: unavatarApiKey,
+          }),
       ])
     }
     if (platform === 'devto') {
@@ -719,7 +867,7 @@ export async function resolveAvatarFromProfileUrl(
       const user =
         segments[0] === 'u' || segments[0] === 'user' ? segments[1] : ''
       if (!user) return ''
-      return await resolveRedditAvatar(user, { fetchImpl })
+      return await resolveRedditAvatar(user, { fetchImpl, unavatarApiKey })
     }
 
     return await resolveHtmlProfileAvatar(parsed, platform, { fetchImpl })
@@ -736,7 +884,7 @@ export async function resolveAvatarFromProfileUrl(
 export async function resolveReviewerAvatar(
   uploadedPhoto,
   profiles = [],
-  { fetchImpl = fetch } = {}
+  { fetchImpl = fetch, unavatarApiKey = '' } = {}
 ) {
   if (typeof uploadedPhoto === 'string') {
     const trimmed = uploadedPhoto.trim()
@@ -751,7 +899,10 @@ export async function resolveReviewerAvatar(
         const url = typeof entry === 'string' ? entry : entry?.url
         const platform = typeof entry === 'object' ? entry?.platform || '' : ''
         if (!url) return Promise.resolve('')
-        return resolveAvatarFromProfileUrl(url, platform, { fetchImpl })
+        return resolveAvatarFromProfileUrl(url, platform, {
+          fetchImpl,
+          unavatarApiKey,
+        })
       })
     )
 

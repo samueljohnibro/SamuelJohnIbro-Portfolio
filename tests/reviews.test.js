@@ -251,8 +251,7 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
     expect(avatar).toMatch(/^data:image\/jpeg;base64,/)
   })
 
-  it('falls back to bound Threads scontent avatar when direct Instagram HTML is blocked', async () => {
-    const realJpeg = buildJpegBytes(1500)
+  it('never falls back to Threads when direct Instagram profile extraction fails', async () => {
     const mockFetch = async (input) => {
       const url = typeof input === 'string' ? input : input.url
       if (url.startsWith('https://www.instagram.com/')) {
@@ -261,15 +260,41 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
           headers: { 'Content-Type': 'text/html' },
         })
       }
-      if (url.includes('unavatar.io/threads/amy.ibro')) {
+      if (url.includes('threads.net') || url.includes('unavatar.io/threads')) {
+        throw new Error('Cross-platform Threads lookup must NEVER be called for Instagram links')
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [{ platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/amy.ibro/' }],
+      { fetchImpl: mockFetch }
+    )
+    expect(result).toEqual({
+      avatarUrl: '',
+      avatarSource: '',
+    })
+  })
+
+  it('extracts exact Instagram avatar from Instagram web_profile_info API when available', async () => {
+    const realJpeg = buildJpegBytes(1500)
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.includes('instagram.com/api/v1/users/web_profile_info/?username=amy.ibro')) {
         return new Response(
           JSON.stringify({
-            url: 'https://scontent.cdninstagram.com/v/t51/amy_threads_avatar.jpg',
+            data: {
+              user: {
+                profile_pic_url_hd:
+                  'https://scontent.cdninstagram.com/v/t51.82787-19/amy_exact_hd.jpg',
+              },
+            },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
-      if (url === 'https://scontent.cdninstagram.com/v/t51/amy_threads_avatar.jpg') {
+      if (url === 'https://scontent.cdninstagram.com/v/t51.82787-19/amy_exact_hd.jpg') {
         return new Response(realJpeg, {
           status: 200,
           headers: { 'Content-Type': 'image/jpeg' },
@@ -287,6 +312,39 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
     expect(result.avatarUrl).toMatch(/^data:image\/jpeg;base64,/)
   })
 
+  it('extracts Reddit avatar from reddit.com/user/<username>/about.json directly', async () => {
+    const realPng = buildPngBytes(256, 256, 3200)
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url === 'https://www.reddit.com/user/spez/about.json') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              icon_img: 'https://styles.redditmedia.com/t5_abc/styles/profileIcon_123.png?width=256&amp;s=xyz',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url === 'https://styles.redditmedia.com/t5_abc/styles/profileIcon_123.png?width=256&s=xyz') {
+        return new Response(realPng, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const avatar = await resolveAvatarFromProfileUrl(
+      'https://www.reddit.com/u/spez',
+      'reddit',
+      { fetchImpl: mockFetch }
+    )
+    expect(avatar).toBe(
+      'https://styles.redditmedia.com/t5_abc/styles/profileIcon_123.png?width=256&s=xyz'
+    )
+  })
+
   it('skips Meta default silhouette (464760996_1254146839119862) and picks the next profile with a real photo', async () => {
     const realXAvatar = buildJpegBytes(1600)
     const mockFetch = async (input) => {
@@ -295,14 +353,6 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
         return new Response(
           '<html><head><meta property="og:image" content="https://scontent.cdninstagram.com/v/t51/464760996_1254146839119862_7177076715743511653_n.jpg" /></head></html>',
           { status: 200, headers: { 'Content-Type': 'text/html' } }
-        )
-      }
-      if (url.includes('unavatar.io/threads/default.user')) {
-        return new Response(
-          JSON.stringify({
-            url: 'https://scontent.cdninstagram.com/v/t51/464760996_1254146839119862_n.jpg',
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
       if (url.includes('unavatar.io/x/nextuser')) {

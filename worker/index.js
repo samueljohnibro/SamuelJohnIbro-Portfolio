@@ -1130,11 +1130,14 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
 
     if (uncheckedRows.length > 0) {
       const checkedStamp = `${versionPrefix}${new Date().toISOString()}`
+      const unavatarApiKey = String(options?.unavatarApiKey || '').trim()
       await Promise.all(
         uncheckedRows.map(async (row) => {
           try {
             const profiles = parseJsonArraySafe(row.profiles_json)
-            const resolved = await resolveReviewerAvatar('', profiles)
+            const resolved = await resolveReviewerAvatar('', profiles, {
+              unavatarApiKey,
+            })
             row.avatar_url = resolved.avatarUrl || ''
             row.avatar_source = resolved.avatarSource || ''
             row.avatar_checked_at = checkedStamp
@@ -2305,7 +2308,10 @@ async function handleApi(request, env, url, ctx) {
       extractOwnedReviewTokensFromRequest(request, secret),
     ])
     const [reviewPayload, settings, challengeToken] = await Promise.all([
-      readApprovedReviewsAndSummary(env.DB, viewerIpHash, { ownedTokenHashes }),
+      readApprovedReviewsAndSummary(env.DB, viewerIpHash, {
+        ownedTokenHashes,
+        unavatarApiKey: env.UNAVATAR_API_KEY?.trim() || '',
+      }),
       getReviewsSettings(env),
       issueReviewChallenge(secret),
     ])
@@ -2579,7 +2585,10 @@ async function handleApi(request, env, url, ctx) {
     const reviewId = crypto.randomUUID().replace(/-/g, '')
     const editToken = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '')
     const editTokenHash = await sha256Hex(editToken)
-    const resolvedAvatar = await resolveReviewerAvatar(body?.photo, profiles)
+    const unavatarApiKey = env.UNAVATAR_API_KEY?.trim() || ''
+    const resolvedAvatar = await resolveReviewerAvatar(body?.photo, profiles, {
+      unavatarApiKey,
+    })
 
     await env.DB.prepare(
       `INSERT INTO reviews (
@@ -2806,17 +2815,20 @@ async function handleApi(request, env, url, ctx) {
     const profilesChanged = nextProfilesJson !== (existingRow.profiles_json || '[]')
     let nextAvatarUrl = existingRow.avatar_url || ''
     let nextAvatarSource = existingRow.avatar_source || (nextAvatarUrl.startsWith('data:image/') ? 'upload' : nextAvatarUrl ? 'profile' : '')
+    const unavatarApiKey = env.UNAVATAR_API_KEY?.trim() || ''
     if (
       typeof body?.photo === 'string' &&
       /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i.test(body.photo.trim())
     ) {
-      const resAv = await resolveReviewerAvatar(body.photo, profiles)
+      const resAv = await resolveReviewerAvatar(body.photo, profiles, {
+        unavatarApiKey,
+      })
       nextAvatarUrl = resAv.avatarUrl
       nextAvatarSource = resAv.avatarSource
     } else if (body?.removePhoto === true) {
       const resAv =
         profiles.length > 0
-          ? await resolveReviewerAvatar('', profiles)
+          ? await resolveReviewerAvatar('', profiles, { unavatarApiKey })
           : { avatarUrl: '', avatarSource: '' }
       nextAvatarUrl = resAv.avatarUrl
       nextAvatarSource = resAv.avatarSource
@@ -2824,7 +2836,7 @@ async function handleApi(request, env, url, ctx) {
       if (profilesChanged || (!nextAvatarUrl && profiles.length > 0)) {
         const resAv =
           profiles.length > 0
-            ? await resolveReviewerAvatar('', profiles)
+            ? await resolveReviewerAvatar('', profiles, { unavatarApiKey })
             : { avatarUrl: '', avatarSource: '' }
         nextAvatarUrl = resAv.avatarUrl
         nextAvatarSource = resAv.avatarSource
