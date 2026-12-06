@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PORTFOLIO } from '../src/data/defaultPortfolio.js'
+import {
+  DEFAULT_PORTFOLIO,
+  sortProjectsByStatusAndTimeline,
+} from '../src/data/defaultPortfolio.js'
 import {
   DEFAULT_CARD_OG_IMAGE_PATH,
   DEFAULT_PORTRAIT_OG_IMAGE_PATH,
   applyLargeCardPreviewVariant,
+  buildJsonLdGraph,
+  buildLlmsTxt,
   buildOembedPayload,
+  buildSitemapXml,
   buildSocialPreviewHtml,
   isLargeCardOnlyBot,
   isSocialPreviewBot,
@@ -141,5 +147,26 @@ describe('portfolio social preview & SEO metadata', () => {
     )
     expect(payload.thumbnail_width).toBe(600)
     expect(payload.thumbnail_height).toBe(600)
+  })
+
+  it('positions DF1 as project 01 with frame-safe preview and indexes it in SEO outputs', () => {
+    const sorted = sortProjectsByStatusAndTimeline(DEFAULT_PORTFOLIO.projects)
+    expect(sorted[0].id).toBe('df1')
+    expect(sorted[0].number).toBe('01')
+    expect(sorted[0].liveUrl).toBe('https://df1.sjip.workers.dev/')
+    expect(sorted[0].previewImage).toBe('/assets/df1-preview.jpg')
+
+    const graph = buildJsonLdGraph(DEFAULT_PORTFOLIO, 'https://sji.sjip.workers.dev')
+    const projectsNode = graph['@graph'].find((n) => n['@id']?.endsWith('/#projects'))
+    expect(projectsNode.itemListElement[0].item.name).toBe('DF1')
+    expect(projectsNode.itemListElement[0].item.url).toBe('https://df1.sjip.workers.dev/')
+
+    const sitemap = buildSitemapXml(DEFAULT_PORTFOLIO, 'https://sji.sjip.workers.dev')
+    expect(sitemap).toContain('/assets/df1-logo.png')
+    expect(sitemap).toContain('/assets/df1-preview.jpg')
+
+    const llms = buildLlmsTxt(DEFAULT_PORTFOLIO, 'https://sji.sjip.workers.dev')
+    expect(llms).toContain('### DF1 (LIVE)')
+    expect(llms).toContain('https://df1.sjip.workers.dev/')
   })
 })

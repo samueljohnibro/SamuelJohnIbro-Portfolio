@@ -27,6 +27,7 @@ import {
   formatWhatsappUrl,
   parseRecipientNames,
 } from '../data/reviewsMeta.js'
+import { AiKeysPanel } from './AiKeysPanel.jsx'
 import { CredentialsAdminPanel } from './CredentialsAdminPanel.jsx'
 import { ExperienceAdminPanel } from './ExperienceAdminPanel.jsx'
 import { MediaField } from './MediaField.jsx'
@@ -40,6 +41,7 @@ import './admin.css'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'ai-keys', label: 'AI API Keys' },
   { id: 'hero', label: 'Hero & Brand' },
   { id: 'about', label: 'About' },
   { id: 'experience', label: 'Experience' },
@@ -307,6 +309,7 @@ export default function AdminApp() {
       trash: 0,
     },
   })
+  const [aiStatus, setAiStatus] = useState({ configured: false })
   const [isSaving, setIsSaving] = useState(false)
   const [vaultUploading, setVaultUploading] = useState(false)
   const [vaultProgress, setVaultProgress] = useState(0)
@@ -479,9 +482,10 @@ export default function AdminApp() {
   }, [])
 
   const loadAdminWorkspace = useCallback(async () => {
-    const [portfolioRes, mediaRes] = await Promise.all([
+    const [portfolioRes, mediaRes, aiRes] = await Promise.all([
       fetch('/api/admin/portfolio', { cache: 'no-store' }),
       fetch('/api/admin/media', { cache: 'no-store' }),
+      fetch('/api/admin/credentials/ai-status', { cache: 'no-store' }),
       loadAdminReviews(),
       loadAdminExperiences(),
     ])
@@ -497,6 +501,11 @@ export default function AdminApp() {
     if (mediaRes.ok) {
       const mPayload = await mediaRes.json()
       setUploadedMedia(mPayload.files || [])
+    }
+
+    if (aiRes?.ok) {
+      const aPayload = await aiRes.json().catch(() => null)
+      if (aPayload) setAiStatus(aPayload)
     }
   }, [loadAdminReviews, loadAdminExperiences])
 
@@ -930,6 +939,7 @@ export default function AdminApp() {
     TABS.find((t) => t.id === activeTab)?.label || 'Overview'
 
   const getTabCount = (tabId) => {
+    if (tabId === 'ai-keys') return aiStatus.configured ? '✓' : 'Setup'
     if (tabId === 'experience') return experiencesState.counts?.total ?? null
     if (tabId === 'projects') return draft.projects.length
     if (tabId === 'skills') return draft.skills.length
@@ -1178,6 +1188,26 @@ export default function AdminApp() {
                   </div>
                 </div>
 
+                <div className="admin-item-card ai-overview-banner" style={{ marginBottom: 18 }}>
+                  <div className="admin-item-head" style={{ marginBottom: 6 }}>
+                    <div>
+                      <strong>AI API Keys — Gemini &amp; OpenAI</strong>
+                      <p className="admin-field-hint" style={{ marginTop: 4 }}>
+                        {aiStatus.configured
+                          ? `Gemini: ${aiStatus.geminiConfigured ? `Connected (${aiStatus.geminiMasked})` : 'Not set'} · OpenAI: ${aiStatus.openaiConfigured ? `Connected (${aiStatus.openaiMasked})` : 'Not set'}`
+                          : 'Paste or upload your Gemini and/or OpenAI API keys in 1 step for OCR, credential drafting, and AI content assistance.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-sm admin-btn-gold"
+                      onClick={() => openTab('ai-keys')}
+                    >
+                      {aiStatus.configured ? 'Manage AI Keys →' : 'Add Gemini / OpenAI Keys →'}
+                    </button>
+                  </div>
+                </div>
+
                 <div className="admin-stats-grid">
                   {[
                     {
@@ -1339,6 +1369,25 @@ export default function AdminApp() {
                     </button>
                   </div>
                 </div>
+              </section>
+            )}
+
+            {activeTab === 'ai-keys' && (
+              <section className="admin-panel">
+                <div className="admin-panel-header">
+                  <div>
+                    <h2>AI API Keys (Gemini &amp; OpenAI)</h2>
+                    <p>
+                      Connect Google Gemini and OpenAI in one step. Keys are encrypted at rest with AES-GCM in Cloudflare D1 and used strictly server-side.
+                    </p>
+                  </div>
+                </div>
+
+                <AiKeysPanel
+                  initialStatus={aiStatus}
+                  onStatusChange={setAiStatus}
+                  onNotify={notify}
+                />
               </section>
             )}
 
@@ -2203,6 +2252,8 @@ export default function AdminApp() {
                               isLive: true,
                               date: new Date().toISOString().slice(0, 10),
                               logo: null,
+                              previewImage: '',
+                              tagline: '',
                               title: 'New Project',
                               description: '',
                               tags: [],
@@ -2476,6 +2527,45 @@ export default function AdminApp() {
                           }
                           onNotify={notify}
                         />
+
+                        <MediaField
+                          label="Preview Image (Optional — overrides live iframe for frame-restricted apps)"
+                          value={project.previewImage || ''}
+                          allowClear
+                          placeholder="/assets/df1-preview.jpg or /media/... or https://..."
+                          onChange={(src) =>
+                            setDraft((d) => ({
+                              ...d,
+                              projects: d.projects.map((p, i) =>
+                                i === idx ? { ...p, previewImage: src } : p
+                              ),
+                            }))
+                          }
+                          uploadedMedia={uploadedMedia}
+                          onMediaUploaded={(file) =>
+                            setUploadedMedia((prev) => [file, ...prev])
+                          }
+                          onNotify={notify}
+                        />
+
+                        <div className="admin-field">
+                          <label className="admin-field-label">Tagline (Optional)</label>
+                          <input
+                            className="admin-input"
+                            value={project.tagline || ''}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                projects: d.projects.map((p, i) =>
+                                  i === idx
+                                    ? { ...p, tagline: e.target.value }
+                                    : p
+                                ),
+                              }))
+                            }
+                            placeholder="e.g. Improve the quality. Preserve the original."
+                          />
+                        </div>
 
                         <div className="admin-field">
                           <label className="admin-field-label">Description</label>
@@ -3197,6 +3287,8 @@ export default function AdminApp() {
                 onChangeSectionConfig={(nextCfg) =>
                   setDraft((d) => ({ ...d, credentialsSection: nextCfg }))
                 }
+                onAiStatusChange={setAiStatus}
+                onOpenAiKeysTab={() => openTab('ai-keys')}
                 onNotify={notify}
               />
             )}
@@ -3204,6 +3296,7 @@ export default function AdminApp() {
             {activeTab === 'system' && (
               <SystemAdminPanel
                 sessionUser={sessionState.user}
+                onOpenTab={openTab}
                 onNotify={notify}
               />
             )}

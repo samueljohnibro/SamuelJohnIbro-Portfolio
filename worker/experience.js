@@ -192,21 +192,38 @@ export async function seedVerifiedDraftExperiencesIfFresh(db) {
         'Through **chomkaTECH™**, I explore ideas, design and engineer digital products, and build software around real problems and real users across web, cloud, and audio-creative tools.',
         JSON.stringify([
           'Concept-to-production software design, development, testing, and iteration.',
-          'Architecting digital products within the chomkaTECH™ ecosystem.',
+          'Architecting digital products within the chomkaTECH™ ecosystem, including DF1.',
         ]),
-        JSON.stringify(['JavaScript', 'React', 'Flutter', 'AWS', 'Supabase', 'QA']),
+        JSON.stringify([
+          'TypeScript',
+          'JavaScript',
+          'React',
+          'Hono',
+          'Cloudflare Workers',
+          'Cloudflare D1',
+          'Flutter',
+          'AWS',
+          'AI',
+          'Supabase',
+          'QA',
+        ]),
         now,
         now
       ),
       db.prepare(
         `INSERT INTO experience_projects (
           experience_id, project_id, role_note, display_order, created_at
-        ) VALUES (?, 'orbit', 'Core ecosystem product in development', 0, ?)`
+        ) VALUES (?, 'df1', 'Flagship AI media restoration & utility platform', 0, ?)`
       ).bind(chomkaId, now),
       db.prepare(
         `INSERT INTO experience_projects (
           experience_id, project_id, role_note, display_order, created_at
-        ) VALUES (?, 'studio', 'Cross-platform creative workspace in development', 1, ?)`
+        ) VALUES (?, 'orbit', 'Core ecosystem product in development', 1, ?)`
+      ).bind(chomkaId, now),
+      db.prepare(
+        `INSERT INTO experience_projects (
+          experience_id, project_id, role_note, display_order, created_at
+        ) VALUES (?, 'studio', 'Cross-platform creative workspace in development', 2, ?)`
       ).bind(chomkaId, now),
       db.prepare(
         `INSERT INTO experiences (

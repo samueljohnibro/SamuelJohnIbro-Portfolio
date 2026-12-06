@@ -373,8 +373,10 @@ export function ProjectsShowcase({
               if (!isFront && !isPeek1 && !isPeek2) return null
 
               const liveUrl = project.liveUrl || project.url || null
+              const previewImage = project.previewImage || ''
               const isLive = isProjectLive(project)
-              const showPreview = Boolean(liveUrl) && project.showPreview !== false
+              const showPreview =
+                Boolean(liveUrl || previewImage) && project.showPreview !== false
               const numLabel = project.number || String(idx + 1).padStart(2, '0')
               const { projectReviews, reviewCount, averageRating } =
                 getProjectReviewMeta(
@@ -448,6 +450,12 @@ export function ProjectsShowcase({
                               <h3>{project.title}</h3>
                             </div>
                           </div>
+
+                          {project.tagline && (
+                            <p className="project-deck-tagline">
+                              {project.tagline}
+                            </p>
+                          )}
 
                           <p className="project-deck-description">
                             {project.description}
@@ -543,6 +551,7 @@ export function ProjectsShowcase({
                             <ProjectSitePreview
                               title={project.title}
                               url={liveUrl}
+                              previewImage={previewImage}
                               isPaused={isPreviewModalOpen}
                               onExpand={(triggerEl) =>
                                 onOpenPreview(

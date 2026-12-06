@@ -2,6 +2,7 @@
  * Security, RBAC Authorization, Media Visibility & Audit Logging for Cloudflare Worker + D1.
  */
 
+import { getSanitizedAiStatusForAdmin } from './ai.js'
 import {
   base64UrlDecode,
   base64UrlEncode,
@@ -794,10 +795,7 @@ export async function handleAdminSystemRoutes(
     const denied = requirePermission(session, 'portfolio:read')
     if (denied) return denied
 
-    const aiConfigured = Boolean(
-      env?.GEMINI_API_KEY?.trim() || env?.OPENAI_API_KEY?.trim() || env?.AI
-    )
-    const aiProvider = env?.AI_PROVIDER?.trim() || (env?.GEMINI_API_KEY?.trim() ? 'gemini' : env?.OPENAI_API_KEY?.trim() ? 'openai' : env?.AI ? 'cloudflare' : 'none')
+    const aiStatus = await getSanitizedAiStatusForAdmin(env)
 
     const paymentProviders = {
       paystack: Boolean(env?.PAYSTACK_SECRET_KEY?.trim()),
@@ -837,10 +835,17 @@ export async function handleAdminSystemRoutes(
           turnstileConfigured: Boolean(env?.TURNSTILE_SITE_KEY?.trim() && env?.TURNSTILE_SECRET_KEY?.trim()),
         },
         ai: {
-          configured: aiConfigured,
-          provider: aiProvider,
-          model: env?.AI_MODEL?.trim() || (aiProvider === 'gemini' ? 'gemini-2.5-flash' : aiProvider === 'openai' ? 'gpt-4o-mini' : ''),
-          requiredSecrets: aiConfigured ? [] : ['GEMINI_API_KEY (or OPENAI_API_KEY)'],
+          configured: aiStatus.configured,
+          provider: aiStatus.provider,
+          model: aiStatus.model,
+          preferredProvider: aiStatus.preferredProvider,
+          geminiConfigured: aiStatus.geminiConfigured,
+          geminiMasked: aiStatus.geminiMasked,
+          geminiSource: aiStatus.geminiSource,
+          openaiConfigured: aiStatus.openaiConfigured,
+          openaiMasked: aiStatus.openaiMasked,
+          openaiSource: aiStatus.openaiSource,
+          requiredSecrets: aiStatus.configured ? [] : ['GEMINI_API_KEY (or OPENAI_API_KEY)'],
         },
         payments: {
           providers: paymentProviders,

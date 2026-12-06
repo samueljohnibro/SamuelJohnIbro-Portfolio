@@ -650,7 +650,7 @@ export async function generateCredentialAiProfiles(
       status: 503,
       configured: false,
       error:
-        'AI provider is not configured yet. Add GEMINI_API_KEY or OPENAI_API_KEY as a Cloudflare Worker secret.',
+        'AI provider is not configured yet. Open Admin Studio → AI API Keys to save your Gemini or OpenAI key (or set GEMINI_API_KEY / OPENAI_API_KEY as a Cloudflare Worker secret).',
       requiredSecrets: config.requiredSecrets,
     }
   }
@@ -718,7 +718,7 @@ export async function generatePortfolioContentAssist(
       status: 503,
       configured: false,
       error:
-        'AI provider is not configured. Add GEMINI_API_KEY or OPENAI_API_KEY to enable AI drafting.',
+        'AI provider is not configured. Open Admin Studio → AI API Keys to add a Gemini or OpenAI key.',
     }
   }
 

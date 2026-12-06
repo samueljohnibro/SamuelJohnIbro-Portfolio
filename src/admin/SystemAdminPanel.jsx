@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-export function SystemAdminPanel({ sessionUser, onNotify }) {
+export function SystemAdminPanel({ sessionUser, onOpenTab, onNotify }) {
   const [status, setStatus] = useState(null)
   const [auditLogs, setAuditLogs] = useState([])
   const [users, setUsers] = useState([])
@@ -102,8 +102,12 @@ export function SystemAdminPanel({ sessionUser, onNotify }) {
               <li>
                 AI Provider:{' '}
                 {status.integrations?.ai?.configured
-                  ? `${status.integrations.ai.provider} (${status.integrations.ai.model})`
-                  : `Awaiting secret (${(status.integrations?.ai?.requiredSecrets || []).join(', ')})`}
+                  ? `${status.integrations.ai.provider} (${status.integrations.ai.model}) · Gemini: ${
+                      status.integrations.ai.geminiConfigured ? 'Connected' : 'None'
+                    } · OpenAI: ${
+                      status.integrations.ai.openaiConfigured ? 'Connected' : 'None'
+                    }`
+                  : 'Not configured yet'}
               </li>
               <li>
                 Email (Resend):{' '}
@@ -118,6 +122,17 @@ export function SystemAdminPanel({ sessionUser, onNotify }) {
                   : 'Manual payment active; online gateways awaiting secrets'}
               </li>
             </ul>
+            {onOpenTab && (
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn-sm admin-btn-gold"
+                  onClick={() => onOpenTab('ai-keys')}
+                >
+                  Configure Gemini &amp; OpenAI Keys →
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="admin-item-card">

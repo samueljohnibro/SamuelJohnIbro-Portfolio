@@ -544,6 +544,7 @@ async function ensureDatabaseReady(db) {
     await ensureResourcesSchema(db)
     await ensureExperienceSchema(db)
     await seedVerifiedDraftExperiencesIfFresh(db)
+    await applyDf1PortfolioRefreshIfNeeded(db)
 
     initializedDbs.add(db)
     schemaInitPromises.delete(db)
@@ -1345,6 +1346,7 @@ function validatePortfolioUrls(data) {
   for (const project of data.projects || []) {
     check(project.liveUrl || '', false)
     if (project.logo?.src) check(project.logo.src, false)
+    if (project.previewImage) check(project.previewImage, false)
   }
   for (const media of data.training?.media || []) {
     check(media.src || '', false)
@@ -1360,6 +1362,209 @@ function validatePortfolioUrls(data) {
   for (const action of data.contact?.actions || []) {
     check(action.href || '', true)
   }
+}
+
+const LEGACY_PORTFOLIO_SNAPSHOT = {
+  seoTitle: 'Samuel John-Ibro — Software Engineer & Founder of chomkaTECH™',
+  seoDescription:
+    'Official portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA tester, and Founder of chomkaTECH™.',
+  seoKeywords:
+    'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, Software Engineer, Software Developer, QA Tester, Quality Engineering, AWS Certified Cloud Practitioner, Cloud, AI, Backend Development, Flutter, JavaScript, Python, silachomka',
+  heroEyebrow: 'SOFTWARE ENGINEER • FOUNDER • BUILDER • QA TESTER',
+  heroDescription:
+    "I'm Samuel John-Ibro (Samuel Silachomka John-Ibro), a Software Engineer and AWS-certified developer focused on software development, cloud, AI, backend systems, and quality engineering. I'm also the founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.",
+  aboutParagraphs: [
+    'I approach software engineering with a focus on practical problem solving, continuous learning, and building systems that can create meaningful impact.',
+    'I am the founder of **chomkaTECH™**, a software and technology company through which I explore ideas, develop digital products, and build technology designed around real problems and real users.',
+    'My interests span software engineering, cloud technologies, backend development, artificial intelligence, and quality engineering. I enjoy taking an idea from concept through design, development, testing, and iteration.',
+    'Through both my professional work and the products I build, my goal is to create software that is useful, reliable, thoughtfully engineered, and capable of growing beyond the initial idea.',
+  ],
+  experienceIntro:
+    'Verified software engineering, leadership, technical training, and collaborative engagements—plus upcoming initiatives and milestones.',
+  servicesIntro:
+    'Flexible engineering, cloud, QA, and advisory engagements—configure packages, request custom quotations, book consultations, or track active orders.',
+  credentialsSummary:
+    'I continue expanding my technical capabilities through practical projects, professional testing, software development, technical training, and ongoing learning.',
+  reviewsIntro:
+    'Ratings and reviews from clients, teammates, training participants, and users — with tagged profile pages so you can verify who wrote each review.',
+  contactDescription:
+    "I'm open to software engineering, QA/testing, AI, cloud, product development, and technical opportunities where I can contribute, solve problems, and continue growing as an engineer and builder.",
+  projectDescriptions: {
+    silachomka:
+      'Official artist platform and creative web experience engineered for music releases, an interactive beat store, visual archive, and sonic catalog under chomkaMUSIC™.',
+    fixroomaun:
+      'A smart campus maintenance platform designed to improve how students report maintenance issues and how staff manage, track, and resolve them.',
+    orbit:
+      'A software product being developed as part of the chomkaTECH™ ecosystem, focused on delivering a practical, polished, and thoughtfully engineered web experience.',
+    studio:
+      'A cross-platform creative workspace being developed by chomkaTECH™ for musicians, producers, and vocalists to capture, organize, edit, and manage their creative work.',
+  },
+}
+
+/**
+ * One-time idempotent D1 migration that smoothly adds DF1 and refreshes
+ * unchanged baseline copy without overwriting custom edits made in Admin Studio.
+ */
+export async function applyDf1PortfolioRefreshIfNeeded(db) {
+  if (!db) return false
+  const flag = await db
+    .prepare('SELECT value FROM internal_config WHERE key = ?')
+    .bind('portfolio_df1_refresh_v1')
+    .first()
+    .catch(() => null)
+  if (flag?.value === '1') return false
+
+  const now = new Date().toISOString()
+  const row = await db
+    .prepare('SELECT data_json FROM portfolio_state WHERE id = 1')
+    .first()
+    .catch(() => null)
+
+  if (row?.data_json) {
+    try {
+      const current = normalizePortfolioData(JSON.parse(row.data_json))
+      const defaultDf1 = DEFAULT_PORTFOLIO.projects.find((p) => p.id === 'df1')
+      const defaultProjectMap = new Map(
+        DEFAULT_PORTFOLIO.projects.map((p) => [p.id, p])
+      )
+
+      const hasDf1 = current.projects.some(
+        (p) =>
+          p?.id === 'df1' ||
+          String(p?.liveUrl || '').toLowerCase().includes('df1.sjip.workers.dev')
+      )
+
+      let nextProjects = current.projects.map((proj) => {
+        const defaultMatch = defaultProjectMap.get(proj.id)
+        if (!defaultMatch) return proj
+        const legacyDesc = LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions[proj.id]
+        const shouldRefreshDesc =
+          legacyDesc && proj.description.trim() === legacyDesc.trim()
+        return {
+          ...proj,
+          date: proj.date || defaultMatch.date,
+          tagline: proj.tagline || defaultMatch.tagline || '',
+          previewImage: proj.previewImage || defaultMatch.previewImage || '',
+          description: shouldRefreshDesc ? defaultMatch.description : proj.description,
+          tags:
+            shouldRefreshDesc && Array.isArray(defaultMatch.tags)
+              ? defaultMatch.tags
+              : proj.tags,
+        }
+      })
+
+      if (!hasDf1 && defaultDf1) {
+        nextProjects = [JSON.parse(JSON.stringify(defaultDf1)), ...nextProjects]
+      }
+
+      const defaultSkillsMap = new Map(
+        DEFAULT_PORTFOLIO.skills.map((g) => [g.id, g])
+      )
+      const nextSkills = current.skills.map((group) => {
+        const defGroup = defaultSkillsMap.get(group.id)
+        if (!defGroup) return group
+        const mergedItems = [...(group.items || [])]
+        for (const item of defGroup.items || []) {
+          if (!mergedItems.some((existing) => existing.toLowerCase() === item.toLowerCase())) {
+            mergedItems.push(item)
+          }
+        }
+        return {
+          ...group,
+          title:
+            ['Development', 'Frameworks & Platforms', 'Cloud & Infrastructure', 'Quality & AI'].includes(group.title)
+              ? defGroup.title
+              : group.title,
+          description: group.description || defGroup.description || '',
+          items: mergedItems,
+        }
+      })
+
+      const seo = { ...current.site.seo }
+      if (seo.title === LEGACY_PORTFOLIO_SNAPSHOT.seoTitle) {
+        seo.title = DEFAULT_PORTFOLIO.site.seo.title
+      }
+      if (seo.description === LEGACY_PORTFOLIO_SNAPSHOT.seoDescription) {
+        seo.description = DEFAULT_PORTFOLIO.site.seo.description
+      }
+      if (seo.keywords === LEGACY_PORTFOLIO_SNAPSHOT.seoKeywords) {
+        seo.keywords = DEFAULT_PORTFOLIO.site.seo.keywords
+      }
+
+      const hero = { ...current.hero }
+      if (hero.eyebrow === LEGACY_PORTFOLIO_SNAPSHOT.heroEyebrow) {
+        hero.eyebrow = DEFAULT_PORTFOLIO.hero.eyebrow
+      }
+      if (hero.description === LEGACY_PORTFOLIO_SNAPSHOT.heroDescription) {
+        hero.description = DEFAULT_PORTFOLIO.hero.description
+      }
+
+      const about = { ...current.about }
+      if (
+        JSON.stringify(about.paragraphs || []) ===
+        JSON.stringify(LEGACY_PORTFOLIO_SNAPSHOT.aboutParagraphs)
+      ) {
+        about.paragraphs = [...DEFAULT_PORTFOLIO.about.paragraphs]
+      }
+
+      const experienceSection = { ...current.experienceSection }
+      if (experienceSection.intro === LEGACY_PORTFOLIO_SNAPSHOT.experienceIntro) {
+        experienceSection.intro = DEFAULT_PORTFOLIO.experienceSection.intro
+      }
+
+      const servicesSection = { ...current.servicesSection }
+      if (servicesSection.intro === LEGACY_PORTFOLIO_SNAPSHOT.servicesIntro) {
+        servicesSection.intro = DEFAULT_PORTFOLIO.servicesSection.intro
+      }
+
+      const credentialsSection = { ...current.credentialsSection }
+      if (credentialsSection.summary === LEGACY_PORTFOLIO_SNAPSHOT.credentialsSummary) {
+        credentialsSection.summary = DEFAULT_PORTFOLIO.credentialsSection.summary
+      }
+
+      const reviewsSection = { ...current.reviewsSection }
+      if (reviewsSection.intro === LEGACY_PORTFOLIO_SNAPSHOT.reviewsIntro) {
+        reviewsSection.intro = DEFAULT_PORTFOLIO.reviewsSection.intro
+      }
+
+      const contact = { ...current.contact }
+      if (contact.description === LEGACY_PORTFOLIO_SNAPSHOT.contactDescription) {
+        contact.description = DEFAULT_PORTFOLIO.contact.description
+      }
+
+      const upgraded = normalizePortfolioData({
+        ...current,
+        site: { ...current.site, seo },
+        hero,
+        about,
+        experienceSection,
+        servicesSection,
+        credentialsSection,
+        reviewsSection,
+        contact,
+        projects: nextProjects,
+        skills: nextSkills,
+      })
+
+      await db
+        .prepare('UPDATE portfolio_state SET data_json = ?, updated_at = ? WHERE id = 1')
+        .bind(JSON.stringify(upgraded), now)
+        .run()
+    } catch {
+      // Non-fatal: retain existing JSON if malformed
+    }
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('portfolio_df1_refresh_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return true
 }
 
 async function readPortfolioFromDb(env) {
@@ -4674,6 +4879,7 @@ export default {
         '/google5b2c29c38d7a2fd8.html',
         '/google1d40c2c4cac36646.html',
         '/google73793fcffc362959.html',
+        '/google6aa11f3467599d2c.html',
       ])
       if (googleVerificationFiles.has(url.pathname)) {
         const filename = url.pathname.slice(1)

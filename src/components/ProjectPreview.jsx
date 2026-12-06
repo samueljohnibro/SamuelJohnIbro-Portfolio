@@ -16,14 +16,22 @@ function getPreviewHostname(url) {
   }
 }
 
-export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
+export function ProjectSitePreview({
+  title,
+  url,
+  previewImage = '',
+  isPaused = false,
+  onExpand,
+}) {
   const [loadedUrl, setLoadedUrl] = useState(null)
   const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
   const containerRef = useRef(null)
-  const isLoaded = !isPaused && loadedUrl === url
-  const hostname = getPreviewHostname(url)
+  const hasPoster = Boolean(previewImage)
+  const isLoaded = hasPoster || (!isPaused && loadedUrl === url)
+  const hostname = getPreviewHostname(url || previewImage)
 
   useEffect(() => {
+    if (hasPoster) return undefined
     const el = containerRef.current
     if (!el || typeof window === 'undefined' || !('IntersectionObserver' in window)) {
       const id = setTimeout(() => setShouldLoadFrame(true), 0)
@@ -41,7 +49,7 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [hasPoster])
 
   const handleExpand = (event) => {
     onExpand(event.currentTarget)
@@ -56,7 +64,7 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
             <span />
             <span />
           </div>
-          <span className="project-preview-url" title={url}>
+          <span className="project-preview-url" title={url || title}>
             {hostname}
           </span>
         </div>
@@ -65,7 +73,7 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
           type="button"
           className="project-preview-expand"
           onClick={handleExpand}
-          aria-label={`Expand live site preview for ${title}`}
+          aria-label={`Expand preview for ${title}`}
         >
           <span>Expand</span>
           <svg
@@ -87,24 +95,35 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
       </div>
 
       <div className="project-preview-viewport">
-        {!isPaused && !isLoaded && (
+        {!hasPoster && !isPaused && !isLoaded && (
           <div className="project-preview-loading" aria-hidden="true">
             Loading live preview...
           </div>
         )}
 
         <div className="project-preview-frame">
-          {!isPaused && shouldLoadFrame && (
-            <iframe
-              src={url}
-              title={`${title} site preview`}
+          {hasPoster ? (
+            <img
+              src={previewImage}
+              alt={`${title} platform preview`}
               loading="lazy"
-              scrolling="no"
-              tabIndex={-1}
-              aria-hidden="true"
-              onLoad={() => setLoadedUrl(url)}
-              className={`project-preview-iframe${isLoaded ? ' is-loaded' : ''}`}
+              decoding="async"
+              className="project-preview-image"
             />
+          ) : (
+            !isPaused &&
+            shouldLoadFrame && (
+              <iframe
+                src={url}
+                title={`${title} site preview`}
+                loading="lazy"
+                scrolling="no"
+                tabIndex={-1}
+                aria-hidden="true"
+                onLoad={() => setLoadedUrl(url)}
+                className={`project-preview-iframe${isLoaded ? ' is-loaded' : ''}`}
+              />
+            )
           )}
         </div>
 
@@ -115,7 +134,7 @@ export function ProjectSitePreview({ title, url, isPaused = false, onExpand }) {
           aria-label={`Open interactive preview of ${title}`}
         >
           <span className="project-preview-hint">
-            Interactive preview ⤢
+            {hasPoster ? 'Platform overview ⤢' : 'Interactive preview ⤢'}
           </span>
         </button>
       </div>
@@ -347,8 +366,9 @@ export function ProjectPreviewModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
-  const isLoaded = loadedId === project.id
-  const hostname = getPreviewHostname(project.liveUrl)
+  const hasPoster = Boolean(project.previewImage)
+  const isLoaded = hasPoster || loadedId === project.id
+  const hostname = getPreviewHostname(project.liveUrl || project.title)
 
   const projectReviews = useMemo(() => {
     const matched = (reviews || []).filter(
@@ -435,38 +455,42 @@ export function ProjectPreviewModal({
               </span>
             </button>
 
-            <div
-              className="project-modal-viewport-toggle"
-              role="group"
-              aria-label="Preview viewport size"
-            >
-              <button
-                type="button"
-                className={viewportMode === 'desktop' ? 'active' : ''}
-                aria-pressed={viewportMode === 'desktop'}
-                onClick={() => setViewportMode('desktop')}
+            {!hasPoster && (
+              <div
+                className="project-modal-viewport-toggle"
+                role="group"
+                aria-label="Preview viewport size"
               >
-                Desktop
-              </button>
-              <button
-                type="button"
-                className={viewportMode === 'mobile' ? 'active' : ''}
-                aria-pressed={viewportMode === 'mobile'}
-                onClick={() => setViewportMode('mobile')}
-              >
-                Mobile
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className={viewportMode === 'desktop' ? 'active' : ''}
+                  aria-pressed={viewportMode === 'desktop'}
+                  onClick={() => setViewportMode('desktop')}
+                >
+                  Desktop
+                </button>
+                <button
+                  type="button"
+                  className={viewportMode === 'mobile' ? 'active' : ''}
+                  aria-pressed={viewportMode === 'mobile'}
+                  onClick={() => setViewportMode('mobile')}
+                >
+                  Mobile
+                </button>
+              </div>
+            )}
 
-            <a
-              href={project.liveUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="project-modal-open-link"
-            >
-              <span>Open site</span>
-              <span aria-hidden="true">↗</span>
-            </a>
+            {project.liveUrl && (
+              <a
+                href={project.liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="project-modal-open-link"
+              >
+                <span>Open site</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            )}
 
             <button
               ref={closeButtonRef}
@@ -481,22 +505,69 @@ export function ProjectPreviewModal({
         </div>
 
         <div
-          className={`project-modal-body${viewportMode === 'mobile' ? ' is-mobile' : ''}${showReviewsPanel ? ' has-reviews-open' : ''}`}
+          className={`project-modal-body${!hasPoster && viewportMode === 'mobile' ? ' is-mobile' : ''}${showReviewsPanel ? ' has-reviews-open' : ''}`}
         >
           <div
-            className={`project-modal-stage${viewportMode === 'mobile' ? ' is-mobile' : ''}`}
+            className={`project-modal-stage${!hasPoster && viewportMode === 'mobile' ? ' is-mobile' : ''}${hasPoster ? ' is-poster' : ''}`}
           >
-            {!isLoaded && (
-              <div className="project-preview-loading" aria-hidden="true">
-                Loading interactive preview...
+            {hasPoster ? (
+              <div className="project-modal-poster-stage">
+                <div className="project-modal-poster-media">
+                  <img
+                    src={project.previewImage}
+                    alt={`${project.title} platform preview`}
+                    className="project-modal-poster-img"
+                  />
+                </div>
+                <div className="project-modal-poster-content">
+                  {project.tagline && (
+                    <p className="project-modal-poster-tagline">
+                      {project.tagline}
+                    </p>
+                  )}
+                  <p className="project-modal-poster-desc">
+                    {project.description}
+                  </p>
+                  {Array.isArray(project.tags) && project.tags.length > 0 && (
+                    <div className="project-tags project-modal-poster-tags">
+                      {project.tags.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="project-modal-poster-actions">
+                    {project.liveUrl && (
+                      <a
+                        href={project.liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="primary-button"
+                      >
+                        <span>Launch Live Platform</span>
+                        <span aria-hidden="true"> ↗</span>
+                      </a>
+                    )}
+                    <span className="project-modal-poster-security-note">
+                      Security-isolated platform (<code>X-Frame-Options: DENY</code>) — opens directly in a dedicated tab.
+                    </span>
+                  </div>
+                </div>
               </div>
+            ) : (
+              <>
+                {!isLoaded && (
+                  <div className="project-preview-loading" aria-hidden="true">
+                    Loading interactive preview...
+                  </div>
+                )}
+                <iframe
+                  src={project.liveUrl}
+                  title={`${project.title} interactive site preview`}
+                  onLoad={() => setLoadedId(project.id)}
+                  className={`project-modal-iframe${isLoaded ? ' is-loaded' : ''}`}
+                />
+              </>
             )}
-            <iframe
-              src={project.liveUrl}
-              title={`${project.title} interactive site preview`}
-              onLoad={() => setLoadedId(project.id)}
-              className={`project-modal-iframe${isLoaded ? ' is-loaded' : ''}`}
-            />
 
             {projectReviews.length > 0 && !showReviewsPanel && (
               <ProjectPreviewReviewBubble

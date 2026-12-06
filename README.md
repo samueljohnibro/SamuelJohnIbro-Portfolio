@@ -21,14 +21,16 @@ When the D1 API is unreachable (such as standalone `vite` preview without a Work
 
 - **Interactive orbital background** — Responsive, frame-rate-independent HTML5 Canvas animation (`SpaceBackground`) rendering an orbital eclipse horizon, 3D Keplerian satellite trajectories, ambient drifting star-motes, and a spacetime geodesic mesh, paired with a pure-CSS orbital fallback so ambient motion works across viewports, browser privacy protections, and system animation settings.
 - **Dynamic hero, Edge SSR & SEO synchronization** — Cloudflare Worker edge server-side rendering (`renderToString` + `HTMLRewriter`) directly from live D1 content, full Schema.org JSON-LD `@graph` (`Person`, `Organization`, `WebSite`, `ProfilePage`, `ItemList`, `Course`), dynamic `/sitemap.xml` (with image entries), `/robots.txt`, `/llms.txt`, and 1200×630 Open Graph preview card (`/og-image.jpg`). Intersection-driven typewriter headline with accent highlighting (`resolveHeadlineParts`) and live document metadata sync.
-- **Smart projects masonry grid** — Projects sorted automatically (`LIVE` first, then newest to oldest within each status) into a balanced shortest-column masonry layout (`ProjectsGrid`) with inline interactive site previews and an accessible fullscreen modal (`ProjectPreview`).
+- **Smart projects masonry & showcase deck** — Projects sorted automatically (`LIVE` first, then newest to oldest within each status) into either a balanced shortest-column masonry layout (`ProjectsGrid`) or a sticky scroll-driven showcase deck (`ProjectsShowcase`) with expandable live site previews, frame-safe visual showcase cards (used by security-isolated platforms like **DF1**), and an accessible fullscreen modal (`ProjectPreview`).
 - **Training media carousel** — Mixed-media showcase (`TrainingCarousel`) supporting images, auto-timed short video clips, and embedded YouTube/Vimeo presentations, alongside structured training role/focus notes.
-- **Full section suite** — Dedicated sections for About (`01`), Projects (`02`), Technical Toolkit (`03`), Cloud Computing Training (`04`), Education & Credentials (`05`), Creative Extras (`06`), Reviews & 5-Star Ratings (`07`), and Contact (`08`).
+- **Full section suite** — Dedicated sections for About (`01`), Experience (`02`), Projects (`03`), Services & Engagements, Technical Toolkit (`04`), Cloud Computing Training (`05`), Education & Credentials (`06`), Creative Extras (`07`), Reviews & 5-Star Ratings (`08`), and Contact (`09`).
+- **Featured flagship platform: DF1** — Showcases **DF1** (`https://df1.sjip.workers.dev/`), Samuel's privacy-first, AI-assisted media restoration and utility platform ("Improve the quality. Preserve the original.") covering faithful image, audio, and video workflows.
 - **No-login Reviews & 5-Star Ratings** — Visitors and collaborators can rate Samuel overall or individual projects (`1`–`5` stars), leave comments, and tag up to 4 real profile pages (LinkedIn, GitHub, X, personal websites) with interactive platform badges, protected by signed form challenges, honeypot filtering, D1 IP rate limiting, and optional Turnstile / collaborator invite links.
 
 ### Portfolio Studio (`/admin` CMS)
 
-- **12-tab management workspace** — Overview, Hero & Brand, About, Projects, Skills, Training, Credentials, Extras, Reviews, Contact, Cloudflare D1 Media Vault, and Security.
+- **17-tab management workspace** — Overview, **AI API Keys** (1-step encrypted Gemini & OpenAI key setup, `.env`/key file import, and live verification), Hero & Brand, About, Experience, Projects, Services & Orders, Resource Register, Skills, Training, Credentials & AI, Extras, Reviews, Contact, Cloudflare D1 Media Vault, System & Audit, and Security.
+- **Encrypted AI Provider Vault** — Paste or upload Google Gemini (`GEMINI_API_KEY`) and OpenAI (`OPENAI_API_KEY`) keys directly in **Admin Studio → AI API Keys** (encrypted at rest with `AES-GCM` in Cloudflare D1 `internal_config`, never exposed back to the browser) with instant live connection testing.
 - **Live publishing & cross-tab sync** — Persists normalized portfolio JSON to Cloudflare D1 (`portfolio_state`) and broadcasts live updates across open browser tabs via `BroadcastChannel`.
 - **Backup & recovery** — Export full JSON snapshots, import backups into draft state, discard unsaved edits, or reset live state back to the baseline portfolio configuration.
 - **Offline hash generator** — Client-side WebCrypto tool (`passwordCrypto.js`) to generate salted `PBKDF2-SHA256` secrets without sending plaintext passwords over the network.
@@ -99,7 +101,8 @@ SamuelJohnIbro-Portfolio/
 │   ├── index.css
 │   ├── main.jsx
 │   ├── admin/
-│   │   ├── AdminApp.jsx               # 11-tab CMS dashboard and auth shell
+│   │   ├── AdminApp.jsx               # 17-tab CMS dashboard and auth shell
+│   │   ├── AiKeysPanel.jsx            # Minimal-step Gemini & OpenAI API key manager
 │   │   ├── MediaField.jsx             # Reusable asset uploader & library picker
 │   │   ├── admin.css
 │   │   ├── mediaUpload.js             # 256 KB chunked upload client
@@ -138,6 +141,9 @@ SamuelJohnIbro-Portfolio/
 | Auth | `POST /api/admin/logout` | Clears the admin session cookie |
 | Admin | `GET\|PUT /api/admin/portfolio` | Reads or validates, normalizes, and publishes portfolio JSON to D1 |
 | Admin | `POST /api/admin/portfolio/reset` | Resets D1 `portfolio_state` back to `DEFAULT_PORTFOLIO` |
+| Admin | `GET /api/admin/credentials/ai-status` | Returns masked Gemini & OpenAI connection status (never raw keys) |
+| Admin | `POST /api/admin/credentials/ai-config` | Encrypts and stores Gemini/OpenAI API keys in D1 (`AES-GCM`) |
+| Admin | `POST /api/admin/credentials/ai-test` | Verifies live connectivity for Gemini or OpenAI API keys |
 | Admin | `GET /api/admin/reviews` | Lists all reviews (approved/pending/hidden), summary stats, settings, and invites |
 | Admin | `PUT /api/admin/reviews/settings` | Updates live moderation mode and public submission access |
 | Admin | `POST /api/admin/reviews/invites` | Generates a verified collaborator invite link (`?invite=CODE#reviews`) |

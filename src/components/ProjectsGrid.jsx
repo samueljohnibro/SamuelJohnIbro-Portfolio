@@ -51,8 +51,10 @@ export function ProjectsGrid({
     <div ref={gridRef} className="projects-grid">
       {projects.map((project) => {
         const liveUrl = project.liveUrl || project.url || null
+        const previewImage = project.previewImage || ''
         const isLive = isProjectLive(project)
-        const showPreview = Boolean(liveUrl) && project.showPreview !== false
+        const showPreview =
+          Boolean(liveUrl || previewImage) && project.showPreview !== false
         const { projectReviews, reviewCount, averageRating } = getProjectReviewMeta(
           project.id,
           reviewsGroupedByProject[project.id] || [],
@@ -81,10 +83,15 @@ export function ProjectsGrid({
 
             <h3>{project.title}</h3>
 
+            {project.tagline && (
+              <p className="project-tagline">{project.tagline}</p>
+            )}
+
             {showPreview ? (
               <ProjectSitePreview
                 title={project.title}
                 url={liveUrl}
+                previewImage={previewImage}
                 isPaused={isPreviewModalOpen}
                 onExpand={(triggerEl) =>
                   onOpenPreview({ ...project, liveUrl, isLive }, triggerEl)

@@ -1,6 +1,7 @@
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import worker from '../worker/index.js'
+import worker, { applyDf1PortfolioRefreshIfNeeded } from '../worker/index.js'
+import { DEFAULT_PORTFOLIO } from '../src/data/defaultPortfolio.js'
 import { validateAndSanitizeAiProfilesPayload } from '../worker/ai.js'
 import { isSafeArchiveEntryPath } from '../worker/credentials.js'
 import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
@@ -282,6 +283,24 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(saved.aiStatus.openaiConfigured).toBe(true)
     expect(saved.aiStatus.openaiMasked).toBe('sk-p••••abcd')
 
+    // System status endpoint must reflect encrypted D1 AI keys without leaking secrets
+    const sysRes = await worker.fetch(
+      makeAdminRequest('/api/admin/system/status', { cookie }),
+      env,
+      ctx
+    )
+    expect(sysRes.status).toBe(200)
+    const sysText = await sysRes.text()
+    expect(sysText).not.toContain(fakeGemini)
+    expect(sysText).not.toContain(fakeOpenai)
+    const sysJson = JSON.parse(sysText)
+    expect(sysJson.integrations.ai.configured).toBe(true)
+    expect(sysJson.integrations.ai.provider).toBe('gemini')
+    expect(sysJson.integrations.ai.geminiConfigured).toBe(true)
+    expect(sysJson.integrations.ai.openaiConfigured).toBe(true)
+    expect(sysJson.integrations.ai.geminiMasked).toBe('AIza••••wXyZ')
+    expect(sysJson.integrations.ai.openaiMasked).toBe('sk-p••••abcd')
+
     // Verify D1 stored value is AES-GCM encrypted, not plaintext
     const rawRow = await env.DB.prepare("SELECT value FROM internal_config WHERE key = 'ai_provider_vault_v1'").first()
     expect(rawRow?.value).toBeTruthy()
@@ -303,5 +322,51 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(cleared.aiStatus.geminiConfigured).toBe(false)
     expect(cleared.aiStatus.openaiConfigured).toBe(true)
     expect(cleared.aiStatus.provider).toBe('openai')
+  })
+
+  it('safely adds DF1 to legacy D1 portfolio_state while preserving custom projects idempotently', async () => {
+    const { env } = createTestEnv()
+    const legacyState = {
+      ...DEFAULT_PORTFOLIO,
+      projects: [
+        {
+          id: 'custom-client-app',
+          status: 'LIVE',
+          isLive: true,
+          title: 'Custom Client App',
+          description: 'User-authored custom project description.',
+          tags: ['Custom'],
+          liveUrl: 'https://custom.example.com',
+          visible: true,
+        },
+        ...DEFAULT_PORTFOLIO.projects.filter((p) => p.id !== 'df1'),
+      ],
+    }
+
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS portfolio_state (id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS internal_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      'INSERT INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
+    )
+      .bind(JSON.stringify(legacyState), '2026-01-01T00:00:00.000Z')
+      .run()
+
+    const firstRan = await applyDf1PortfolioRefreshIfNeeded(env.DB)
+    expect(firstRan).toBe(true)
+
+    const rowAfterFirst = await env.DB.prepare(
+      'SELECT data_json FROM portfolio_state WHERE id = 1'
+    ).first()
+    const parsedAfterFirst = JSON.parse(rowAfterFirst.data_json)
+    expect(parsedAfterFirst.projects[0].id).toBe('df1')
+    expect(parsedAfterFirst.projects.some((p) => p.id === 'custom-client-app')).toBe(true)
+
+    // Second run must be a no-op
+    const secondRan = await applyDf1PortfolioRefreshIfNeeded(env.DB)
+    expect(secondRan).toBe(false)
   })
 })

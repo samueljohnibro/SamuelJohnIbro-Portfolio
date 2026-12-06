@@ -1070,11 +1070,19 @@ export function buildSitemapXml(
   }
 
   for (const project of portfolio?.projects || []) {
-    if (project?.visible !== false && project?.logo?.src) {
+    if (project?.visible === false) continue
+    if (project?.logo?.src) {
       addImage(
         project.logo.src,
         `${project.title} — ${brandName}`,
         project.logo.alt || project.description
+      )
+    }
+    if (project?.previewImage) {
+      addImage(
+        project.previewImage,
+        `${project.title} Preview — ${brandName}`,
+        project.tagline || project.description
       )
     }
   }
@@ -1288,6 +1296,7 @@ export function buildLlmsTxt(
       const status = isProjectLive(project) ? 'LIVE' : project.status || 'IN DEVELOPMENT'
       lines.push(
         `### ${project.title} (${status})`,
+        ...(project.tagline ? [`*${project.tagline}*`, ''] : []),
         stripMarkdownBold(project.description),
         ...(tags ? [`- **Stack**: ${tags}`] : []),
         ...(project.liveUrl ? [`- **URL**: ${project.liveUrl}`] : []),
