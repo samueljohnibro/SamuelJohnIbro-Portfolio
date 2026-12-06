@@ -28,13 +28,15 @@ import {
   repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
 import {
-  applyIconPreviewVariant,
+  applyLargeCardPreviewVariant,
   buildJsonLdGraph,
-  isIconPreviewBot,
   buildLlmsTxt,
   buildOembedPayload,
   buildRobotsTxt,
   buildSitemapXml,
+  buildSocialPreviewHtml,
+  isLargeCardOnlyBot,
+  isSocialPreviewBot,
   resolveCanonicalOrigin,
   resolveRouteSeoMetadata,
   serializeJsonForHtml,
@@ -125,13 +127,31 @@ function isMissingSchemaError(error) {
   return /no such table|no such column/i.test(msg)
 }
 
-const ICON_PREVIEW_CACHE_PATH = '/__preview-icon'
+const SOCIAL_PREVIEW_CACHE_PATHS = {
+  '/': {
+    portrait: '/__preview-social',
+    card: '/__preview-social-card',
+  },
+  '/services': {
+    portrait: '/__preview-services-social',
+    card: '/__preview-services-social-card',
+  },
+  '/credentials': {
+    portrait: '/__preview-credentials-social',
+    card: '/__preview-credentials-social-card',
+  },
+}
 
 const PUBLIC_EDGE_CACHE_PATHS = [
   '/',
   '/services',
   '/credentials',
-  ICON_PREVIEW_CACHE_PATH,
+  '/__preview-social',
+  '/__preview-social-card',
+  '/__preview-services-social',
+  '/__preview-services-social-card',
+  '/__preview-credentials-social',
+  '/__preview-credentials-social-card',
   '/robots.txt',
   '/sitemap.xml',
   '/llms.txt',
@@ -4053,11 +4073,78 @@ async function renderAdminShellResponse(env, url) {
   })
 }
 
+async function renderSocialPreviewResponse(
+  request,
+  env,
+  url,
+  variant = 'portrait',
+  routePathname = '/'
+) {
+  const { data, updatedAt } = await readPortfolioFromDb(env).catch(() => ({
+    data: DEFAULT_PORTFOLIO,
+    updatedAt: null,
+  }))
+
+  let matchedService = null
+  if (routePathname.startsWith('/services/') && env.DB) {
+    matchedService = await readPublicServiceBySlug(
+      env.DB,
+      routePathname.slice('/services/'.length)
+    ).catch(() => null)
+  }
+
+  let matchedCredential = null
+  if (routePathname.startsWith('/credentials/') && env.DB) {
+    matchedCredential = await readPublicCredentialBySlug(
+      env.DB,
+      routePathname.slice('/credentials/'.length)
+    ).catch(() => null)
+  }
+
+  const origin = resolveCanonicalOrigin(data, request.url, env)
+  const baseSeoMeta = resolveRouteSeoMetadata(data, origin, env, {
+    pathname: routePathname,
+    service: matchedService,
+    credential: matchedCredential,
+  })
+  const seoMeta =
+    variant === 'card'
+      ? applyLargeCardPreviewVariant(baseSeoMeta, origin)
+      : baseSeoMeta
+
+  const shareUrl = `${origin}${routePathname}${url.search || ''}`
+  const htmlBody = buildSocialPreviewHtml(seoMeta, {
+    requestUrl: shareUrl,
+    updatedAt,
+  })
+  const htmlBytes = new TextEncoder().encode(htmlBody)
+  const etag = `W/"${(await sha256BytesHex(htmlBytes)).slice(0, 16)}"`
+
+  const headers = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': String(htmlBytes.byteLength),
+    ETag: etag,
+    'Cache-Control': 'public, max-age=300',
+    'CDN-Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    Vary: 'User-Agent',
+  }
+  if (updatedAt && !Number.isNaN(Date.parse(updatedAt))) {
+    headers['Last-Modified'] = new Date(updatedAt).toUTCString()
+  }
+
+  return new Response(request.method === 'HEAD' ? null : htmlBytes, {
+    status: 200,
+    headers,
+  })
+}
+
 async function renderPortfolioSsrResponse(
   request,
   env,
   url,
-  variant = 'card',
+  variant = 'portrait',
   routePathname = '/'
 ) {
   const shellRes = await fetchAppHtmlShell(env, url)
@@ -4125,8 +4212,8 @@ async function renderPortfolioSsrResponse(
     credential: matchedCredential,
   })
   const seoMeta =
-    variant === 'icon'
-      ? applyIconPreviewVariant(baseSeoMeta, origin)
+    variant === 'card'
+      ? applyLargeCardPreviewVariant(baseSeoMeta, origin)
       : baseSeoMeta
   const jsonLd = buildJsonLdGraph(
     data,
@@ -4248,6 +4335,11 @@ async function renderPortfolioSsrResponse(
         el.setAttribute('content', seoMeta.siteName)
       },
     })
+    .on('meta[name="image"]', {
+      element(el) {
+        el.setAttribute('content', seoMeta.ogImageUrl)
+      },
+    })
     .on('meta[property="og:image"]', {
       element(el) {
         el.setAttribute('content', seoMeta.ogImageUrl)
@@ -4361,7 +4453,7 @@ async function renderPortfolioSsrResponse(
     'Content-Length': String(htmlBytes.byteLength),
     ETag: etag,
     'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
-    'CDN-Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
+    'CDN-Cache-Control': 'no-store',
     'X-Robots-Tag':
       'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
     'X-Content-Type-Options': 'nosniff',
@@ -4449,8 +4541,14 @@ export default {
       }
 
       if (url.pathname === '/og-image.jpg' && env.ASSETS) {
+        const useCard = isLargeCardOnlyBot(
+          request.headers.get('User-Agent') || ''
+        )
+        const ogAssetPath = useCard
+          ? '/assets/samuel-chomkatech-card-og.jpg'
+          : '/assets/samuel-portrait-og.jpg'
         const ogAssetReq = new Request(
-          new URL('/assets/samuel-chomkatech-card-og.jpg', url.origin).href,
+          new URL(ogAssetPath, url.origin).href,
           { method: request.method }
         )
         const ogRes = await env.ASSETS.fetch(ogAssetReq)
@@ -4461,6 +4559,8 @@ export default {
             'Cache-Control',
             'public, max-age=604800, stale-while-revalidate=86400'
           )
+          headers.set('CDN-Cache-Control', 'no-store')
+          headers.set('Vary', 'User-Agent')
           headers.set('Access-Control-Allow-Origin', '*')
           headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
           return new Response(request.method === 'HEAD' ? null : ogRes.body, {
@@ -4684,20 +4784,43 @@ export default {
             }
           }
 
-          const previewVariant = isIconPreviewBot(
-            request.headers.get('User-Agent') || ''
-          )
-            ? 'icon'
-            : 'card'
+          const userAgent = request.headers.get('User-Agent') || ''
+          const previewVariant = isLargeCardOnlyBot(userAgent)
+            ? 'card'
+            : 'portrait'
+
+          if (isSocialPreviewBot(userAgent)) {
+            const socialCachePath = !url.search
+              ? SOCIAL_PREVIEW_CACHE_PATHS[normalizedPath]?.[previewVariant]
+              : ''
+            if (socialCachePath) {
+              return await cachedPublicResponse(
+                request,
+                socialCachePath,
+                ctx,
+                () =>
+                  renderSocialPreviewResponse(
+                    request,
+                    env,
+                    url,
+                    previewVariant,
+                    normalizedPath
+                  )
+              )
+            }
+            return await renderSocialPreviewResponse(
+              request,
+              env,
+              url,
+              previewVariant,
+              normalizedPath
+            )
+          }
 
           if (normalizedPath === '/' || normalizedPath === '/services' || normalizedPath === '/credentials') {
-            const cachePath =
-              normalizedPath === '/' && previewVariant === 'icon'
-                ? ICON_PREVIEW_CACHE_PATH
-                : normalizedPath
             return await cachedPublicResponse(
               request,
-              cachePath,
+              normalizedPath,
               ctx,
               () => renderPortfolioSsrResponse(request, env, url, previewVariant, normalizedPath)
             )

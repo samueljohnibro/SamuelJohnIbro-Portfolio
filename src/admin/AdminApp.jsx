@@ -1874,7 +1874,7 @@ export default function AdminApp() {
                     />
 
                     <MediaField
-                      label="Social Share Card / Open Graph Image (1200×630 recommended)"
+                      label="Social Preview Image (square portrait 600×600 default; LinkedIn uses business card)"
                       value={draft.site.seo.ogImage || ''}
                       allowClear
                       onChange={(ogImage) =>

@@ -7,6 +7,13 @@ export const REPO_MEDIA_ASSETS = [
     category: 'profile',
   },
   {
+    id: 'asset-portrait-og',
+    label: 'Samuel Portrait (Social Share 600×600)',
+    type: 'image',
+    src: '/assets/samuel-portrait-og.jpg',
+    category: 'profile',
+  },
+  {
     id: 'asset-business-card-og',
     label: 'chomkaTECH Business Card (Social Share 1200×630)',
     type: 'image',
@@ -127,7 +134,7 @@ export const DEFAULT_PORTFOLIO = {
       jobTitle: 'Software Engineer & Founder of chomkaTECH™',
       organizationName: 'chomkaTECH™',
       location: '',
-      ogImage: '/assets/samuel-chomkatech-card-og.jpg',
+      ogImage: '/assets/samuel-portrait-og.jpg',
       googleSiteVerification: '',
       bingSiteVerification: '',
     },

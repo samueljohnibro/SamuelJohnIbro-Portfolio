@@ -8,7 +8,24 @@ import { formatExperienceTimelineRange } from '../data/experienceMeta.js'
 import { computeReviewsSummary } from '../data/reviewsMeta.js'
 
 export const DEFAULT_CANONICAL_ORIGIN = 'https://sji.sjip.workers.dev'
-export const DEFAULT_OG_IMAGE_PATH = '/assets/samuel-chomkatech-card-og.jpg'
+export const DEFAULT_PORTRAIT_OG_IMAGE_PATH = '/assets/samuel-portrait-og.jpg'
+export const DEFAULT_CARD_OG_IMAGE_PATH = '/assets/samuel-chomkatech-card-og.jpg'
+export const DEFAULT_OG_IMAGE_PATH = DEFAULT_PORTRAIT_OG_IMAGE_PATH
+
+const LEGACY_CARD_OG_PATHS = new Set([
+  '/assets/samuel-chomkatech-card-og.jpg',
+  '/assets/samuel-chomkatech-card.png',
+  '/og-image.jpg',
+])
+
+function isLegacyDefaultCardImage(rawValue = '', resolvedUrl = '') {
+  const raw = String(rawValue || '').trim()
+  if (LEGACY_CARD_OG_PATHS.has(raw)) return true
+  for (const path of LEGACY_CARD_OG_PATHS) {
+    if (resolvedUrl.endsWith(path)) return true
+  }
+  return false
+}
 
 const LOCAL_HOSTNAMES = new Set([
   'localhost',
@@ -262,28 +279,18 @@ export function resolveSeoMetadata(
     stripMarkdownBold(seo.description || '').trim() ||
     DEFAULT_PORTFOLIO.site.seo.description
 
-  const rawOgImage =
-    String(seo.ogImage || '').trim() || DEFAULT_OG_IMAGE_PATH
-  const ogImageUrl =
-    toAbsoluteUrl(rawOgImage, origin) || `${origin}${DEFAULT_OG_IMAGE_PATH}`
-  const isStandardOgCard =
-    rawOgImage === DEFAULT_OG_IMAGE_PATH ||
-    ogImageUrl.endsWith(DEFAULT_OG_IMAGE_PATH) ||
-    rawOgImage === '/og-image.jpg' ||
-    ogImageUrl.endsWith('/og-image.jpg')
-  const isOriginalBusinessCardPng =
-    rawOgImage === '/assets/samuel-chomkatech-card.png' ||
-    ogImageUrl.endsWith('/assets/samuel-chomkatech-card.png')
-  const ogImageWidth = isStandardOgCard
-    ? '1200'
-    : isOriginalBusinessCardPng
-      ? '1672'
-      : ''
-  const ogImageHeight = isStandardOgCard
-    ? '630'
-    : isOriginalBusinessCardPng
-      ? '941'
-      : ''
+  const rawOgImage = String(seo.ogImage || '').trim()
+  const resolvedCustomUrl = rawOgImage ? toAbsoluteUrl(rawOgImage, origin) : ''
+  const useDefaultPortrait =
+    !resolvedCustomUrl || isLegacyDefaultCardImage(rawOgImage, resolvedCustomUrl)
+  const ogImageUrl = useDefaultPortrait
+    ? `${origin}${DEFAULT_PORTRAIT_OG_IMAGE_PATH}`
+    : resolvedCustomUrl
+  const isDefaultPortraitUrl =
+    useDefaultPortrait || ogImageUrl.endsWith(DEFAULT_PORTRAIT_OG_IMAGE_PATH)
+  const ogImageWidth = isDefaultPortraitUrl ? '600' : ''
+  const ogImageHeight = isDefaultPortraitUrl ? '600' : ''
+  const cardOgImageUrl = `${origin}${DEFAULT_CARD_OG_IMAGE_PATH}`
 
   const jobTitle =
     String(seo.jobTitle || '').trim() ||
@@ -331,36 +338,151 @@ export function resolveSeoMetadata(
     ogType: 'website',
     oembedUrl: `${origin}/oembed.json?url=${encodeURIComponent(`${origin}/`)}`,
     ogImageUrl,
+    cardOgImageUrl,
     ogImageType: inferImageMimeType(ogImageUrl),
     ogImageWidth,
     ogImageHeight,
     ogImageAlt: `${brandName} (${fullName}) — ${jobTitle}`,
-    twitterCard: 'summary_large_image',
+    twitterCard: 'summary',
     googleSiteVerification,
     bingSiteVerification,
   }
 }
 
-// Messenger-style link unfurlers (WhatsApp, Telegram, ...) render a small square
-// thumbnail, so they get the square favicon/portrait image. Everything else
-// (LinkedIn, X, Facebook, Slack, Discord, ...) keeps the large business card.
-const ICON_PREVIEW_BOT_RE =
-  /WhatsApp|TelegramBot|Telegram|Viber|Signal|SkypeUriPreview/i
+// Wide-banner-only platforms (e.g. LinkedIn) receive the 1200x630 chomkaTECH
+// business card; all other link previews default to the crisp square portrait.
+const LARGE_CARD_ONLY_BOT_RE = /LinkedInBot/i
+const SOCIAL_PREVIEW_BOT_RE =
+  /WhatsApp|TelegramBot|Telegram|facebookexternalhit|Facebot|Meta-ExternalAgent|Instagram|Twitterbot|LinkedInBot|Slackbot|Discordbot|Viber|Signal|SkypeUriPreview|Pinterest|Snapchat|Redditbot|Embedly|Iframely|vkShare|Line|KakaoTalk|MicrosoftPreview/i
 
+export function isLargeCardOnlyBot(userAgent = '') {
+  return LARGE_CARD_ONLY_BOT_RE.test(String(userAgent || ''))
+}
+
+export function isSocialPreviewBot(userAgent = '') {
+  return SOCIAL_PREVIEW_BOT_RE.test(String(userAgent || ''))
+}
+
+export function applyLargeCardPreviewVariant(
+  meta,
+  origin = DEFAULT_CANONICAL_ORIGIN
+) {
+  return {
+    ...meta,
+    ogImageUrl: meta.cardOgImageUrl || `${origin}${DEFAULT_CARD_OG_IMAGE_PATH}`,
+    ogImageType: 'image/jpeg',
+    ogImageWidth: '1200',
+    ogImageHeight: '630',
+    ogImageAlt: `${meta.fullName || meta.brandName} — ${meta.jobTitle || 'chomkaTECH™'}`,
+    twitterCard: 'summary_large_image',
+  }
+}
+
+// Legacy compatibility helpers kept in case external callers reference them.
 export function isIconPreviewBot(userAgent = '') {
-  return ICON_PREVIEW_BOT_RE.test(String(userAgent || ''))
+  return isSocialPreviewBot(userAgent) && !isLargeCardOnlyBot(userAgent)
 }
 
 export function applyIconPreviewVariant(meta, origin = DEFAULT_CANONICAL_ORIGIN) {
   return {
     ...meta,
-    ogImageUrl: `${origin}/favicon.png`,
-    ogImageType: 'image/png',
-    ogImageWidth: '512',
-    ogImageHeight: '512',
+    ogImageUrl: `${origin}${DEFAULT_PORTRAIT_OG_IMAGE_PATH}`,
+    ogImageType: 'image/jpeg',
+    ogImageWidth: '600',
+    ogImageHeight: '600',
     ogImageAlt: `${meta.brandName} (${meta.fullName})`,
     twitterCard: 'summary',
   }
+}
+
+function escapeMetaText(value = '') {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/**
+ * Builds a compact HTML head+body document for link-unfurling bots so chat and
+ * social apps receive Open Graph title, description, and portrait preview fast.
+ */
+export function buildSocialPreviewHtml(
+  seoMeta,
+  { requestUrl = '', updatedAt = '' } = {}
+) {
+  let shareUrl = seoMeta.canonicalUrl
+  if (typeof requestUrl === 'string' && requestUrl.trim()) {
+    try {
+      const parsed = new URL(requestUrl.trim())
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.origin === seoMeta.origin
+      ) {
+        parsed.hash = ''
+        shareUrl = parsed.href
+      }
+    } catch {
+      // Keep canonicalUrl on malformed requestUrl
+    }
+  }
+
+  const title = escapeMetaText(seoMeta.title)
+  const description = escapeMetaText(seoMeta.description)
+  const author = escapeMetaText(seoMeta.author || seoMeta.fullName)
+  const siteName = escapeMetaText(seoMeta.siteName || seoMeta.brandName)
+  const canonicalUrl = escapeMetaText(seoMeta.canonicalUrl)
+  const escapedShareUrl = escapeMetaText(shareUrl)
+  const ogType = escapeMetaText(seoMeta.ogType || 'website')
+  const ogImageUrl = escapeMetaText(seoMeta.ogImageUrl)
+  const ogImageType = escapeMetaText(seoMeta.ogImageType || 'image/jpeg')
+  const ogImageAlt = escapeMetaText(seoMeta.ogImageAlt || seoMeta.title)
+  const twitterCard = escapeMetaText(seoMeta.twitterCard || 'summary')
+  const oembedUrl = escapeMetaText(seoMeta.oembedUrl)
+  const origin = escapeMetaText(seoMeta.origin || DEFAULT_CANONICAL_ORIGIN)
+
+  return `<!doctype html>
+<html lang="en" prefix="og: https://ogp.me/ns#">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${title}</title>
+    <meta name="description" content="${description}" />
+    <meta name="author" content="${author}" />
+    <meta name="robots" content="${escapeMetaText(seoMeta.robots || 'index, follow, max-image-preview:large')}" />
+    <link rel="canonical" href="${canonicalUrl}" />
+    <meta property="og:type" content="${ogType}" />
+    <meta property="og:site_name" content="${siteName}" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="${escapedShareUrl}" />
+    <meta property="og:title" content="${title}" />
+    <meta property="og:description" content="${description}" />
+    <meta property="og:image" content="${ogImageUrl}" />
+    <meta property="og:image:secure_url" content="${ogImageUrl}" />
+    <meta property="og:image:type" content="${ogImageType}" />
+    ${seoMeta.ogImageWidth ? `<meta property="og:image:width" content="${escapeMetaText(seoMeta.ogImageWidth)}" />` : ''}
+    ${seoMeta.ogImageHeight ? `<meta property="og:image:height" content="${escapeMetaText(seoMeta.ogImageHeight)}" />` : ''}
+    <meta property="og:image:alt" content="${ogImageAlt}" />
+    ${updatedAt ? `<meta property="og:updated_time" content="${escapeMetaText(updatedAt)}" />` : ''}
+    <meta name="twitter:card" content="${twitterCard}" />
+    <meta name="twitter:url" content="${escapedShareUrl}" />
+    <meta name="twitter:title" content="${title}" />
+    <meta name="twitter:description" content="${description}" />
+    <meta name="twitter:image" content="${ogImageUrl}" />
+    <meta name="twitter:image:alt" content="${ogImageAlt}" />
+    <link rel="alternate" type="application/json+oembed" href="${oembedUrl}" title="${title}" />
+    <link rel="icon" type="image/png" sizes="512x512" href="${origin}/favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="${origin}/apple-touch-icon.png" />
+  </head>
+  <body>
+    <main>
+      <h1>${title}</h1>
+      <p>${description}</p>
+      <img src="${ogImageUrl}" alt="${ogImageAlt}" />
+      <p><a href="${escapedShareUrl}">${canonicalUrl}</a></p>
+    </main>
+  </body>
+</html>`
 }
 
 export function buildOembedPayload(
@@ -380,8 +502,8 @@ export function buildOembedPayload(
     provider_url: meta.canonicalUrl,
     url: meta.canonicalUrl,
     thumbnail_url: meta.ogImageUrl,
-    thumbnail_width: Number(meta.ogImageWidth) || 1200,
-    thumbnail_height: Number(meta.ogImageHeight) || 630,
+    thumbnail_width: Number(meta.ogImageWidth) || 600,
+    thumbnail_height: Number(meta.ogImageHeight) || 600,
     cache_age: 3600,
   }
 }
