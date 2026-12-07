@@ -441,8 +441,7 @@ export function ServiceDetailPage({
                       <span key={c.id}>
                         {idx > 0 && ' · '}
                         <a
-                          href={`/credentials/${c.slug}`}
-                          onClick={go(`/credentials/${c.slug}`)}
+                          href={`/#credential-${c.slug}`}
                           style={{ color: 'var(--accent)' }}
                         >
                           {c.publicTitle || c.title}
@@ -967,7 +966,7 @@ export function ServiceDetailPage({
         navLinks={[
           { id: 'f-home', label: 'Portfolio', href: '/' },
           { id: 'f-services', label: 'Services', href: '/services' },
-          { id: 'f-cred', label: 'Credentials', href: '/credentials' },
+          { id: 'f-cred', label: 'Credentials', href: '/#credentials' },
         ]}
       />
     </div>

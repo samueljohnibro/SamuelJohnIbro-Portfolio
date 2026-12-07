@@ -52,6 +52,7 @@ import {
   readPublicCredentialBySlug,
   readPublicCredentials,
   seedLegacyCredentialsIfEmpty,
+  syncLegacyCredentialAttachments,
 } from './credentials.js'
 import {
   ensureExperienceSchema,
@@ -139,29 +140,22 @@ const SOCIAL_PREVIEW_CACHE_PATHS = {
     portrait: '/__preview-services-social',
     card: '/__preview-services-social-card',
   },
-  '/credentials': {
-    portrait: '/__preview-credentials-social',
-    card: '/__preview-credentials-social-card',
-  },
 }
 
 const PUBLIC_EDGE_CACHE_PATHS = [
   '/',
   '/services',
-  '/credentials',
   '/__preview-social',
   '/__preview-social-card',
   '/__preview-services-social',
   '/__preview-services-social-card',
-  '/__preview-credentials-social',
-  '/__preview-credentials-social-card',
   '/robots.txt',
   '/sitemap.xml',
   '/llms.txt',
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-df1-v3'
+const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v4'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -213,7 +207,7 @@ function purgePublicEdgeCache(requestOrigin, env, ctx) {
                 host: parsed.hostname,
                 key: indexNowKey,
                 keyLocation: `${origin}/${indexNowKey}.txt`,
-                urlList: [`${origin}/`, `${origin}/credentials`, `${origin}/services`],
+                urlList: [`${origin}/`, `${origin}/services`],
               }),
             }).catch(() => null)
           )
@@ -562,8 +556,9 @@ async function ensureDatabaseReady(db) {
     }
 
     const existing = await db
-      .prepare('SELECT id FROM portfolio_state WHERE id = 1')
+      .prepare('SELECT id, data_json FROM portfolio_state WHERE id = 1')
       .first()
+    let seedLegacyCreds = DEFAULT_PORTFOLIO.credentials
     if (!existing) {
       const now = new Date().toISOString()
       await db
@@ -572,11 +567,21 @@ async function ensureDatabaseReady(db) {
         )
         .bind(JSON.stringify(DEFAULT_PORTFOLIO), now)
         .run()
+    } else if (existing.data_json) {
+      try {
+        const parsedExisting = JSON.parse(existing.data_json)
+        if (Array.isArray(parsedExisting?.credentials) && parsedExisting.credentials.length > 0) {
+          seedLegacyCreds = parsedExisting.credentials
+        }
+      } catch {
+        // Fallback to DEFAULT_PORTFOLIO.credentials if malformed
+      }
     }
 
     await ensureSecuritySchema(db)
     await ensureCredentialsSchema(db)
-    await seedLegacyCredentialsIfEmpty(db, DEFAULT_PORTFOLIO.credentials)
+    await seedLegacyCredentialsIfEmpty(db, seedLegacyCreds)
+    await syncLegacyCredentialAttachments(db)
     await ensureServicesSchema(db)
     await ensurePaymentsSchema(db)
     await ensureResourcesSchema(db)
@@ -4337,6 +4342,7 @@ const SECTION_REDIRECT_SLUGS = new Set([
   'projects',
   'skills',
   'training',
+  'credentials',
   'extras',
   'reviews',
   'contact',
@@ -5165,6 +5171,23 @@ export default {
         return Response.redirect(`${origin}/#${sectionSlug}`, 301)
       }
 
+      if (normalizedPath.startsWith('/credentials/')) {
+        const slug = normalizedPath.slice('/credentials/'.length).split('/')[0]
+        const [{ data }, matchedCred] = await Promise.all([
+          readPortfolioFromDb(env).catch(() => ({
+            data: DEFAULT_PORTFOLIO,
+          })),
+          slug && env.DB
+            ? readPublicCredentialBySlug(env.DB, slug).catch(() => null)
+            : Promise.resolve(null),
+        ])
+        const origin = resolveCanonicalOrigin(data, request.url, env)
+        const targetHash = matchedCred?.slug
+          ? `#credential-${encodeURIComponent(matchedCred.slug)}`
+          : '#credentials'
+        return Response.redirect(`${origin}/${targetHash}`, 301)
+      }
+
       // Non-indexed private guest order tracking shell
       if (normalizedPath.startsWith('/orders/')) {
         const shellRes = await fetchAppHtmlShell(env, url)
@@ -5204,34 +5227,17 @@ export default {
         }
       }
 
-      // SSR for '/', '/services', '/services/:slug', '/credentials', '/credentials/:slug'
+      // SSR for '/', '/services', '/services/:slug'
       if (
         normalizedPath === '/' ||
         normalizedPath === '/services' ||
-        normalizedPath.startsWith('/services/') ||
-        normalizedPath === '/credentials' ||
-        normalizedPath.startsWith('/credentials/')
+        normalizedPath.startsWith('/services/')
       ) {
         try {
           if (normalizedPath.startsWith('/services/') && env.DB) {
             const slug = normalizedPath.slice('/services/'.length)
             const svc = await readPublicServiceBySlug(env.DB, slug).catch(() => null)
             if (!svc) {
-              const origin = resolveCanonicalOrigin(DEFAULT_PORTFOLIO, request.url, env)
-              return new Response(buildNotFoundHtml(origin), {
-                status: 404,
-                headers: {
-                  'Content-Type': 'text/html; charset=utf-8',
-                  'Cache-Control': 'no-store',
-                  'X-Robots-Tag': 'noindex, nofollow',
-                },
-              })
-            }
-          }
-          if (normalizedPath.startsWith('/credentials/') && env.DB) {
-            const slug = normalizedPath.slice('/credentials/'.length)
-            const cred = await readPublicCredentialBySlug(env.DB, slug).catch(() => null)
-            if (!cred) {
               const origin = resolveCanonicalOrigin(DEFAULT_PORTFOLIO, request.url, env)
               return new Response(buildNotFoundHtml(origin), {
                 status: 404,
@@ -5277,7 +5283,7 @@ export default {
             )
           }
 
-          if (normalizedPath === '/' || normalizedPath === '/services' || normalizedPath === '/credentials') {
+          if (normalizedPath === '/' || normalizedPath === '/services') {
             return await cachedPublicResponse(
               request,
               normalizedPath,

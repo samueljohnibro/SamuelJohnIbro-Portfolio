@@ -558,11 +558,17 @@
 }
 
 .credential-detail-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
   font-size: 0.74rem;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  text-decoration: none;
 }
 
 .credential-detail-link:hover {

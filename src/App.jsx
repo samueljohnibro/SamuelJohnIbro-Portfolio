@@ -1,8 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import './App.css'
 import './styles/commerce.css'
-import { CredentialDetailPage } from './components/CredentialDetailPage.jsx'
-import { CredentialsCatalogPage } from './components/CredentialsCatalogPage.jsx'
 import { OrderTrackingPage } from './components/OrderTrackingPage.jsx'
 import { PortfolioPage } from './components/PortfolioPage.jsx'
 import { ServiceDetailPage } from './components/ServiceDetailPage.jsx'
@@ -163,12 +161,32 @@ function App({
   }, [routeMode, pathname, services.length, credentials.length, initialData])
 
   useEffect(() => {
-    if (routeMode !== 'portfolio' || pathname === '/') return
+    if (typeof window === 'undefined' || !pathname.startsWith('/credentials')) {
+      return undefined
+    }
+    const slug = pathname.startsWith('/credentials/')
+      ? pathname.slice('/credentials/'.length).split('/')[0]
+      : ''
+    const targetHash = slug ? `#credential-${encodeURIComponent(slug)}` : '#credentials'
+    window.history.replaceState({}, '', `/${targetHash}`)
+    const frameId = window.requestAnimationFrame(() => {
+      document
+        .getElementById('credentials')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [pathname])
+
+  useEffect(() => {
+    if (
+      routeMode !== 'portfolio' ||
+      pathname === '/' ||
+      pathname.startsWith('/credentials')
+    ) {
+      return
+    }
     const matchedService = pathname.startsWith('/services/')
       ? services.find((s) => s.slug === pathname.slice('/services/'.length).split('/')[0]) || null
-      : null
-    const matchedCredential = pathname.startsWith('/credentials/')
-      ? credentials.find((c) => c.slug === pathname.slice('/credentials/'.length).split('/')[0]) || null
       : null
 
     syncDocumentSeo({
@@ -179,7 +197,6 @@ function App({
       services,
       credentials,
       service: matchedService,
-      credential: matchedCredential,
     })
   }, [
     routeMode,
@@ -256,30 +273,20 @@ function App({
     )
   }
 
-  if (pathname === '/credentials') {
-    const effectiveCreds =
-      credentials.length > 0 ? credentials : portfolioData.credentials || []
+  if (pathname === '/credentials' || pathname.startsWith('/credentials/')) {
+    const slug = pathname.startsWith('/credentials/')
+      ? pathname.slice('/credentials/'.length).split('/')[0]
+      : ''
     return (
-      <CredentialsCatalogPage
-        credentials={effectiveCreds}
-        brandName={brandName}
-        footerLeftText={footerLeftText}
-        footerRightText={footerRightText}
-        onNavigate={navigate}
-      />
-    )
-  }
-
-  if (pathname.startsWith('/credentials/')) {
-    const slug = pathname.slice('/credentials/'.length).split('/')[0]
-    const matched = credentials.find((c) => c.slug === slug) || null
-    return (
-      <CredentialDetailPage
-        credential={matched}
-        allProjects={portfolioData.projects || []}
-        brandName={brandName}
-        footerLeftText={footerLeftText}
-        footerRightText={footerRightText}
+      <PortfolioPage
+        initialData={initialData}
+        initialYear={initialYear}
+        initialReviews={initialReviews}
+        initialReviewsSummary={initialReviewsSummary}
+        initialExperiences={initialExperiences}
+        initialServices={initialServices}
+        initialCredentials={initialCredentials}
+        initialCredentialSlug={slug}
         onNavigate={navigate}
       />
     )

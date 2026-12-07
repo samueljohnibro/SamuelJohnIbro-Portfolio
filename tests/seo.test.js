@@ -237,7 +237,7 @@ describe('portfolio social preview & SEO metadata', () => {
     expect(serialized).not.toContain('/api/favicon')
   })
 
-  it('builds route-specific JSON-LD graphs for services and credentials pages', () => {
+  it('builds route-specific JSON-LD graphs for services pages and single-page credentials', () => {
     const sampleService = {
       id: 'svc-1',
       slug: 'cloud-architecture',
@@ -302,7 +302,7 @@ describe('portfolio social preview & SEO metadata', () => {
       svcDetailGraph['@graph'].find((n) => n['@type'] === 'BreadcrumbList').itemListElement
     ).toHaveLength(3)
 
-    const credIndexGraph = buildJsonLdGraph(
+    const homeGraph = buildJsonLdGraph(
       DEFAULT_PORTFOLIO,
       'https://sji.sjip.workers.dev',
       null,
@@ -311,34 +311,16 @@ describe('portfolio social preview & SEO metadata', () => {
       [],
       [sampleService],
       [sampleCred],
-      { pathname: '/credentials' }
+      { pathname: '/' }
     )
-    expect(
-      credIndexGraph['@graph'].find((n) => n['@type'] === 'CollectionPage').mainEntity['@id']
-    ).toBe('https://sji.sjip.workers.dev/#credentials')
-
-    const credDetailGraph = buildJsonLdGraph(
-      DEFAULT_PORTFOLIO,
-      'https://sji.sjip.workers.dev',
-      null,
-      null,
-      [],
-      [],
-      [sampleService],
-      [sampleCred],
-      {
-        pathname: '/credentials/aws-certified-cloud-practitioner',
-        credential: sampleCred,
-      }
+    const homePerson = homeGraph['@graph'].find((n) => n['@type'] === 'Person')
+    expect(homePerson.hasCredential).toHaveLength(1)
+    expect(homePerson.hasCredential[0]['@id']).toBe(
+      'https://sji.sjip.workers.dev/#credential-aws-certified-cloud-practitioner'
     )
-    const credItemPage = credDetailGraph['@graph'].find((n) => n['@type'] === 'ItemPage')
-    expect(credItemPage.mainEntity['@id']).toBe(
-      'https://sji.sjip.workers.dev/credentials/aws-certified-cloud-practitioner#credential'
+    expect(homePerson.hasCredential[0].image).toBe(
+      'https://sji.sjip.workers.dev/media/aws-cert.png'
     )
-    const credEntity = credDetailGraph['@graph'].find(
-      (n) => n['@type'] === 'EducationalOccupationalCredential'
-    )
-    expect(credEntity.image).toBe('https://sji.sjip.workers.dev/media/aws-cert.png')
   })
 
   it('applies thin-page noindex guard and dynamic sitemap filtering', () => {
@@ -387,7 +369,8 @@ describe('portfolio social preview & SEO metadata', () => {
     )
     expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/services</loc>')
     expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/services/qa-audit</loc>')
-    expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/credentials</loc>')
+    expect(populatedSitemap).not.toContain('<loc>https://sji.sjip.workers.dev/credentials</loc>')
+    expect(populatedSitemap).not.toContain('<loc>https://sji.sjip.workers.dev/credentials/aws-ccp</loc>')
     expect(populatedSitemap).toContain('<image:loc>https://sji.sjip.workers.dev/media/aws.png</image:loc>')
   })
 

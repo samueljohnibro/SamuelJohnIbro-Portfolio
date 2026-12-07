@@ -6,7 +6,7 @@ import {
   isReadableExtractedText,
 } from '../data/credentialsMeta.js'
 import { AiKeysPanel } from './AiKeysPanel.jsx'
-import { formatBytes } from './mediaUpload.js'
+import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 
 async function extractPdfMetadataFromBytes(bytes, renderThumb = true) {
   try {
@@ -108,6 +108,8 @@ export function CredentialsAdminPanel({
   const [importProgress, setImportProgress] = useState('')
   const pdfInputRef = useRef(null)
   const zipInputRef = useRef(null)
+  const visualInputRef = useRef(null)
+  const [visualUploading, setVisualUploading] = useState(false)
 
   const loadCredentials = useCallback(async () => {
     setLoading(true)
@@ -392,6 +394,17 @@ export function CredentialsAdminPanel({
     }
   }
 
+function broadcastCredentialsUpdated() {
+  if (typeof BroadcastChannel === 'undefined') return
+  try {
+    const ch = new BroadcastChannel('sji-portfolio-updates')
+    ch.postMessage({ type: 'credentials-updated' })
+    ch.close()
+  } catch {
+    // Non-fatal in unsupported contexts
+  }
+}
+
   const handleSaveDraft = async () => {
     if (!editForm) return
     setBusy(true)
@@ -411,6 +424,7 @@ export function CredentialsAdminPanel({
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Failed to save credential.')
       onNotify?.('Saved credential changes.', 'success')
+      broadcastCredentialsUpdated()
       await loadCredentials()
       if (data.credential) selectCredential(data.credential)
     } catch (err) {
@@ -434,12 +448,84 @@ export function CredentialsAdminPanel({
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Failed to ${action}.`)
       onNotify?.(`Credential ${action}ed.`, 'success')
+      broadcastCredentialsUpdated()
       await loadCredentials()
       if (data.credential) selectCredential(data.credential)
     } catch (err) {
       onNotify?.(err.message, 'error')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleVisualImageUpload = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !editForm) return
+    setVisualUploading(true)
+    try {
+      const uploaded = await uploadMediaFile(file)
+      if (!uploaded?.url) {
+        throw new Error('Upload succeeded without a media URL.')
+      }
+      setEditForm((f) => ({
+        ...f,
+        previewImageUrl: uploaded.url,
+        legacyShape: f.legacyShape || 'auto',
+      }))
+      onNotify?.(
+        'Card visual uploaded! Click Save Draft (or Save) to apply it to the portfolio card.',
+        'success'
+      )
+    } catch (err) {
+      onNotify?.(err.message || 'Could not upload card image.', 'error')
+    } finally {
+      setVisualUploading(false)
+    }
+  }
+
+  const handleGenerateVisualFromPdf = async () => {
+    if (!editForm || !selectedCred?.document?.adminPreviewUrl) return
+    setVisualUploading(true)
+    try {
+      const pdfRes = await fetch(selectedCred.document.adminPreviewUrl, {
+        cache: 'no-store',
+      })
+      if (!pdfRes.ok) {
+        throw new Error('Could not load source PDF to render thumbnail.')
+      }
+      const pdfBuf = await pdfRes.arrayBuffer()
+      const meta = await extractPdfMetadataFromBytes(new Uint8Array(pdfBuf), true)
+      if (!meta.thumbnailBase64) {
+        throw new Error('Could not render PDF page 1 into an image.')
+      }
+      const imgRes = await fetch(meta.thumbnailBase64)
+      const blob = await imgRes.blob()
+      const baseSlug = String(editForm.slug || editForm.officialTitle || 'certificate')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48)
+      const imgFile = new File([blob], `${baseSlug || 'certificate'}-card.png`, {
+        type: 'image/png',
+      })
+      const uploaded = await uploadMediaFile(imgFile)
+      if (!uploaded?.url) {
+        throw new Error('Failed to upload rendered certificate image.')
+      }
+      setEditForm((f) => ({
+        ...f,
+        previewImageUrl: uploaded.url,
+        legacyShape: 'auto',
+      }))
+      onNotify?.(
+        'Rendered Page 1 of the PDF as a card image! Click Save Draft to update the portfolio.',
+        'success'
+      )
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to render certificate image.', 'error')
+    } finally {
+      setVisualUploading(false)
     }
   }
 
@@ -1150,6 +1236,114 @@ export function CredentialsAdminPanel({
                         </option>
                       ))}
                     </select>
+                  </div>
+                </div>
+
+                {/* Card Visual (Badge / Certificate Image / Organization Logo) */}
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    border: '1px solid rgba(163, 163, 163, 0.2)',
+                    background: 'rgba(255, 255, 255, 0.02)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 14,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                      <label className="admin-field-label" style={{ display: 'block', marginBottom: 6 }}>
+                        Card Visual (Badge, Certificate Image, or Organization Logo)
+                      </label>
+                      <p style={{ margin: '0 0 10px', fontSize: '0.76rem', color: 'var(--muted)' }}>
+                        Displays softly on the right side of the card without any frame, automatically adapting to transparent badges, certificates, and logos on every screen size.
+                      </p>
+                      <input
+                        ref={visualInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif,image/gif"
+                        hidden
+                        onChange={handleVisualImageUpload}
+                      />
+                      <div className="admin-item-actions" style={{ marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-gold"
+                          disabled={busy || visualUploading}
+                          onClick={() => visualInputRef.current?.click()}
+                        >
+                          {visualUploading
+                            ? 'Uploading visual...'
+                            : editForm.previewImageUrl
+                              ? 'Replace Visual'
+                              : '+ Upload Badge / Logo / Certificate'}
+                        </button>
+                        {selectedCred?.document?.adminPreviewUrl && (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            disabled={busy || visualUploading}
+                            onClick={handleGenerateVisualFromPdf}
+                          >
+                            Use PDF Page 1 as Card Image
+                          </button>
+                        )}
+                        {editForm.previewImageUrl && (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            disabled={busy || visualUploading}
+                            onClick={() =>
+                              setEditForm((f) => ({ ...f, previewImageUrl: '' }))
+                            }
+                          >
+                            Remove Visual
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        className="admin-input"
+                        value={editForm.previewImageUrl || ''}
+                        onChange={(e) =>
+                          setEditForm((f) => ({
+                            ...f,
+                            previewImageUrl: e.target.value,
+                          }))
+                        }
+                        placeholder="Image URL (e.g. /media/... or /assets/...)"
+                      />
+                    </div>
+
+                    {editForm.previewImageUrl && (
+                      <div
+                        style={{
+                          flex: '0 0 auto',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: 4,
+                        }}
+                      >
+                        <img
+                          src={editForm.previewImageUrl}
+                          alt="Credential card visual preview"
+                          style={{
+                            maxWidth: 132,
+                            maxHeight: 112,
+                            width: 'auto',
+                            height: 'auto',
+                            objectFit: 'contain',
+                            filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.5))',
+                          }}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 

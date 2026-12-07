@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  DEFAULT_COLLAPSED_CREDENTIALS_LIMIT,
+  buildSmartCredentialFilters,
+  filterCredentialsBySearch,
+  filterCredentialsBySelection,
+  getVisibleCredentialsWindow,
+  mergeCredentialsWithLegacyAttachments,
+} from '../data/credentialFilters.js'
+import {
   DEFAULT_PORTFOLIO,
   isProjectLive,
   normalizePortfolioData,
@@ -87,6 +95,7 @@ export function PortfolioPage({
   initialExperiences = null,
   initialServices = null,
   initialCredentials = null,
+  initialCredentialSlug = '',
   onNavigate = null,
 }) {
   const [portfolio, setPortfolio] = useState(() =>
@@ -116,6 +125,9 @@ export function PortfolioPage({
   const [relationalCredentials, setRelationalCredentials] = useState(() =>
     Array.isArray(initialCredentials) ? initialCredentials : []
   )
+  const [credentialFilterKey, setCredentialFilterKey] = useState('all')
+  const [credentialSearch, setCredentialSearch] = useState('')
+  const [credentialsExpanded, setCredentialsExpanded] = useState(false)
   const [expandedExperienceId, setExpandedExperienceId] = useState(null)
   const [reviews, setReviews] = useState(() =>
     Array.isArray(initialReviews) ? initialReviews : []
@@ -149,6 +161,7 @@ export function PortfolioPage({
 
   const previewReturnFocusRef = useRef(null)
   const navToggleRef = useRef(null)
+  const handledDeepLinkSlugRef = useRef('')
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -347,10 +360,13 @@ export function PortfolioPage({
           loadLiveReviews()
         } else if (event?.data?.type === 'experiences-updated') {
           loadLiveExperiences()
+        } else if (event?.data?.type === 'credentials-updated') {
+          loadLiveCredentials()
         } else {
           loadLivePortfolio()
           loadLiveReviews()
           loadLiveExperiences()
+          loadLiveCredentials()
         }
       }
     }
@@ -750,18 +766,77 @@ export function PortfolioPage({
     [portfolio.training?.details]
   )
 
-  const visibleCredentials = useMemo(() => {
-    if (relationalCredentials.length > 0) {
-      const featured = relationalCredentials.filter((c) => c.featured)
-      return featured.length > 0 ? featured : relationalCredentials.slice(0, 6)
-    }
-    return (portfolio.credentials || []).filter((item) => item.visible !== false)
-  }, [relationalCredentials, portfolio.credentials])
+  const allPublishedCredentials = useMemo(
+    () =>
+      mergeCredentialsWithLegacyAttachments(
+        relationalCredentials,
+        portfolio.credentials
+      ),
+    [relationalCredentials, portfolio.credentials]
+  )
 
-  const totalPublishedCredentials =
-    relationalCredentials.length > 0
-      ? relationalCredentials.length
-      : visibleCredentials.length
+  const searchScopedCredentials = useMemo(
+    () => filterCredentialsBySearch(allPublishedCredentials, credentialSearch),
+    [allPublishedCredentials, credentialSearch]
+  )
+
+  const smartCredentialFilters = useMemo(
+    () => buildSmartCredentialFilters(searchScopedCredentials),
+    [searchScopedCredentials]
+  )
+
+  const activeCredentialFilterKey = smartCredentialFilters.validKeys.has(
+    credentialFilterKey
+  )
+    ? credentialFilterKey
+    : 'all'
+
+  const filteredCredentials = useMemo(
+    () =>
+      filterCredentialsBySelection(
+        allPublishedCredentials,
+        activeCredentialFilterKey,
+        credentialSearch
+      ),
+    [allPublishedCredentials, activeCredentialFilterKey, credentialSearch]
+  )
+
+  const credentialsWindow = useMemo(
+    () =>
+      getVisibleCredentialsWindow(filteredCredentials, {
+        expanded: credentialsExpanded,
+        collapsedLimit: DEFAULT_COLLAPSED_CREDENTIALS_LIMIT,
+      }),
+    [filteredCredentials, credentialsExpanded]
+  )
+
+  const totalPublishedCredentials = allPublishedCredentials.length
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || allPublishedCredentials.length === 0) {
+      return undefined
+    }
+    const hash = window.location.hash || ''
+    const slugFromHash = hash.startsWith('#credential-')
+      ? decodeURIComponent(hash.slice('#credential-'.length))
+      : ''
+    const targetSlug = String(initialCredentialSlug || slugFromHash || '').trim()
+    if (!targetSlug || handledDeepLinkSlugRef.current === targetSlug) {
+      return undefined
+    }
+    const matched = allPublishedCredentials.find((c) => c.slug === targetSlug)
+    if (!matched) return undefined
+
+    handledDeepLinkSlugRef.current = targetSlug
+    const frameId = window.requestAnimationFrame(() => {
+      document
+        .getElementById('credentials')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setCredentialsExpanded(true)
+      setExpandedCredential(matched)
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [initialCredentialSlug, allPublishedCredentials])
 
   const visibleExtras = useMemo(
     () => (portfolio.extras || []).filter((item) => item.visible !== false),
@@ -893,7 +968,7 @@ export function PortfolioPage({
           jobTitle={jobTitle}
           location={location}
           skills={visibleSkills}
-          credentials={visibleCredentials}
+          credentials={allPublishedCredentials}
           liveProjectCount={liveProjectCount}
           restartSignal={heroRestartSignal}
         />
@@ -902,7 +977,7 @@ export function PortfolioPage({
           about={portfolio.about}
           brandName={brandName}
           organizationName={organizationName}
-          credentials={visibleCredentials}
+          credentials={allPublishedCredentials}
           location={location}
         />
 
@@ -1143,34 +1218,154 @@ export function PortfolioPage({
               }
             />
 
-            <CredentialsGrid
-              credentials={visibleCredentials}
-              onOpenCredential={handleOpenCredential}
-              onNavigate={onNavigate}
-            />
-
-            <div className="section-footer-cta">
-              {portfolio.credentialsSection.summary && (
-                <p className="credentials-summary" style={{ marginTop: 0 }}>
-                  {portfolio.credentialsSection.summary}
-                </p>
-              )}
-              <a
-                href="/credentials"
-                className="secondary-button"
-                onClick={(e) => {
-                  if (onNavigate) {
-                    e.preventDefault()
-                    onNavigate('/credentials')
-                  }
-                }}
+            {(smartCredentialFilters.shouldShowFilters ||
+              totalPublishedCredentials > DEFAULT_COLLAPSED_CREDENTIALS_LIMIT) && (
+              <div
+                className="credentials-filter-bar"
+                role="region"
+                aria-label="Filter credentials"
               >
-                <span>Browse all credentials</span>
-                <span aria-hidden="true" style={{ marginLeft: 8 }}>
-                  →
+                {smartCredentialFilters.shouldShowFilters && (
+                  <div className="credentials-filter-chips">
+                    <button
+                      type="button"
+                      className={`catalog-chip-btn${activeCredentialFilterKey === 'all' ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setCredentialFilterKey('all')
+                        setCredentialsExpanded(false)
+                      }}
+                    >
+                      All ({smartCredentialFilters.allCount})
+                    </button>
+
+                    {smartCredentialFilters.typeFilters.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        className={`catalog-chip-btn${activeCredentialFilterKey === opt.key ? ' is-active' : ''}`}
+                        onClick={() => {
+                          setCredentialFilterKey((prev) =>
+                            prev === opt.key ? 'all' : opt.key
+                          )
+                          setCredentialsExpanded(false)
+                        }}
+                      >
+                        {opt.label} ({opt.count})
+                      </button>
+                    ))}
+
+                    {smartCredentialFilters.typeFilters.length > 0 &&
+                      smartCredentialFilters.categoryFilters.length > 0 && (
+                        <span
+                          className="credentials-filter-divider"
+                          aria-hidden="true"
+                        />
+                      )}
+
+                    {smartCredentialFilters.categoryFilters.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        className={`catalog-chip-btn${activeCredentialFilterKey === opt.key ? ' is-active' : ''}`}
+                        onClick={() => {
+                          setCredentialFilterKey((prev) =>
+                            prev === opt.key ? 'all' : opt.key
+                          )
+                          setCredentialsExpanded(false)
+                        }}
+                      >
+                        {opt.label} ({opt.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {totalPublishedCredentials > DEFAULT_COLLAPSED_CREDENTIALS_LIMIT && (
+                  <div className="credentials-search-wrap">
+                    <label className="sr-only" htmlFor="credentials-home-search">
+                      Search credentials
+                    </label>
+                    <input
+                      id="credentials-home-search"
+                      type="search"
+                      className="catalog-search-input credentials-search-input"
+                      placeholder="Search credentials, issuers, skills..."
+                      value={credentialSearch}
+                      onChange={(e) => {
+                        setCredentialSearch(e.target.value)
+                        setCredentialsExpanded(false)
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {credentialsWindow.visibleItems.length === 0 ? (
+              <div className="experience-empty-card" style={{ marginTop: 28 }}>
+                <span className="experience-empty-kicker">CREDENTIALS SEARCH</span>
+                <h3>
+                  No credentials match &ldquo;{credentialSearch.trim()}&rdquo;
+                </h3>
+                <p>
+                  Clear the search text to view all published degrees,
+                  certifications, and courses.
+                </p>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setCredentialSearch('')
+                    setCredentialFilterKey('all')
+                  }}
+                >
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <CredentialsGrid
+                credentials={credentialsWindow.visibleItems}
+                onOpenCredential={handleOpenCredential}
+              />
+            )}
+
+            {credentialsWindow.hasOverflow && (
+              <div className="credentials-expand-bar">
+                <span className="credentials-expand-status">
+                  Showing {credentialsWindow.visibleItems.length} of{' '}
+                  {credentialsWindow.totalCount} credentials
                 </span>
-              </a>
-            </div>
+                <button
+                  type="button"
+                  className="secondary-button credentials-expand-btn"
+                  aria-expanded={credentialsWindow.isExpanded}
+                  onClick={() => {
+                    const nextExpanded = !credentialsWindow.isExpanded
+                    setCredentialsExpanded(nextExpanded)
+                    if (!nextExpanded && typeof document !== 'undefined') {
+                      document
+                        .getElementById('credentials')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }
+                  }}
+                >
+                  <span>
+                    {credentialsWindow.isExpanded
+                      ? `Hide list (Show ${credentialsWindow.collapsedLimit})`
+                      : `Expand list (+${credentialsWindow.hiddenCount} more)`}
+                  </span>
+                  <span aria-hidden="true">
+                    {credentialsWindow.isExpanded ? '↑' : '↓'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {portfolio.credentialsSection.summary && (
+              <p className="credentials-summary">
+                {portfolio.credentialsSection.summary}
+              </p>
+            )}
           </section>
         )}
 
@@ -1230,6 +1425,11 @@ export function PortfolioPage({
         <CredentialModal
           key={expandedCredential.id}
           credential={expandedCredential}
+          allProjects={sortedProjects}
+          onNavigateProject={(projectId) => {
+            handleCloseCredential()
+            handleNavigateProject(projectId)
+          }}
           onClose={handleCloseCredential}
         />
       )}

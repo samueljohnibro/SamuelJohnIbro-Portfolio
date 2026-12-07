@@ -11,33 +11,46 @@ import {
   detectTransparentBadge,
 } from './credentialMedia.js'
 
-function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
+function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   const [measured, setMeasured] = useState(null)
   const imgRef = useRef(null)
 
   const attach = cred.attachment?.src ? cred.attachment : null
   const attachSrc = attach?.src || ''
   const isPdf = attach?.type === 'pdf'
-  const attachLabel =
-    attach?.label || (isPdf ? 'View Certificate (PDF)' : 'View Certificate')
 
   const configuredShape =
     !isPdf && VALID_CREDENTIAL_SHAPES.has(attach?.shape) ? attach.shape : null
   const activeMetrics =
     !isPdf && attachSrc && measured?.src === attachSrc ? measured : null
   const isAutoPending = !isPdf && !configuredShape && !activeMetrics
-  const effectiveShape = attach
-    ? isPdf
-      ? 'pdf'
-      : configuredShape ||
-        (activeMetrics?.isTransparentBadge
-          ? 'badge'
-          : activeMetrics?.autoShape) ||
-        'square'
-    : null
+
+  let effectiveShape = 'square'
+  if (attach) {
+    if (isPdf) {
+      effectiveShape = 'pdf'
+    } else if (configuredShape && configuredShape !== 'badge' && configuredShape !== 'circle') {
+      effectiveShape = configuredShape
+    } else if (activeMetrics?.autoShape) {
+      effectiveShape = activeMetrics.autoShape
+    }
+  }
+
+  const isTransparentSurface = Boolean(
+    attach &&
+      !isPdf &&
+      (attach.shape === 'badge' ||
+        attach.shape === 'circle' ||
+        activeMetrics?.isTransparentBadge)
+  )
+  const surfaceClass = isPdf
+    ? 'is-pdf'
+    : isTransparentSurface
+      ? 'is-transparent'
+      : 'is-opaque'
 
   const cardClassName = attach
-    ? `credential-card has-attachment has-attachment-${effectiveShape}`
+    ? `credential-card has-attachment has-attachment-${effectiveShape} ${surfaceClass}`
     : 'credential-card'
 
   const attachmentStyle =
@@ -87,6 +100,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
     inspectImage(event.currentTarget)
   }
 
+  const displayTitle = cred.title || cred.publicTitle || cred.officialTitle
   const typeMeta = cred.credentialType ? getCredentialTypeMeta(cred.credentialType) : null
   const issueFormatted = formatCredentialDate(
     cred.issueDate || cred.completionDate,
@@ -99,7 +113,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
       {(cred.label || typeMeta) && (
         <p className="credential-label">{cred.label || typeMeta?.badgeLabel}</p>
       )}
-      <h3>{cred.title || cred.publicTitle || cred.officialTitle}</h3>
+      <h3>{displayTitle}</h3>
       {(cred.institution || cred.issuingOrganization) && (
         <p className="credential-institution">
           {cred.institution || cred.issuingOrganization}
@@ -123,45 +137,39 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
           {cred.description || cred.shortDescription}
         </p>
       )}
-      {(cred.slug || cred.verificationUrl) && (
-        <div className="credential-card-footer">
-          {cred.slug && (
-            <a
-              href={`/credentials/${cred.slug}`}
-              className="credential-detail-link"
-              onClick={(e) => {
-                if (onNavigate) {
-                  e.preventDefault()
-                  onNavigate(`/credentials/${cred.slug}`)
-                }
-              }}
-            >
-              View Details →
-            </a>
-          )}
-          {cred.verificationUrl && (
-            <a
-              href={cred.verificationUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="credential-detail-link"
-            >
-              Verify ↗
-            </a>
-          )}
-        </div>
-      )}
+      <div className="credential-card-footer">
+        <button
+          type="button"
+          className="credential-detail-link"
+          onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+        >
+          View Details →
+        </button>
+        {cred.verificationUrl && (
+          <a
+            href={cred.verificationUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="credential-detail-link"
+          >
+            Verify ↗
+          </a>
+        )}
+      </div>
     </div>
   )
 
   return (
-    <article className={cardClassName}>
+    <article
+      id={cred.slug ? `credential-${cred.slug}` : undefined}
+      className={cardClassName}
+    >
       {attach ? (
         <div className="credential-card-layout">
           {copyBlock}
 
           <div
-            className={`credential-attachment is-${effectiveShape}${isAutoPending ? ' is-auto-pending' : ''}`}
+            className={`credential-attachment is-${effectiveShape} ${surfaceClass}${isAutoPending ? ' is-auto-pending' : ''}`}
             style={attachmentStyle}
           >
             {isPdf ? (
@@ -169,6 +177,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
                 type="button"
                 className="credential-pdf-card"
                 onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+                aria-label={`Preview ${displayTitle} PDF certificate`}
               >
                 <span className="credential-pdf-top">
                   <span className="credential-pdf-badge">PDF</span>
@@ -177,32 +186,27 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
                   </span>
                 </span>
                 <span className="credential-pdf-meta">
-                  <strong>{attachLabel}</strong>
-                  <span>Preview certificate</span>
+                  <strong>Certificate</strong>
+                  <span>Preview</span>
                 </span>
               </button>
             ) : (
               <button
                 type="button"
-                className="credential-attachment-preview"
+                className="credential-media-btn"
                 onClick={(e) => onOpenCredential(cred, e.currentTarget)}
-                aria-label={`Inspect ${cred.title} certificate or badge`}
+                aria-label={`Inspect ${displayTitle} visual`}
               >
-                <span className="credential-attachment-frame">
-                  <img
-                    ref={imgRef}
-                    key={attach.src}
-                    src={attach.src}
-                    alt={`${cred.title} certificate or badge`}
-                    loading="lazy"
-                    decoding="async"
-                    onLoad={handleImageLoad}
-                  />
-                </span>
-                <span className="credential-attachment-hint">
-                  <span>{attachLabel}</span>
-                  <span aria-hidden="true">⤢</span>
-                </span>
+                <img
+                  ref={imgRef}
+                  key={attach.src}
+                  src={attach.src}
+                  alt={`${displayTitle} badge or certificate`}
+                  className="credential-media-img"
+                  loading="lazy"
+                  decoding="async"
+                  onLoad={handleImageLoad}
+                />
               </button>
             )}
           </div>
@@ -214,7 +218,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout, onNavigate }) {
   )
 }
 
-export function CredentialsGrid({ credentials, onOpenCredential, onNavigate }) {
+export function CredentialsGrid({ credentials, onOpenCredential }) {
   const gridRef = useRef(null)
 
   const measureAndPosition = useMasonryGrid({
@@ -233,7 +237,6 @@ export function CredentialsGrid({ credentials, onOpenCredential, onNavigate }) {
           cred={cred}
           onOpenCredential={onOpenCredential}
           onMediaLayout={measureAndPosition}
-          onNavigate={onNavigate}
         />
       ))}
     </div>

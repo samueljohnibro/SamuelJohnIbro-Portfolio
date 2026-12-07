@@ -735,15 +735,18 @@ export function buildJsonLdGraph(
 
   const hasCredential = visibleCredentials.map((cred) => {
     const rawAttach =
-      cred.documentVisibility !== 'private' &&
-      cred.attachment?.src &&
-      cred.attachment.type !== 'pdf'
+      cred.attachment?.src && cred.attachment.type !== 'pdf'
         ? toAbsoluteUrl(cred.attachment.src, origin)
-        : ''
+        : cred.previewImageUrl
+          ? toAbsoluteUrl(cred.previewImageUrl, origin)
+          : ''
     const attachUrl = isCrawlablePublicAssetUrl(rawAttach) ? rawAttach : ''
+    const hashUrl = cred.slug
+      ? `${origin}/#credential-${cred.slug}`
+      : `${origin}/#credentials`
     const entry = {
       '@type': 'EducationalOccupationalCredential',
-      ...(cred.slug ? { '@id': `${origin}/credentials/${cred.slug}#credential` } : {}),
+      ...(cred.slug ? { '@id': `${origin}/#credential-${cred.slug}` } : {}),
       name: cred.officialTitle || cred.title,
       ...(cred.publicTitle &&
       cred.officialTitle &&
@@ -764,12 +767,9 @@ export function buildJsonLdGraph(
             ...(cred.issuerUrl ? { url: cred.issuerUrl } : {}),
           }
         : undefined,
-      url: cred.slug
-        ? `${origin}/credentials/${cred.slug}`
-        : cred.verificationUrl
-          ? cred.verificationUrl
-          : attachUrl || undefined,
-      ...(cred.slug && cred.verificationUrl ? { sameAs: cred.verificationUrl } : {}),
+      url: cred.verificationUrl || hashUrl,
+      ...(cred.verificationUrl ? { sameAs: cred.verificationUrl } : {}),
+      ...(attachUrl ? { image: attachUrl } : {}),
     }
     return JSON.parse(JSON.stringify(entry))
   })
@@ -1668,6 +1668,21 @@ export function buildSitemapXml(
     }
   }
 
+  for (const cred of Array.isArray(publishedCredentials) ? publishedCredentials : []) {
+    if (cred?.visible === false) continue
+    const imgSrc =
+      cred?.attachment?.src && cred.attachment.type !== 'pdf'
+        ? cred.attachment.src
+        : cred?.previewImageUrl || ''
+    if (imgSrc) {
+      addImage(
+        imgSrc,
+        `${cred.publicTitle || cred.officialTitle || cred.title} — ${brandName}`,
+        cred.shortDescription || cred.issuingOrganization || ''
+      )
+    }
+  }
+
   for (const extra of portfolio?.extras || []) {
     if (extra?.visible !== false && extra?.logo?.src) {
       addImage(
@@ -1681,9 +1696,6 @@ export function buildSitemapXml(
   const imageXml = imageEntries.map(formatImageXmlBlock).join('\n')
 
   const servicesList = Array.isArray(publishedServices) ? publishedServices : []
-  const credentialsList = Array.isArray(publishedCredentials)
-    ? publishedCredentials
-    : []
 
   const urlBlocks = [
     `  <url>
@@ -1722,38 +1734,6 @@ ${imageXml}
     <lastmod>${escapeXml((svc.updatedAt || lastModDate).slice(0, 10))}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>${svcImageXml}
-  </url>`)
-    }
-  }
-
-  if (credentialsList.length > 0) {
-    urlBlocks.push(`  <url>
-    <loc>${escapeXml(`${origin}/credentials`)}</loc>
-    <lastmod>${escapeXml(lastModDate)}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.85</priority>
-  </url>`)
-
-    for (const cred of credentialsList) {
-      const credImgAbs =
-        cred?.documentVisibility !== 'private' &&
-        cred?.attachment?.src &&
-        cred.attachment.type !== 'pdf'
-          ? preferOptimizedImageUrl(cred.attachment.src, origin)
-          : ''
-      const credImageXml =
-        credImgAbs && isCrawlablePublicAssetUrl(credImgAbs)
-          ? `\n${formatImageXmlBlock({
-              loc: credImgAbs,
-              title: `${cred.publicTitle || cred.officialTitle || cred.title} — ${brandName}`,
-              caption: cred.shortDescription || cred.issuingOrganization || '',
-            })}`
-          : ''
-      urlBlocks.push(`  <url>
-    <loc>${escapeXml(`${origin}/credentials/${cred.slug}`)}</loc>
-    <lastmod>${escapeXml((cred.updatedAt || lastModDate).slice(0, 10))}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>${credImageXml}
   </url>`)
     }
   }
@@ -1919,10 +1899,10 @@ export function buildLlmsTxt(
     portfolio?.credentialsSection?.visible !== false &&
     credentials.length > 0
   ) {
-    lines.push(`## Education & Credentials (${origin}/credentials)`, '')
+    lines.push(`## Education & Credentials (${origin}/#credentials)`, '')
     for (const cred of credentials) {
       lines.push(
-        `- **${cred.publicTitle || cred.title}** (${cred.issuingOrganization || cred.institution || cred.label}${cred.slug ? ` — ${origin}/credentials/${cred.slug}` : ''}): ${stripMarkdownBold(cred.shortDescription || cred.description || '')}`
+        `- **${cred.publicTitle || cred.title}** (${cred.issuingOrganization || cred.institution || cred.label}): ${stripMarkdownBold(cred.shortDescription || cred.description || '')}`
       )
     }
     lines.push('')

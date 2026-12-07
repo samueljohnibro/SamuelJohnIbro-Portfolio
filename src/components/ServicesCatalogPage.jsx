@@ -129,7 +129,7 @@ export function ServicesCatalogPage({
         navLinks={[
           { id: 'f-home', label: 'Portfolio', href: '/' },
           { id: 'f-services', label: 'Services', href: '/services' },
-          { id: 'f-cred', label: 'Credentials', href: '/credentials' },
+          { id: 'f-cred', label: 'Credentials', href: '/#credentials' },
           { id: 'f-contact', label: 'Contact', href: '/#contact' },
         ]}
       />

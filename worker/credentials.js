@@ -4,6 +4,7 @@
  */
 
 import { inflateSync, unzipSync, unzlibSync } from 'fflate'
+import { VALID_CREDENTIAL_SHAPES } from '../src/components/credentialMedia.js'
 import {
   CREDENTIAL_TYPE_MAP,
   VALID_CREDENTIAL_PUBLICATION_STATUSES,
@@ -462,6 +463,111 @@ export async function seedLegacyCredentialsIfEmpty(db, legacyCredentials = []) {
   }
 }
 
+function extractInternalMediaId(rawUrl = '') {
+  const match = String(rawUrl || '')
+    .trim()
+    .match(/^\/media\/([a-zA-Z0-9-]+)(?:\/|$)/i)
+  return match?.[1] || ''
+}
+
+async function ensurePublicPreviewImageIfPublished(
+  db,
+  { previewImageUrl = '', publicationStatus = 'draft', privateDocMediaId = '' } = {}
+) {
+  if (!db || publicationStatus !== 'published') return
+  const mediaId = extractInternalMediaId(previewImageUrl)
+  if (!mediaId || (privateDocMediaId && mediaId === privateDocMediaId)) return
+  await db
+    .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ? AND mime_type LIKE 'image/%'")
+    .bind(mediaId)
+    .run()
+    .catch(() => {})
+}
+
+/**
+ * Idempotently backfill missing preview_image_url & attachment shapes from
+ * portfolio_state.credentials (e.g. cred-aws's AWS Cloud Practitioner badge)
+ * into the relational credentials table.
+ */
+export async function syncLegacyCredentialAttachments(db) {
+  if (!db) return false
+  const syncedFlag = await db
+    .prepare("SELECT value FROM internal_config WHERE key = 'credentials_legacy_media_synced_v1'")
+    .first()
+    .catch(() => null)
+  if (syncedFlag?.value === '1') return false
+
+  const stateRow = await db
+    .prepare('SELECT data_json FROM portfolio_state WHERE id = 1')
+    .first()
+    .catch(() => null)
+  const parsedState = parseJsonObjectSafe(stateRow?.data_json)
+  const legacyCreds = Array.isArray(parsedState?.credentials)
+    ? parsedState.credentials
+    : []
+
+  const now = new Date().toISOString()
+  for (const legacy of legacyCreds) {
+    const attach = legacy?.attachment
+    if (!attach || typeof attach !== 'object' || !attach.src || attach.type === 'pdf') {
+      continue
+    }
+    const cleanSrc = cleanSingleLine(attach.src, 300)
+    if (!cleanSrc || !isSafeMediaOrLinkUrl(cleanSrc, false)) continue
+
+    const cleanId = cleanSingleLine(legacy.id, 64)
+    const cleanTitle = cleanSingleLine(legacy.title, 200)
+    if (!cleanId && !cleanTitle) continue
+
+    const row = await db
+      .prepare(
+        `SELECT id, preview_image_url, publication_status, document_id
+         FROM credentials
+         WHERE deleted_at = ''
+           AND (LOWER(id) = LOWER(?) OR LOWER(official_title) = LOWER(?))
+         LIMIT 1`
+      )
+      .bind(cleanId || '__none__', cleanTitle || '__none__')
+      .first()
+      .catch(() => null)
+
+    if (!row || row.preview_image_url) continue
+
+    const shape = VALID_CREDENTIAL_SHAPES.has(attach.shape) ? attach.shape : 'auto'
+    const label = cleanSingleLine(attach.label || 'View Certificate', 80)
+
+    await db
+      .prepare(
+        `UPDATE credentials
+         SET preview_image_url = ?,
+             legacy_shape = ?,
+             legacy_attach_label = ?,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(cleanSrc, shape, label, now, row.id)
+      .run()
+
+    if (row.publication_status === 'published') {
+      await ensurePublicPreviewImageIfPublished(db, {
+        previewImageUrl: cleanSrc,
+        publicationStatus: 'published',
+      })
+    }
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('credentials_legacy_media_synced_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return true
+}
+
 function serializeCredential(row, doc = null, aiProfiles = [], { admin = false } = {}) {
   const typeMeta = CREDENTIAL_TYPE_MAP[row.credential_type] || CREDENTIAL_TYPE_MAP.other
   const docVisibility = VALID_DOCUMENT_VISIBILITIES.has(row.document_visibility)
@@ -509,8 +615,11 @@ function serializeCredential(row, doc = null, aiProfiles = [], { admin = false }
     relatedProjectIds: parseJsonArraySafe(row.related_project_ids_json),
     previewImageUrl: row.preview_image_url || '',
     thumbnailUrl: row.thumbnail_url || '',
+    legacyShape: VALID_CREDENTIAL_SHAPES.has(row.legacy_shape) ? row.legacy_shape : 'auto',
     documentVisibility: docVisibility,
     hasDocument: Boolean(doc?.media_id),
+    publicDocumentUrl: publicDocUrl,
+    publicDocumentAllowDownload: docVisibility === 'public_download',
     attachment:
       row.preview_image_url
         ? {
@@ -602,7 +711,7 @@ export async function readPublicCredentials(db, filters = {}) {
          WHERE publication_status = 'published'
            AND is_visible = 1
            AND deleted_at = ''
-         ORDER BY is_featured DESC, display_order ASC, created_at DESC`
+         ORDER BY is_featured DESC, display_order ASC, published_at DESC, created_at DESC`
       )
       .all(),
     db.prepare('SELECT id, media_id, original_filename FROM credential_documents').all(),
@@ -830,6 +939,7 @@ function validateCredentialInput(body) {
     relatedProjectIds: cleanStringList(body?.relatedProjectIds, 20, 80),
     previewImageUrl,
     thumbnailUrl: cleanSingleLine(body?.thumbnailUrl, 300),
+    legacyShape: VALID_CREDENTIAL_SHAPES.has(body?.legacyShape) ? body.legacyShape : 'auto',
     documentVisibility,
     selectedProfile: ['A', 'B', 'C', 'manual'].includes(body?.selectedProfile)
       ? body.selectedProfile
@@ -1559,10 +1669,10 @@ export async function handleAdminCredentialRoutes(
         short_description, full_description, summary, learning_outcomes_json,
         skills_json, technologies_json, professional_relevance, tags_json,
         related_project_ids_json, document_id, preview_image_url, thumbnail_url,
-        document_visibility, selected_profile, publication_status,
+        document_visibility, legacy_shape, selected_profile, publication_status,
         is_visible, is_featured, display_order, seo_title, seo_description, social_description,
         published_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -1597,6 +1707,7 @@ export async function handleAdminCredentialRoutes(
         data.previewImageUrl,
         data.thumbnailUrl,
         data.documentVisibility,
+        data.legacyShape,
         data.selectedProfile,
         data.publicationStatus,
         data.visible ? 1 : 0,
@@ -1610,6 +1721,13 @@ export async function handleAdminCredentialRoutes(
         now
       )
       .run()
+
+    if (data.publicationStatus === 'published') {
+      await ensurePublicPreviewImageIfPublished(env.DB, {
+        previewImageUrl: data.previewImageUrl,
+        publicationStatus: 'published',
+      })
+    }
 
     const created = await readSingleAdminCredential(env.DB, id)
     await recordCredentialRevision(env.DB, id, created, 'Created credential', session?.sub)
@@ -1809,6 +1927,11 @@ export async function handleAdminCredentialRoutes(
       )
         .bind(now, now, credId)
         .run()
+      await ensurePublicPreviewImageIfPublished(env.DB, {
+        previewImageUrl: existing.previewImageUrl,
+        publicationStatus: 'published',
+        privateDocMediaId: existing.document?.mediaId || '',
+      })
     } else if (action === 'archive') {
       await env.DB.prepare(
         `UPDATE credentials SET publication_status = 'archived', updated_at = ? WHERE id = ?`
@@ -1997,7 +2120,7 @@ export async function handleAdminCredentialRoutes(
         verification_notes = ?, short_description = ?, full_description = ?, summary = ?,
         learning_outcomes_json = ?, skills_json = ?, technologies_json = ?,
         professional_relevance = ?, tags_json = ?, related_project_ids_json = ?,
-        preview_image_url = ?, thumbnail_url = ?, document_visibility = ?,
+        preview_image_url = ?, thumbnail_url = ?, document_visibility = ?, legacy_shape = ?,
         selected_profile = ?, publication_status = ?, is_visible = ?, is_featured = ?,
         display_order = ?, seo_title = ?, seo_description = ?, social_description = ?,
         published_at = ?, updated_at = ?
@@ -2034,6 +2157,7 @@ export async function handleAdminCredentialRoutes(
         data.previewImageUrl,
         data.thumbnailUrl,
         data.documentVisibility,
+        data.legacyShape,
         data.selectedProfile,
         data.publicationStatus,
         data.visible ? 1 : 0,
@@ -2047,6 +2171,14 @@ export async function handleAdminCredentialRoutes(
         credId
       )
       .run()
+
+    if (data.publicationStatus === 'published') {
+      await ensurePublicPreviewImageIfPublished(env.DB, {
+        previewImageUrl: data.previewImageUrl,
+        publicationStatus: 'published',
+        privateDocMediaId: existing.document?.mediaId || '',
+      })
+    }
 
     // Update linked document extracted text if explicitly edited
     if (typeof parsed.data?.extractedText === 'string' && existing.document?.id) {

@@ -1,5 +1,6 @@
 export const VALID_CREDENTIAL_SHAPES = new Set([
   'badge',
+  'wide',
   'square',
   'circle',
   'landscape',
@@ -8,23 +9,35 @@ export const VALID_CREDENTIAL_SHAPES = new Set([
 
 export function classifyImageAspect(width, height) {
   if (!width || !height) {
-    return { ratio: 1, autoShape: 'square' }
+    return {
+      ratio: 1,
+      autoShape: 'square',
+      naturalWidth: Number(width || 0),
+      naturalHeight: Number(height || 0),
+    }
   }
 
   const ratio = Number((width / height).toFixed(3))
   let autoShape = 'square'
-  if (ratio > 1.22) {
+  if (ratio >= 1.65) {
+    autoShape = 'wide'
+  } else if (ratio > 1.22) {
     autoShape = 'landscape'
   } else if (ratio < 0.82) {
     autoShape = 'portrait'
   }
-  return { ratio, autoShape }
+  return {
+    ratio,
+    autoShape,
+    naturalWidth: width,
+    naturalHeight: height,
+  }
 }
 
 /**
- * Inspect corner alpha channels on a tiny offscreen canvas to detect
- * transparent-background badges (hexagons, shields, seals, circular emblems)
- * versus opaque rectangular certificates.
+ * Inspect corner and edge alpha channels on a small offscreen canvas to detect
+ * transparent-background badges/logos (hexagons, shields, seals, wordmarks)
+ * versus opaque rectangular certificate scans.
  */
 export function detectTransparentBadge(imgEl) {
   if (
@@ -36,7 +49,7 @@ export function detectTransparentBadge(imgEl) {
     return false
   }
 
-  const size = 24
+  const size = 32
   try {
     const canvas = document.createElement('canvas')
     canvas.width = size
@@ -56,17 +69,31 @@ export function detectTransparentBadge(imgEl) {
       alphaAt(0, size - 1),
       alphaAt(size - 1, size - 1),
     ]
-    const innerCorners = [
-      alphaAt(1, 1),
-      alphaAt(size - 2, 1),
-      alphaAt(1, size - 2),
-      alphaAt(size - 2, size - 2),
+    const insetCorners = [
+      alphaAt(2, 2),
+      alphaAt(size - 3, 2),
+      alphaAt(2, size - 3),
+      alphaAt(size - 3, size - 3),
+    ]
+    const edgeMidpoints = [
+      alphaAt(16, 0),
+      alphaAt(16, size - 1),
+      alphaAt(0, 16),
+      alphaAt(size - 1, 16),
     ]
 
-    const transparentOuterCount = outerCorners.filter((a) => a < 32).length
-    const transparentInnerCount = innerCorners.filter((a) => a < 160).length
+    const transparentOuterCount = outerCorners.filter((a) => a < 40).length
+    const transparentInsetOrEdgeCount = [...insetCorners, ...edgeMidpoints].filter(
+      (a) => a < 180
+    ).length
 
-    return transparentOuterCount === 4 && transparentInnerCount >= 2
+    const src = String(imgEl.currentSrc || imgEl.src || '').toLowerCase()
+    const isSvg = /\.svg(?:[?#]|$)/.test(src) || src.startsWith('data:image/svg+xml')
+    if (isSvg && transparentOuterCount >= 2) {
+      return true
+    }
+
+    return transparentOuterCount === 4 && transparentInsetOrEdgeCount >= 2
   } catch {
     return false
   }

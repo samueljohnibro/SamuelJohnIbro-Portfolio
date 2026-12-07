@@ -10,8 +10,15 @@ import {
   testAiProviderConnection,
   validateAndSanitizeAiProfilesPayload,
 } from '../worker/ai.js'
-import { isSafeArchiveEntryPath } from '../worker/credentials.js'
+import { isSafeArchiveEntryPath, syncLegacyCredentialAttachments } from '../worker/credentials.js'
 import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
+import {
+  buildSmartCredentialFilters,
+  filterCredentialsBySelection,
+  getVisibleCredentialsWindow,
+  mergeCredentialsWithLegacyAttachments,
+} from '../src/data/credentialFilters.js'
+import { classifyImageAspect } from '../src/components/credentialMedia.js'
 import {
   createTestEnv,
   loginTestAdmin,
@@ -823,5 +830,185 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+
+  it('restores missing AWS badge attachment from portfolio_state and 301-redirects /credentials routes to homepage', async () => {
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    // Simulate legacy state where portfolio_state has cred-aws attachment, while relational cred-aws has blank preview_image_url
+    const awsAttachSrc =
+      '/media/9687a92758f34e9ebba3f9f8436e30bc/aws-certifiec-cloud-practitioner-foundational.png'
+    const seededState = {
+      ...DEFAULT_PORTFOLIO,
+      credentials: DEFAULT_PORTFOLIO.credentials.map((c) =>
+        c.id === 'cred-aws'
+          ? {
+              ...c,
+              attachment: {
+                src: awsAttachSrc,
+                type: 'image',
+                shape: 'auto',
+                label: 'View Certificate',
+              },
+            }
+          : c
+      ),
+    }
+
+    await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    await env.DB.prepare('UPDATE portfolio_state SET data_json = ? WHERE id = 1')
+      .bind(JSON.stringify(seededState))
+      .run()
+    await env.DB.prepare(
+      "UPDATE credentials SET preview_image_url = '' WHERE id = 'cred-aws'"
+    ).run()
+    await env.DB.prepare(
+      "DELETE FROM internal_config WHERE key = 'credentials_legacy_media_synced_v1'"
+    ).run()
+
+    const didSync = await syncLegacyCredentialAttachments(env.DB)
+    expect(didSync).toBe(true)
+
+    const pubRes = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    const syncedAws = pubRes.credentials.find((c) => c.id === 'cred-aws')
+    expect(syncedAws?.attachment?.src).toBe(awsAttachSrc)
+
+    // Idempotent second run does nothing
+    expect(await syncLegacyCredentialAttachments(env.DB)).toBe(false)
+
+    // Legacy /credentials routes redirect 301 back to the unified homepage section
+    const indexRedirect = await worker.fetch(
+      new Request('https://sji.sjip.workers.dev/credentials'),
+      env,
+      ctx
+    )
+    expect(indexRedirect.status).toBe(301)
+    expect(indexRedirect.headers.get('Location')).toBe('https://sji.sjip.workers.dev/#credentials')
+
+    // Published newly added credential redirects /credentials/:slug -> /#credential-:slug
+    const createRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials', {
+        method: 'POST',
+        cookie,
+        body: {
+          officialTitle: 'Java Certification Course',
+          issuingOrganization: 'Programming Hub',
+          credentialType: 'course_completion',
+          category: 'Programming Languages',
+          publicationStatus: 'published',
+        },
+      }),
+      env,
+      ctx
+    )
+    const { credential: newCred } = await createRes.json()
+    const detailRedirect = await worker.fetch(
+      new Request(`https://sji.sjip.workers.dev/credentials/${newCred.slug}`),
+      env,
+      ctx
+    )
+    expect(detailRedirect.status).toBe(301)
+    expect(detailRedirect.headers.get('Location')).toBe(
+      `https://sji.sjip.workers.dev/#credential-${newCred.slug}`
+    )
+  })
+
+  it('builds smart zero-empty-state filters, window expand/hide state, legacy merge & adaptive media classification', () => {
+    const sampleCreds = [
+      {
+        id: 'cred-degree',
+        title: 'B.Sc. Software Engineering',
+        credentialType: 'degree',
+        category: 'DEGREE',
+      },
+      {
+        id: 'cred-aws',
+        title: 'AWS Certified Cloud Practitioner',
+        credentialType: 'professional_certification',
+        category: 'CERTIFICATION',
+      },
+      {
+        id: 'cred-isc2',
+        title: 'ISC2 Candidate',
+        credentialType: 'membership',
+        category: 'PROFESSIONAL',
+      },
+      {
+        id: 'cred-java',
+        title: 'Java Certification Course',
+        credentialType: 'course_completion',
+        category: 'Programming Languages',
+      },
+      {
+        id: 'cred-pre',
+        title: 'ISC2 Course Pre-assessment Certificate',
+        credentialType: 'training_certificate',
+        category: 'Cybersecurity',
+      },
+      {
+        id: 'cred-ai',
+        title: 'Artificial Intelligence',
+        credentialType: 'course_completion',
+        category: 'Data & AI',
+      },
+    ]
+
+    const smart = buildSmartCredentialFilters(sampleCreds)
+    // Legacy type-echo categories (DEGREE, CERTIFICATION, PROFESSIONAL) are deduplicated
+    expect(smart.categoryFilters.map((c) => c.label)).not.toContain('DEGREE')
+    expect(smart.categoryFilters.map((c) => c.label)).not.toContain('CERTIFICATION')
+    expect(smart.categoryFilters.map((c) => c.label)).not.toContain('PROFESSIONAL')
+
+    // Every rendered filter option matches at least 1 credential (never shows an empty state)
+    expect(smart.options.length).toBeGreaterThan(0)
+    for (const opt of smart.options) {
+      const matched = filterCredentialsBySelection(sampleCreds, opt.key)
+      expect(matched.length).toBe(opt.count)
+      expect(matched.length).toBeGreaterThanOrEqual(1)
+    }
+
+    // Search-narrowed filters hide categories outside search hits
+    const searchScoped = filterCredentialsBySelection(sampleCreds, 'all', 'Programming')
+    const narrowedFilters = buildSmartCredentialFilters(searchScoped)
+    expect(narrowedFilters.allCount).toBe(1)
+    expect(narrowedFilters.shouldShowFilters).toBe(false)
+
+    // Expand / Hide windowing
+    const collapsed = getVisibleCredentialsWindow(sampleCreds, {
+      expanded: false,
+      collapsedLimit: 4,
+    })
+    expect(collapsed.hasOverflow).toBe(true)
+    expect(collapsed.visibleItems).toHaveLength(4)
+    expect(collapsed.hiddenCount).toBe(2)
+
+    const expanded = getVisibleCredentialsWindow(sampleCreds, {
+      expanded: true,
+      collapsedLimit: 4,
+    })
+    expect(expanded.visibleItems).toHaveLength(6)
+    expect(expanded.hiddenCount).toBe(0)
+
+    // Legacy fallback merge restores AWS attachment even before D1 sync
+    const merged = mergeCredentialsWithLegacyAttachments(
+      [{ id: 'cred-aws', title: 'AWS Certified Cloud Practitioner', attachment: null }],
+      [
+        {
+          id: 'cred-aws',
+          title: 'AWS Certified Cloud Practitioner',
+          attachment: { src: '/media/aws.png', type: 'image', shape: 'auto' },
+        },
+      ]
+    )
+    expect(merged[0].attachment?.src).toBe('/media/aws.png')
+
+    // Adaptive file-dimension aspect classification
+    expect(classifyImageAspect(1200, 320).autoShape).toBe('wide')
+    expect(classifyImageAspect(1200, 850).autoShape).toBe('landscape')
+    expect(classifyImageAspect(600, 600).autoShape).toBe('square')
+    expect(classifyImageAspect(700, 1000).autoShape).toBe('portrait')
   })
 })
