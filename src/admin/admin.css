@@ -1021,12 +1021,33 @@
   right: 20px;
   bottom: 20px;
   z-index: 2500;
-  max-width: min(420px, calc(100vw - 32px));
-  padding: 12px 16px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 13px 16px;
   border-radius: 12px;
   font-size: 0.82rem;
   font-weight: 600;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.75);
+  line-height: 1.5;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.88);
+}
+
+.admin-toast.admin-alert-error {
+  background: rgba(28, 12, 18, 0.96);
+  border-color: rgba(235, 92, 118, 0.65);
+  color: #ffe2e8;
+}
+
+.admin-toast.admin-alert-success {
+  background: rgba(11, 27, 20, 0.96);
+  border-color: rgba(82, 196, 140, 0.58);
+  color: #d8fbe8;
+}
+
+.admin-toast.admin-alert-info {
+  background: rgba(24, 20, 11, 0.96);
+  border-color: rgba(200, 155, 60, 0.58);
+  color: #faecc8;
 }
 
 @media (max-width: 960px) {
@@ -1548,6 +1569,12 @@
   border-color: rgba(200, 155, 60, 0.36);
   background: rgba(200, 155, 60, 0.1);
   color: #f6e7c1;
+}
+
+.ai-key-badge.is-cooldown {
+  border-color: rgba(235, 165, 60, 0.55);
+  background: rgba(154, 91, 19, 0.28);
+  color: #fde6b4;
 }
 
 .ai-quick-upload-bar {

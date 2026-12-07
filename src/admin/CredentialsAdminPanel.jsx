@@ -461,7 +461,12 @@ export function CredentialsAdminPanel({
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'AI generation failed.')
-      onNotify?.('AI profile(s) generated into draft review.', 'success')
+      const via = data.aiMeta?.provider
+        ? ` via ${String(data.aiMeta.provider).toUpperCase()} (${data.aiMeta.model})${
+            data.aiMeta.failoverUsed ? ' · automatic failover' : ''
+          }`
+        : ''
+      onNotify?.(`AI profile(s) generated into draft review${via}.`, 'success')
       await loadCredentials()
       if (data.credential) selectCredential(data.credential)
     } catch (err) {

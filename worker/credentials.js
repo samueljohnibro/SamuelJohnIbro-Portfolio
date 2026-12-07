@@ -1686,20 +1686,28 @@ export async function handleAdminCredentialRoutes(
       }
     }
 
-    const aiRes = await generateCredentialAiProfiles(env, {
-      extractedText,
-      filename: existing.document?.originalFilename || existing.officialTitle,
-      pageCount: existing.document?.pageCount || 1,
-      attachmentBase64,
-      attachmentMime,
-      targetProfile,
-      targetField,
-      existingProfiles: {
-        A: existing.aiProfiles?.A?.data || null,
-        B: existing.aiProfiles?.B?.data || null,
-        C: existing.aiProfiles?.C?.data || null,
-      },
-    })
+    let aiRes
+    try {
+      aiRes = await generateCredentialAiProfiles(env, {
+        extractedText,
+        filename: existing.document?.originalFilename || existing.officialTitle,
+        pageCount: existing.document?.pageCount || 1,
+        attachmentBase64,
+        attachmentMime,
+        targetProfile,
+        targetField,
+        existingProfiles: {
+          A: existing.aiProfiles?.A?.data || null,
+          B: existing.aiProfiles?.B?.data || null,
+          C: existing.aiProfiles?.C?.data || null,
+        },
+      })
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: err?.message || 'AI generation encountered an unexpected error.' },
+        502
+      )
+    }
 
     if (!aiRes.ok) {
       return jsonResponse(aiRes, aiRes.status || 502)
@@ -1764,7 +1772,16 @@ export async function handleAdminCredentialRoutes(
     })
 
     const updated = await readSingleAdminCredential(env.DB, credId)
-    return jsonResponse({ ok: true, credential: updated })
+    return jsonResponse({
+      ok: true,
+      credential: updated,
+      aiMeta: {
+        provider: aiRes.provider,
+        model: aiRes.model,
+        failoverUsed: Boolean(aiRes.failoverUsed),
+        healedModel: Boolean(aiRes.healedModel),
+      },
+    })
   }
 
   // Publish / Archive / Restore

@@ -87,7 +87,7 @@ export function AiKeysPanel({
   const preferredProvider =
     preferredProviderOverride ?? aiStatus.preferredProvider ?? 'auto'
   const geminiModel =
-    geminiModelOverride ?? aiStatus.geminiModel ?? 'gemini-2.5-flash'
+    geminiModelOverride ?? aiStatus.geminiModel ?? 'gemini-3.5-flash-lite'
   const openaiModel =
     openaiModelOverride ?? aiStatus.openaiModel ?? 'gpt-4o-mini'
 
@@ -158,12 +158,15 @@ export function AiKeysPanel({
         onNotify?.(msg, 'error')
         return false
       }
-      const msg = `Verified (${data.latencyMs}ms · ${data.availableModels} models reachable)`
+      const msg = `Verified · ${data.model || provider}${data.healedModel ? ' (auto-upgraded)' : ''} (${data.latencyMs}ms · ${data.availableModels} models)`
       setProviderFeedback((prev) => ({
         ...prev,
         [provider]: { type: 'success', text: msg },
       }))
-      onNotify?.(`${provider.toUpperCase()} API key verified cleanly.`, 'success')
+      if (data.healedModel) {
+        void loadStatus()
+      }
+      onNotify?.(`${provider.toUpperCase()} verified (${data.model || 'live'}).`, 'success')
       return true
     } catch (err) {
       const msg = err.message || 'Verification failed.'
@@ -199,8 +202,12 @@ export function AiKeysPanel({
     try {
       const body = {
         preferredProvider,
-        geminiModel: geminiModel.trim(),
-        openaiModel: openaiModel.trim(),
+      }
+      if (mode === 'settings' || geminiModelOverride !== null) {
+        body.geminiModel = geminiModel.trim()
+      }
+      if (mode === 'settings' || openaiModelOverride !== null) {
+        body.openaiModel = openaiModel.trim()
       }
       if (mode === 'gemini' || (mode === 'both' && cleanGemini)) {
         body.geminiApiKey = cleanGemini
@@ -347,6 +354,11 @@ export function AiKeysPanel({
         </div>
 
         <div className="ai-keys-status-pills">
+          {aiStatus.failoverReady && (
+            <span className="ai-key-badge is-connected">
+              Dual-AI Failover Active ✓
+            </span>
+          )}
           <span
             className={`ai-key-badge ${aiStatus.geminiConfigured ? 'is-connected' : 'is-missing'}`}
           >
@@ -354,6 +366,18 @@ export function AiKeysPanel({
               ? `Gemini ✓ (${aiStatus.geminiMasked})`
               : 'Gemini: Not connected'}
           </span>
+          {aiStatus.geminiCooldownUntil && (
+            <span
+              className="ai-key-badge is-cooldown"
+              title={aiStatus.geminiCooldownReason || 'Waiting for quota reset'}
+            >
+              Gemini resting until{' '}
+              {new Date(aiStatus.geminiCooldownUntil).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
           <span
             className={`ai-key-badge ${aiStatus.openaiConfigured ? 'is-connected' : 'is-missing'}`}
           >
@@ -361,6 +385,18 @@ export function AiKeysPanel({
               ? `OpenAI ✓ (${aiStatus.openaiMasked})`
               : 'OpenAI: Not connected'}
           </span>
+          {aiStatus.openaiCooldownUntil && (
+            <span
+              className="ai-key-badge is-cooldown"
+              title={aiStatus.openaiCooldownReason || 'Waiting for quota reset'}
+            >
+              OpenAI resting until{' '}
+              {new Date(aiStatus.openaiCooldownUntil).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
           {compact && onOpenFullTab && (
             <button
               type="button"
@@ -692,7 +728,7 @@ export function AiKeysPanel({
               className="admin-input"
               value={geminiModel}
               onChange={(e) => setGeminiModelOverride(e.target.value)}
-              placeholder="gemini-2.5-flash"
+              placeholder="gemini-3.5-flash-lite"
             />
           </div>
           <div className="admin-field">

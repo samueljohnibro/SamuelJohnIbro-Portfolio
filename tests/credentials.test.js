@@ -2,7 +2,14 @@ import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import worker, { applyDf1PortfolioRefreshIfNeeded } from '../worker/index.js'
 import { DEFAULT_PORTFOLIO } from '../src/data/defaultPortfolio.js'
-import { validateAndSanitizeAiProfilesPayload } from '../worker/ai.js'
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateCredentialAiProfiles,
+  getSanitizedAiStatusForAdmin,
+  saveStoredAiVaultConfig,
+  testAiProviderConnection,
+  validateAndSanitizeAiProfilesPayload,
+} from '../worker/ai.js'
 import { isSafeArchiveEntryPath } from '../worker/credentials.js'
 import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
 import {
@@ -495,5 +502,326 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(
       parsed.projects.find((p) => p.id === 'project-mwnmzy74-zrw3k')?.tagline
     ).toBe('Custom celebration cakes. Seamless from enquiry to delivery.')
+  })
+
+  it('auto-upgrades retired Gemini models, heals from deprecation errors via live discovery, and persists winning model', async () => {
+    const { env, adminPassword } = createTestEnv()
+    await loginTestAdmin(worker, env, { password: adminPassword })
+
+    // Saving a retired model must immediately normalize to DEFAULT_GEMINI_MODEL
+    const saved = await saveStoredAiVaultConfig(env, {
+      preferredProvider: 'gemini',
+      geminiApiKey: 'AIzaSyFakeTestKey1234567890wXyZ',
+      geminiModel: 'gemini-2.5-flash',
+    })
+    expect(saved.geminiModel).toBe(DEFAULT_GEMINI_MODEL)
+
+    // Simulate a future configured Gemini model becoming deprecated while live /models suggests a newer one
+    await saveStoredAiVaultConfig(env, {
+      preferredProvider: 'gemini',
+      geminiModel: 'gemini-3.0-deprecated',
+    })
+
+    const samplePayload = {
+      extractedTextFromOcr: '',
+      profileA: {
+        officialTitle: 'Programming Fundamentals',
+        issuingOrganization: 'Coursera',
+        credentialType: 'course_completion',
+        supportedSkills: ['Python'],
+      },
+      profileB: {
+        publicTitle: 'Programming Fundamentals',
+        description: 'Completed programming fundamentals coursework.',
+        summary: 'Programming fundamentals course.',
+        relevantSkills: ['Python'],
+      },
+      profileC: {
+        seoTitle: 'Programming Fundamentals | Samuel John-Ibro',
+        metaDescription: 'Programming Fundamentals credential.',
+        suggestedSlug: 'programming-fundamentals',
+      },
+    }
+
+    const originalFetch = globalThis.fetch
+    const calledUrls = []
+    globalThis.fetch = async (url) => {
+      const u = String(url)
+      calledUrls.push(u)
+      if (u.includes('models/gemini-3.0-deprecated:generateContent')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message:
+                'This model models/gemini-3.0-deprecated is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements.',
+            },
+          }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (u.includes('/v1beta/models?')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-3.5-flash-lite',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (u.includes('models/gemini-3.5-flash-lite:generateContent')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(samplePayload) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`)
+    }
+
+    try {
+      const res = await generateCredentialAiProfiles(env, {
+        extractedText: 'Certificate of Completion: Programming Fundamentals',
+        filename: 'prog.pdf',
+      })
+      expect(res.ok).toBe(true)
+      expect(res.provider).toBe('gemini')
+      expect(res.model).toBe('gemini-3.5-flash-lite')
+      expect(res.healedModel).toBe(true)
+      expect(res.profileA.officialTitle).toBe('Programming Fundamentals')
+
+      const afterStatus = await getSanitizedAiStatusForAdmin(env)
+      expect(afterStatus.geminiModel).toBe('gemini-3.5-flash-lite')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('fails over seamlessly between Gemini and OpenAI on rate limits with persistent cooldown handoff and PDF support', async () => {
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/ai-config', {
+        method: 'POST',
+        cookie,
+        body: {
+          preferredProvider: 'auto',
+          geminiApiKey: 'AIzaSyFakeTestKey1234567890wXyZ',
+          openaiApiKey: 'sk-proj-FakeOpenAiTestKey9876543210abcd',
+        },
+      }),
+      env,
+      ctx
+    )
+
+    // Create a draft credential via Admin API
+    const createRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials', {
+        method: 'POST',
+        cookie,
+        body: { officialTitle: 'AWS Solutions Training', credentialType: 'course_completion' },
+      }),
+      env,
+      ctx
+    )
+    const { credential } = await createRes.json()
+
+    const profileJson = {
+      extractedTextFromOcr: 'AWS Solutions Training issued by AWS',
+      profileA: {
+        officialTitle: 'AWS Solutions Training',
+        issuingOrganization: 'AWS',
+        credentialType: 'course_completion',
+        supportedSkills: ['AWS'],
+      },
+      profileB: {
+        publicTitle: 'AWS Solutions Training',
+        description: 'Cloud training.',
+        summary: 'AWS training.',
+        relevantSkills: ['AWS'],
+      },
+      profileC: {
+        seoTitle: 'AWS Solutions Training',
+        metaDescription: 'AWS credential.',
+        suggestedSlug: 'aws-solutions-training',
+      },
+    }
+
+    const originalFetch = globalThis.fetch
+    let geminiCalls = 0
+    let openaiCalls = 0
+    let sawPdfAttachmentOnOpenAi = false
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      if (u.includes('generativelanguage.googleapis.com')) {
+        geminiCalls += 1
+        // Phase 1: Gemini hits quota/rate limit (429)
+        if (geminiCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              error: { message: 'Quota exceeded for quota metric, retry in 120s.' },
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '120' } }
+          )
+        }
+        // Phase 3: Gemini recovered after cooldown cleared
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(profileJson) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+
+      if (u.includes('api.openai.com/v1/chat/completions')) {
+        openaiCalls += 1
+        const parsedBody = JSON.parse(init.body || '{}')
+        const userParts = parsedBody?.messages?.[1]?.content || []
+        if (Array.isArray(userParts) && userParts.some((p) => p?.type === 'file')) {
+          sawPdfAttachmentOnOpenAi = true
+        }
+        // Phase 1 & 2: OpenAI succeeds; Phase 3: OpenAI hits 429
+        if (openaiCalls <= 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: JSON.stringify(profileJson) } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({ error: { message: 'Rate limit reached for requests' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' } }
+        )
+      }
+
+      throw new Error(`Unexpected fetch URL: ${u}`)
+    }
+
+    try {
+      // Request 1 via HTTP endpoint: Gemini 429s -> fails over automatically to OpenAI!
+      const genRes1 = await worker.fetch(
+        makeAdminRequest(`/api/admin/credentials/${credential.id}/ai-generate`, {
+          method: 'POST',
+          cookie,
+          body: {
+            targetProfile: 'all',
+            extractedTextOverride: '',
+            // Simulate raw PDF base64 passed from client or storage
+            pageImageBase64: '',
+          },
+        }),
+        env,
+        ctx
+      )
+      expect(genRes1.status).toBe(200)
+      const genJson1 = await genRes1.json()
+      expect(genJson1.aiMeta.provider).toBe('openai')
+      expect(genJson1.aiMeta.failoverUsed).toBe(true)
+      expect(geminiCalls).toBe(1)
+      expect(openaiCalls).toBe(1)
+
+      // Verify cooldown is persisted in status
+      const midStatus = await getSanitizedAiStatusForAdmin(env)
+      expect(midStatus.failoverReady).toBe(true)
+      expect(midStatus.geminiCooldownUntil).toBeTruthy()
+
+      // Request 2 (direct PDF attachment): Gemini is cooling down, so OpenAI leads immediately with 0 wasted Gemini calls
+      const genRes2 = await generateCredentialAiProfiles(env, {
+        extractedText: '',
+        filename: 'aws.pdf',
+        attachmentBase64: btoa('%PDF-1.4 sample'),
+        attachmentMime: 'application/pdf',
+      })
+      expect(genRes2.ok).toBe(true)
+      expect(genRes2.provider).toBe('openai')
+      expect(genRes2.failoverUsed).toBe(false)
+      expect(sawPdfAttachmentOnOpenAi).toBe(true)
+      expect(geminiCalls).toBe(1)
+      expect(openaiCalls).toBe(2)
+
+      // Simulate Gemini cooldown expiration, then OpenAI hits 429 -> hands back to Gemini cleanly!
+      await env.DB.prepare(
+        "UPDATE internal_config SET value = ? WHERE key = 'ai_provider_cooldowns_v1'"
+      )
+        .bind(
+          JSON.stringify({
+            gemini: { until: '2020-01-01T00:00:00.000Z', reason: 'expired', status: 429 },
+          })
+        )
+        .run()
+      await saveStoredAiVaultConfig(env, { preferredProvider: 'openai' })
+
+      const genRes3 = await generateCredentialAiProfiles(env, {
+        extractedText: 'AWS Solutions Training',
+        filename: 'aws.pdf',
+      })
+      expect(genRes3.ok).toBe(true)
+      expect(genRes3.provider).toBe('gemini')
+      expect(genRes3.failoverUsed).toBe(true)
+      expect(geminiCalls).toBe(2)
+      expect(openaiCalls).toBe(3)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('independently heals OpenAI models and verifies live inference in testAiProviderConnection', async () => {
+    const { env, adminPassword } = createTestEnv()
+    await loginTestAdmin(worker, env, { password: adminPassword })
+
+    await saveStoredAiVaultConfig(env, {
+      preferredProvider: 'openai',
+      openaiApiKey: 'sk-proj-FakeOpenAiTestKey9876543210abcd',
+      openaiModel: 'gpt-legacy-retired',
+    })
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      if (u.includes('api.openai.com/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: 'gpt-4o-mini' }, { id: 'gpt-4.1-mini' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (u.includes('api.openai.com/v1/chat/completions')) {
+        const body = JSON.parse(init.body || '{}')
+        if (body.model === 'gpt-legacy-retired') {
+          return new Response(
+            JSON.stringify({ error: { message: 'The model gpt-legacy-retired does not exist' } }),
+            { status: 404, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ ok: true }) } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`)
+    }
+
+    try {
+      const testRes = await testAiProviderConnection(env, 'openai')
+      expect(testRes.ok).toBe(true)
+      expect(testRes.provider).toBe('openai')
+      expect(testRes.model).toBe('gpt-4o-mini')
+      expect(testRes.healedModel).toBe(true)
+
+      const status = await getSanitizedAiStatusForAdmin(env)
+      expect(status.openaiModel).toBe('gpt-4o-mini')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })
