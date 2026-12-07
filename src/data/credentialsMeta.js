@@ -1,18 +1,18 @@
 export const CREDENTIAL_TYPES = [
   {
-    value: 'professional_certification',
-    label: 'Professional Certification',
-    badgeLabel: 'CERTIFICATION',
-  },
-  {
     value: 'degree',
     label: 'Academic Degree',
     badgeLabel: 'DEGREE',
   },
   {
-    value: 'course_completion',
-    label: 'Course Completion Certificate',
-    badgeLabel: 'COURSE COMPLETION',
+    value: 'professional_certification',
+    label: 'Professional Certification',
+    badgeLabel: 'CERTIFICATION',
+  },
+  {
+    value: 'membership',
+    label: 'Professional Membership',
+    badgeLabel: 'MEMBERSHIP',
   },
   {
     value: 'training_certificate',
@@ -25,9 +25,9 @@ export const CREDENTIAL_TYPES = [
     badgeLabel: 'ACHIEVEMENT',
   },
   {
-    value: 'membership',
-    label: 'Professional Membership',
-    badgeLabel: 'MEMBERSHIP',
+    value: 'course_completion',
+    label: 'Course Completion Certificate',
+    badgeLabel: 'COURSE COMPLETION',
   },
   {
     value: 'other',
@@ -775,4 +775,290 @@ export function inferSmartCredentialMetadata({
     verificationUrl,
     verificationStatus: verificationUrl ? 'link_only' : credentialId ? 'link_only' : 'unverified',
   }
+}
+
+const DOMAIN_VALUE_RULES = [
+  {
+    pattern:
+      /\b(cloud\s+architect|solutions\s+architect|devops|kubernetes|docker|terraform|ci\/cd|aws)\b/i,
+    bonus: 116,
+  },
+  {
+    pattern:
+      /\b(machine\s+learning|deep\s+learning|large\s+language\s+model|llm|generative\s+ai)\b/i,
+    bonus: 112,
+  },
+  {
+    pattern: /\b(artificial\s+intelligence|ai)\b/i,
+    bonus: 110,
+  },
+  {
+    pattern:
+      /\b(cybersecurity|cyber\s+security|ethical\s+hacking|penetration\s+testing|network\s+security|infosec|isc2)\b/i,
+    bonus: 106,
+  },
+  {
+    pattern: /\b(data\s+science|data\s+engineering)\b/i,
+    bonus: 98,
+  },
+  {
+    pattern: /\b(big\s+data|data\s+analytics|business\s+analytics)\b/i,
+    bonus: 94,
+  },
+  {
+    pattern:
+      /\b(firebase|supabase|sql|postgresql|nosql|graphql|rest\s+api|microservices)\b/i,
+    bonus: 92,
+  },
+  {
+    pattern:
+      /\b(software\s+engineering|quality\s+engineering|\bqa\b|software\s+testing|system\s+design|data\s+structures|algorithms)\b/i,
+    bonus: 88,
+  },
+  {
+    pattern:
+      /\b(typescript|react|next\.js|node\.js|flutter|kotlin|android|ios|swift|angular|vue)\b/i,
+    bonus: 82,
+  },
+  {
+    pattern:
+      /(?:^|\W)(?:c\+\+|c#)(?=\W|$)|\b(?:rust|golang|python)\b|\bjava\b(?!\s*script)/i,
+    bonus: 74,
+  },
+  {
+    pattern: /\b(javascript|dart|php|ruby)\b/i,
+    bonus: 72,
+  },
+  {
+    pattern: /\b(ui\s*\/\s*ux|product\s+design|user\s+experience)\b/i,
+    bonus: 58,
+  },
+  {
+    pattern: /\bcss\b/i,
+    bonus: 50,
+  },
+  {
+    pattern: /\bweb\s+development\b/i,
+    bonus: 46,
+  },
+  {
+    pattern: /\bhtml\b/i,
+    bonus: 44,
+  },
+  {
+    pattern:
+      /\b(programming\s+fundamentals|computer\s+science\s+basics)\b/i,
+    bonus: 38,
+  },
+  {
+    pattern: /\b(it\s+basics|computer\s+basics|it\s+fundamentals)\b/i,
+    bonus: 32,
+  },
+  {
+    pattern: /\bdigital\s+marketing\b/i,
+    bonus: 14,
+  },
+  {
+    pattern: /\bsocial\s+media\s+marketing\b/i,
+    bonus: 10,
+  },
+]
+
+function inferEffectiveCredentialType(cred = {}) {
+  const explicit = String(cred?.credentialType || '').trim()
+  if (explicit && VALID_CREDENTIAL_TYPES.has(explicit)) {
+    return explicit
+  }
+
+  const labelAndTitle = `${cred?.label || ''} ${cred?.publicTitle || cred?.officialTitle || cred?.title || ''}`.toLowerCase()
+  if (/\b(degree|b\.?sc|m\.?sc|b\.?eng|m\.?eng|ph\.?d|bachelor|master|doctorate)\b/.test(labelAndTitle)) {
+    return 'degree'
+  }
+  if (/\b(certification|certified|AWS\s+Certified|CISSP|CCNA|CompTIA)\b/i.test(labelAndTitle)) {
+    return 'professional_certification'
+  }
+  if (/\b(membership|candidate|member|fellow)\b/.test(labelAndTitle)) {
+    return 'membership'
+  }
+  if (/\b(training|pre-assessment|bootcamp)\b/.test(labelAndTitle)) {
+    return 'training_certificate'
+  }
+  if (/\b(achievement|excellence|award|honors?)\b/.test(labelAndTitle)) {
+    return 'achievement'
+  }
+  if (/\b(course|completion)\b/.test(labelAndTitle)) {
+    return 'course_completion'
+  }
+  return explicit === 'other' ? 'other' : 'course_completion'
+}
+
+function getIssuerPrestigeBonus(issuer = '') {
+  const s = String(issuer || '').toLowerCase()
+  if (!s) return 0
+
+  if (
+    /\b(university|polytechnic|college|institute\s+of\s+technology|aun)\b/.test(s) ||
+    /\b(amazon\s+web\s+services|aws|isc2|google\s+cloud|microsoft|comptia|cisco|hashicorp|linux\s+foundation|cncf|oracle|isaca)\b/.test(s)
+  ) {
+    return 45
+  }
+
+  if (
+    /\b(meta|ibm|nvidia|openai|anthropic|deeplearning\.ai|cloudflare|github|stripe|databricks|snowflake)\b/.test(s)
+  ) {
+    return 38
+  }
+
+  if (
+    /\b(coursera|edx|udacity|alx|freecodecamp|management\s+edge|pluralsight|datacamp)\b/.test(s)
+  ) {
+    return 24
+  }
+
+  if (/\b(udemy|linkedin\s+learning|simplilearn|great\s+learning)\b/.test(s)) {
+    return 14
+  }
+
+  return 0
+}
+
+function getTechnicalDomainBonus(titleText = '', fallbackText = '') {
+  for (const rule of DOMAIN_VALUE_RULES) {
+    if (rule.pattern.test(titleText)) {
+      return rule.bonus
+    }
+  }
+  if (fallbackText) {
+    for (const rule of DOMAIN_VALUE_RULES) {
+      if (rule.pattern.test(fallbackText)) {
+        return rule.bonus
+      }
+    }
+  }
+  return 40
+}
+
+/**
+ * Compute deterministic career/engineering value score so credentials always
+ * sort strictly from most valuable to least valuable.
+ */
+export function computeCredentialValueScore(cred = {}) {
+  const title = String(
+    cred?.publicTitle || cred?.officialTitle || cred?.title || ''
+  ).trim()
+  const issuer = String(
+    cred?.issuingOrganization || cred?.institution || ''
+  ).trim()
+  const category = String(cred?.category || '').trim()
+  const skillsText = [
+    ...(Array.isArray(cred?.skills) ? cred.skills : []),
+    ...(Array.isArray(cred?.technologies) ? cred.technologies : []),
+  ].join(' ')
+
+  const effectiveType = inferEffectiveCredentialType(cred)
+  let score
+
+  if (effectiveType === 'degree') {
+    score = 1000
+    if (/\b(ph\.?d|doctorate|doctoral)\b/i.test(title)) {
+      score += 180
+    } else if (/\b(m\.?sc|m\.?eng|mba|master'?s|masters)\b/i.test(title)) {
+      score += 120
+    } else if (/\b(b\.?sc|b\.?eng|b\.?tech|b\.?a|bachelor'?s|bachelors)\b/i.test(title)) {
+      score += 60
+    } else if (/\b(diploma|associate)\b/i.test(title)) {
+      score += 20
+    } else {
+      score += 40
+    }
+  } else if (effectiveType === 'professional_certification') {
+    score = 840
+    if (
+      /\b(architect|professional|specialty|expert|cissp|cka|ckad|oscp)\b/i.test(
+        title
+      )
+    ) {
+      score += 110
+    } else if (
+      /\b(associate|developer|sysops|security\+|ccna|\bcc\b)\b/i.test(title)
+    ) {
+      score += 70
+    } else if (/\b(practitioner|foundational|fundamentals)\b/i.test(title)) {
+      score += 40
+    } else {
+      score += 50
+    }
+  } else if (effectiveType === 'membership') {
+    score = 720
+  } else if (effectiveType === 'training_certificate') {
+    score = 640
+  } else if (effectiveType === 'achievement') {
+    score = 600
+  } else if (effectiveType === 'course_completion') {
+    score = 400
+  } else {
+    score = 360
+  }
+
+  score += getIssuerPrestigeBonus(issuer)
+  score += getTechnicalDomainBonus(title, `${category} ${skillsText}`.trim())
+
+  // Depth / level modifier (avoid double-counting professional cert titles)
+  if (
+    effectiveType !== 'professional_certification' &&
+    /\b(advanced|expert|mastery|specialization)\b/i.test(title)
+  ) {
+    score += 12
+  } else if (/\bintermediate\b/i.test(title)) {
+    score += 6
+  } else if (
+    effectiveType !== 'professional_certification' &&
+    /\b(pre-assessment|basics?|fundamentals?|intro(?:duction)?|101|beginner)\b/i.test(
+      title
+    )
+  ) {
+    score -= 4
+  }
+
+  // Verification & expiry modifier
+  const verificationStatus = String(cred?.verificationStatus || '').trim()
+  if (isCredentialExpired(cred) || verificationStatus === 'expired') {
+    score -= 60
+  } else if (verificationStatus === 'verified') {
+    score += 10
+  } else if (verificationStatus === 'link_only' || cred?.verificationUrl) {
+    score += 4
+  }
+
+  return score
+}
+
+export function compareCredentialsByValue(a = {}, b = {}) {
+  const scoreDiff =
+    computeCredentialValueScore(b) - computeCredentialValueScore(a)
+  if (scoreDiff !== 0) return scoreDiff
+
+  const featuredDiff = Number(Boolean(b?.featured)) - Number(Boolean(a?.featured))
+  if (featuredDiff !== 0) return featuredDiff
+
+  const dateA = String(a?.issueDate || a?.completionDate || '')
+  const dateB = String(b?.issueDate || b?.completionDate || '')
+  if (dateA !== dateB) return dateB.localeCompare(dateA)
+
+  const orderA = Number.isFinite(Number(a?.displayOrder))
+    ? Number(a.displayOrder)
+    : 99
+  const orderB = Number.isFinite(Number(b?.displayOrder))
+    ? Number(b.displayOrder)
+    : 99
+  if (orderA !== orderB) return orderA - orderB
+
+  const titleA = String(a?.title || a?.publicTitle || a?.officialTitle || '')
+  const titleB = String(b?.title || b?.publicTitle || b?.officialTitle || '')
+  return titleA.localeCompare(titleB)
+}
+
+export function sortCredentialsByValue(list = []) {
+  if (!Array.isArray(list) || list.length === 0) return []
+  return [...list].sort(compareCredentialsByValue)
 }

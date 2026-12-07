@@ -17,8 +17,10 @@ import {
   upgradeBoilerplateCredentialDescriptions,
 } from '../worker/credentials.js'
 import {
+  computeCredentialValueScore,
   inferSmartCredentialMetadata,
   isBoilerplateCredentialDescription,
+  sortCredentialsByValue,
 } from '../src/data/credentialsMeta.js'
 import {
   buildSmartCredentialFilters,
@@ -1305,5 +1307,209 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
 
     // Idempotent second run does nothing
     expect(await upgradeBoilerplateCredentialDescriptions(env.DB)).toBe(false)
+  })
+
+  it('orders credentials strictly from most valuable to least valuable across domain, client, and API layers', async () => {
+    const sampleCatalog = [
+      {
+        id: 'smm',
+        title: 'Social Media Marketing',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Digital Marketing',
+      },
+      {
+        id: 'html',
+        title: 'HTML',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Web Development',
+      },
+      {
+        id: 'firebase',
+        title: 'Firebase',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Cloud & Infrastructure',
+      },
+      {
+        id: 'cpp-adv',
+        title: 'C++ Advanced Programming',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Programming Languages',
+      },
+      {
+        id: 'it-basics',
+        title: 'IT Basics',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'IT Fundamentals',
+      },
+      {
+        id: 'dm-adv',
+        title: 'Digital Marketing Advanced',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Digital Marketing',
+      },
+      {
+        id: 'isc2-pre',
+        title: 'ISC2 Course Pre-assessment Certificate',
+        issuingOrganization: 'ISC2',
+        credentialType: 'training_certificate',
+        category: 'Cybersecurity',
+        issueDate: '2024-07-05',
+        verificationStatus: 'link_only',
+      },
+      {
+        id: 'ml',
+        title: 'Machine Learning',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Data & AI',
+      },
+      {
+        id: 'java',
+        title: 'Java Programming',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Programming Languages',
+      },
+      {
+        id: 'cred-aws',
+        title: 'AWS Certified Cloud Practitioner',
+        issuingOrganization: 'Amazon Web Services',
+        credentialType: 'professional_certification',
+        category: 'CERTIFICATION',
+        featured: true,
+      },
+      {
+        id: 'eh',
+        title: 'Ethical Hacking',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Cybersecurity',
+      },
+      {
+        id: 'dm',
+        title: 'Digital Marketing',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Digital Marketing',
+      },
+      {
+        id: 'cred-degree',
+        title: 'B.Sc. Software Engineering',
+        issuingOrganization: 'American University of Nigeria',
+        credentialType: 'degree',
+        category: 'DEGREE',
+        featured: true,
+      },
+      {
+        id: 'css',
+        title: 'CSS',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Web Development',
+      },
+      {
+        id: 'cred-isc2',
+        title: 'ISC2 Candidate',
+        issuingOrganization: 'ISC2',
+        credentialType: 'membership',
+        category: 'MEMBERSHIP',
+        featured: true,
+      },
+      {
+        id: 'ds',
+        title: 'Data Science',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Data & AI',
+      },
+      {
+        id: 'ai',
+        title: 'Artificial Intelligence',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        category: 'Data & AI',
+      },
+    ]
+
+    const ranked = sortCredentialsByValue(sampleCatalog)
+    expect(ranked.map((c) => c.title)).toEqual([
+      'B.Sc. Software Engineering',
+      'AWS Certified Cloud Practitioner',
+      'ISC2 Candidate',
+      'ISC2 Course Pre-assessment Certificate',
+      'Machine Learning',
+      'Artificial Intelligence',
+      'Ethical Hacking',
+      'Data Science',
+      'Firebase',
+      'C++ Advanced Programming',
+      'Java Programming',
+      'CSS',
+      'HTML',
+      'IT Basics',
+      'Digital Marketing Advanced',
+      'Digital Marketing',
+      'Social Media Marketing',
+    ])
+
+    // Expired certification ranks below active equivalent
+    const activeCert = {
+      title: 'AWS Certified Cloud Practitioner',
+      issuingOrganization: 'Amazon Web Services',
+      credentialType: 'professional_certification',
+      verificationStatus: 'verified',
+    }
+    const expiredCert = {
+      ...activeCert,
+      verificationStatus: 'expired',
+      expiryDate: '2020-01-01',
+    }
+    expect(computeCredentialValueScore(expiredCert)).toBeLessThan(
+      computeCredentialValueScore(activeCert)
+    )
+
+    // Collapsed top-4 window shows top 4 highest-value credentials
+    const collapsed = getVisibleCredentialsWindow(ranked, {
+      expanded: false,
+      collapsedLimit: 4,
+    })
+    expect(collapsed.visibleItems.map((c) => c.title)).toEqual([
+      'B.Sc. Software Engineering',
+      'AWS Certified Cloud Practitioner',
+      'ISC2 Candidate',
+      'ISC2 Course Pre-assessment Certificate',
+    ])
+
+    // API /api/credentials returns credentials ordered by value even if a low-value course is published more recently
+    const { env } = createTestEnv()
+    await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    await env.DB.prepare(
+      `INSERT INTO credentials (
+        id, slug, official_title, public_title, issuing_organization, credential_type,
+        category, short_description, full_description, publication_status, is_visible, deleted_at,
+        published_at, created_at, updated_at
+      ) VALUES
+      ('cred-smm-new', 'smm-new', 'Social Media Marketing', 'Social Media Marketing', 'Programming Hub', 'course_completion', 'Digital Marketing', 'Social media strategy course covering audience engagement, content planning, distribution, and campaign metrics.', 'Social media strategy course.', 'published', 1, '', '2026-12-07T12:00:00Z', '2026-12-07T12:00:00Z', '2026-12-07T12:00:00Z'),
+      ('cred-ai-older', 'ai-older', 'Artificial Intelligence', 'Artificial Intelligence', 'Programming Hub', 'course_completion', 'Data & AI', 'Introductory artificial intelligence course covering machine intelligence concepts, search reasoning, and automation.', 'Artificial intelligence course.', 'published', 1, '', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')`
+    ).run()
+
+    const apiRes = await worker.fetch(
+      new Request('https://sji.sjip.workers.dev/api/credentials'),
+      env,
+      ctx
+    )
+    const apiPayload = await apiRes.json()
+    const titles = apiPayload.credentials.map((c) => c.title)
+    expect(titles[0]).toBe('B.Sc. Software Engineering')
+    expect(titles[1]).toBe('AWS Certified Cloud Practitioner')
+    expect(titles.indexOf('Artificial Intelligence')).toBeLessThan(
+      titles.indexOf('Social Media Marketing')
+    )
   })
 })

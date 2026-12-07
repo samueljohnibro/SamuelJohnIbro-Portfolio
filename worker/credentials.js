@@ -15,6 +15,7 @@ import {
   inferSmartCredentialMetadata,
   isBoilerplateCredentialDescription,
   isReadableExtractedText,
+  sortCredentialsByValue,
 } from '../src/data/credentialsMeta.js'
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
@@ -838,8 +839,10 @@ export async function readPublicCredentials(db, filters = {}) {
   ])
 
   const docMap = new Map((docRows || []).map((d) => [d.id, d]))
-  let list = (credRows || []).map((row) =>
-    serializeCredential(row, docMap.get(row.document_id) || null, [], { admin: false })
+  let list = sortCredentialsByValue(
+    (credRows || []).map((row) =>
+      serializeCredential(row, docMap.get(row.document_id) || null, [], { admin: false })
+    )
   )
 
   const categories = [...new Set(list.map((c) => c.category).filter(Boolean))]
@@ -1475,7 +1478,7 @@ export async function handleAdminCredentialRoutes(
       profilesByCred.get(p.credential_id).push(p)
     }
 
-    const credentials = (credRows || []).map((row) =>
+    const serializedCredentials = (credRows || []).map((row) =>
       serializeCredential(
         row,
         docMap.get(row.document_id) || null,
@@ -1483,6 +1486,13 @@ export async function handleAdminCredentialRoutes(
         { admin: true }
       )
     )
+    const activeCredentials = sortCredentialsByValue(
+      serializedCredentials.filter((item) => !item.deletedAt)
+    )
+    const deletedCredentials = sortCredentialsByValue(
+      serializedCredentials.filter((item) => item.deletedAt)
+    )
+    const credentials = [...activeCredentials, ...deletedCredentials]
 
     const duplicateDocuments = (docRows || [])
       .filter((d) => d.is_duplicate)

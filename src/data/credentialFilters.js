@@ -1,4 +1,4 @@
-import { CREDENTIAL_TYPES } from './credentialsMeta.js'
+import { CREDENTIAL_TYPES, sortCredentialsByValue } from './credentialsMeta.js'
 
 export const DEFAULT_COLLAPSED_CREDENTIALS_LIMIT = 4
 
@@ -55,7 +55,7 @@ export function mergeCredentialsWithLegacyAttachments(
     : []
 
   if (!Array.isArray(relationalCredentials) || relationalCredentials.length === 0) {
-    return legacyList
+    return sortCredentialsByValue(legacyList)
   }
 
   const byId = new Map()
@@ -66,7 +66,7 @@ export function mergeCredentialsWithLegacyAttachments(
     if (titleKey) byTitle.set(titleKey, legacy)
   }
 
-  return relationalCredentials
+  const merged = relationalCredentials
     .filter((item) => item && item.visible !== false)
     .map((cred) => {
       if (cred.attachment?.src) return cred
@@ -80,6 +80,8 @@ export function mergeCredentialsWithLegacyAttachments(
       }
       return cred
     })
+
+  return sortCredentialsByValue(merged)
 }
 
 export function filterCredentialsBySearch(credentials = [], searchQuery = '') {
