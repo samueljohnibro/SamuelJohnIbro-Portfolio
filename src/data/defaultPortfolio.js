@@ -220,7 +220,7 @@ export const DEFAULT_PORTFOLIO = {
       tagline: 'Improve the quality. Preserve the original.',
       title: 'DF1',
       description:
-        'A privacy-first, AI-assisted media restoration, enhancement, and utility workspace built around faithful enhancement—improving technical quality without altering the identity, character, or truth of the original media. Designed as a complete multi-medium suite: (1) Image Restoration & Utilities for archival photo recovery, conservative denoising, deblurring, scratch repair, optional colourisation, upscaling, and lossless/optimised format conversion; (2) Dedicated Audio Workflows with separate pipelines for speech intelligibility cleanup, natural vocal enhancement, and artefact-aware music restoration plus trimming, merging, and loudness control; (3) Asynchronous Video Restoration & Utilities for visual upscaling, denoising, stabilisation, audio extraction, compression, and durable background queues; and (4) Trust-by-Design Architecture featuring Faithful Restoration as default alongside transparent Maximum Enhancement, keyboard-accessible before/after inspection, immutable private original storage with short-lived signed access, automated retention cleanup, an atomic usage ledger, and a separate hardened Admin console on the Cloudflare edge.',
+        'A privacy-first, AI-assisted media restoration and utility platform for images, audio, and video—delivering faithful enhancement, interactive before/after comparison, and effortless format tools on the Cloudflare edge.',
       tags: [
         'TypeScript',
         'React',
@@ -248,6 +248,7 @@ export const DEFAULT_PORTFOLIO = {
         src: '/assets/silachomka-logo.png',
         alt: 'silachomka logo',
       },
+      tagline: 'Music, beats, and visuals. Built into one sonic home.',
       title: 'silachomka',
       description:
         'Official artist platform and creative web experience engineered for music releases, an interactive beat store & licensing catalog, visual archive, and sonic storytelling under chomkaMUSIC™.',
@@ -268,6 +269,7 @@ export const DEFAULT_PORTFOLIO = {
         src: '/assets/fixroomaun-logo.png',
         alt: 'FixRoomAUN logo',
       },
+      tagline: 'Report issues faster. Resolve campus maintenance transparently.',
       title: 'FixRoomAUN',
       description:
         'A smart campus maintenance and operations platform enabling students to report facility issues with structured context while empowering staff to triage, assign, track, and resolve requests with full status transparency.',
@@ -288,6 +290,7 @@ export const DEFAULT_PORTFOLIO = {
         src: '/assets/studio-logo.png',
         alt: 'Studio logo',
       },
+      tagline: 'Capture every spark. Organize your sound anywhere.',
       title: 'Studio',
       description:
         'A cross-platform creative workspace in development by chomkaTECH™ for musicians, producers, and vocalists to capture ideas instantaneously, organize multi-track sessions, annotate lyrics, and manage releases across mobile and desktop.',
@@ -305,6 +308,7 @@ export const DEFAULT_PORTFOLIO = {
       isLive: false,
       date: '2026-08-01',
       logo: null,
+      tagline: 'Bring work into focus. Move smoothly at edge speed.',
       title: 'Orbit',
       description:
         'A next-generation web software product in development within the chomkaTECH™ ecosystem, engineered for unified workspace orchestration, high-clarity workflows, and fast edge-backed collaboration.',

@@ -161,7 +161,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-df1-v2'
+const PUBLIC_CACHE_VERSION = '2026-12-07-df1-v3'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -1449,6 +1449,7 @@ const LEGACY_PORTFOLIO_SNAPSHOT = {
   contactDescription:
     "I'm open to software engineering, QA/testing, AI, cloud, product development, and technical opportunities where I can contribute, solve problems, and continue growing as an engineer and builder.",
   projectDescriptions: {
+    df1: 'A privacy-first, AI-assisted media restoration, enhancement, and utility workspace built around faithful enhancement—improving technical quality without altering the identity, character, or truth of the original media. Designed as a complete multi-medium suite: (1) Image Restoration & Utilities for archival photo recovery, conservative denoising, deblurring, scratch repair, optional colourisation, upscaling, and lossless/optimised format conversion; (2) Dedicated Audio Workflows with separate pipelines for speech intelligibility cleanup, natural vocal enhancement, and artefact-aware music restoration plus trimming, merging, and loudness control; (3) Asynchronous Video Restoration & Utilities for visual upscaling, denoising, stabilisation, audio extraction, compression, and durable background queues; and (4) Trust-by-Design Architecture featuring Faithful Restoration as default alongside transparent Maximum Enhancement, keyboard-accessible before/after inspection, immutable private original storage with short-lived signed access, automated retention cleanup, an atomic usage ledger, and a separate hardened Admin console on the Cloudflare edge.',
     silachomka:
       'Official artist platform and creative web experience engineered for music releases, an interactive beat store, visual archive, and sonic catalog under chomkaMUSIC™.',
     fixroomaun:
@@ -1457,6 +1458,15 @@ const LEGACY_PORTFOLIO_SNAPSHOT = {
       'A software product being developed as part of the chomkaTECH™ ecosystem, focused on delivering a practical, polished, and thoughtfully engineered web experience.',
     studio:
       'A cross-platform creative workspace being developed by chomkaTECH™ for musicians, producers, and vocalists to capture, organize, edit, and manage their creative work.',
+  },
+  projectTaglines: {
+    df1: 'Improve the quality. Preserve the original.',
+    'project-mwnmzy74-zrw3k': 'Custom celebration cakes. Seamless from enquiry to delivery.',
+    'fondant fusion': 'Custom celebration cakes. Seamless from enquiry to delivery.',
+    silachomka: 'Music, beats, and visuals. Built into one sonic home.',
+    fixroomaun: 'Report issues faster. Resolve campus maintenance transparently.',
+    studio: 'Capture every spark. Organize your sound anywhere.',
+    orbit: 'Bring work into focus. Move smoothly at edge speed.',
   },
 }
 
@@ -1468,7 +1478,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
   if (!db) return false
   const flag = await db
     .prepare('SELECT value FROM internal_config WHERE key = ?')
-    .bind('portfolio_df1_refresh_v2')
+    .bind('portfolio_df1_refresh_v3')
     .first()
     .catch(() => null)
   if (flag?.value === '1') return false
@@ -1495,15 +1505,36 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
 
       let nextProjects = current.projects.map((proj) => {
         const defaultMatch = defaultProjectMap.get(proj.id)
-        if (!defaultMatch) return proj
+        const titleKey = String(proj.title || '').trim().toLowerCase()
+        const fallbackTagline =
+          defaultMatch?.tagline ||
+          LEGACY_PORTFOLIO_SNAPSHOT.projectTaglines[proj.id] ||
+          LEGACY_PORTFOLIO_SNAPSHOT.projectTaglines[titleKey] ||
+          ''
+
+        if (!defaultMatch) {
+          return {
+            ...proj,
+            tagline: String(proj.tagline || '').trim() || fallbackTagline,
+          }
+        }
         if (proj.id === 'df1' && defaultDf1) {
+          const isLegacyLongDf1 =
+            String(proj.description || '').trim() ===
+              LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.df1 ||
+            String(proj.description || '').startsWith(
+              'A privacy-first, AI-assisted media restoration, enhancement, and utility workspace built around faithful enhancement'
+            )
           return {
             ...proj,
             date: proj.date || defaultDf1.date,
             logo: proj.logo?.src ? proj.logo : defaultDf1.logo,
             previewImage: proj.previewImage || defaultDf1.previewImage,
-            tagline: proj.tagline || defaultDf1.tagline,
-            description: proj.description || defaultDf1.description,
+            tagline: String(proj.tagline || '').trim() || defaultDf1.tagline,
+            description:
+              !proj.description || isLegacyLongDf1
+                ? defaultDf1.description
+                : proj.description,
           }
         }
         const legacyDesc = LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions[proj.id]
@@ -1512,7 +1543,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
         return {
           ...proj,
           date: proj.date || defaultMatch.date,
-          tagline: proj.tagline || defaultMatch.tagline || '',
+          tagline: String(proj.tagline || '').trim() || fallbackTagline,
           previewImage: proj.previewImage || defaultMatch.previewImage || '',
           description: shouldRefreshDesc ? defaultMatch.description : proj.description,
           tags:
@@ -1705,7 +1736,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
   await db
     .prepare(
       `INSERT INTO internal_config (key, value, updated_at)
-       VALUES ('portfolio_df1_refresh_v2', '1', ?)
+       VALUES ('portfolio_df1_refresh_v3', '1', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
     )
     .bind(now)

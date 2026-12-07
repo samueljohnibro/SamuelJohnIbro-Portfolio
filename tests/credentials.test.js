@@ -434,4 +434,66 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     const secondRan = await applyDf1PortfolioRefreshIfNeeded(env.DB)
     expect(secondRan).toBe(false)
   })
+
+  it('shortens verbose DF1 description and backfills project subheadings including Fondant Fusion', async () => {
+    const { env } = createTestEnv()
+    const v2State = {
+      ...DEFAULT_PORTFOLIO,
+      projects: [
+        {
+          ...DEFAULT_PORTFOLIO.projects.find((p) => p.id === 'df1'),
+          description:
+            'A privacy-first, AI-assisted media restoration, enhancement, and utility workspace built around faithful enhancement—improving technical quality without altering the identity, character, or truth of the original media. Designed as a complete multi-medium suite: (1) Image Restoration & Utilities...',
+        },
+        {
+          id: 'project-mwnmzy74-zrw3k',
+          status: 'LIVE',
+          isLive: true,
+          date: '2026-11-19',
+          title: 'Fondant Fusion',
+          tagline: '',
+          description:
+            'An online storefront and booking platform that makes it easy for customers to order custom celebration cakes and for the bakery to manage requests from first enquiry to final delivery.',
+          tags: ['JavaScript'],
+          liveUrl: 'https://fondant-fusion.sjip.workers.dev/',
+          visible: true,
+        },
+        ...DEFAULT_PORTFOLIO.projects
+          .filter((p) => p.id !== 'df1')
+          .map((p) => ({ ...p, tagline: '' })),
+      ],
+    }
+
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS portfolio_state (id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS internal_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      'INSERT INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
+    )
+      .bind(JSON.stringify(v2State), '2026-12-07T00:00:00.000Z')
+      .run()
+
+    const ran = await applyDf1PortfolioRefreshIfNeeded(env.DB)
+    expect(ran).toBe(true)
+
+    const row = await env.DB.prepare(
+      'SELECT data_json FROM portfolio_state WHERE id = 1'
+    ).first()
+    const parsed = JSON.parse(row.data_json)
+    const df1 = parsed.projects.find((p) => p.id === 'df1')
+    expect(df1.description).toBe(
+      DEFAULT_PORTFOLIO.projects.find((p) => p.id === 'df1').description
+    )
+    expect(df1.description.length).toBeLessThan(260)
+
+    for (const proj of parsed.projects) {
+      expect(proj.tagline).toBeTruthy()
+    }
+    expect(
+      parsed.projects.find((p) => p.id === 'project-mwnmzy74-zrw3k')?.tagline
+    ).toBe('Custom celebration cakes. Seamless from enquiry to delivery.')
+  })
 })

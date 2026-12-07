@@ -1877,7 +1877,7 @@ main {
   font-weight: 750;
 }
 
-.project-card > p:not(.project-number):not(.project-development-note) {
+.project-card > p:not(.project-number):not(.project-development-note):not(.project-tagline) {
   margin-top: 16px;
 
   color: var(--muted);
