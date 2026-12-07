@@ -9,6 +9,10 @@ import {
 import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import { AiKeysPanel } from './AiKeysPanel.jsx'
+import {
+  readAdminPanelState,
+  writeAdminPanelState,
+} from './adminLocationState.js'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 
 async function extractPdfMetadataFromBytes(bytes, renderThumb = true) {
@@ -47,13 +51,44 @@ export function CredentialsAdminPanel({
   const [batches, setBatches] = useState([])
   const [aiStatus, setAiStatus] = useState({ configured: false })
   const [counts, setCounts] = useState({})
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState('')
+  const [initialSavedCredState] = useState(() =>
+    readAdminPanelState('credentials', {
+      statusFilter: 'all',
+      search: '',
+      selectedId: '',
+      activeProfileTab: 'A',
+    })
+  )
+  const [statusFilter, setStatusFilter] = useState(
+    () => initialSavedCredState.statusFilter || 'all'
+  )
+  const [search, setSearch] = useState(() => initialSavedCredState.search || '')
+  const [selectedId, setSelectedId] = useState(
+    () => initialSavedCredState.selectedId || ''
+  )
   const [editForm, setEditForm] = useState(null)
   const [revisions, setRevisions] = useState([])
-  const [activeProfileTab, setActiveProfileTab] = useState('A')
+  const [activeProfileTab, setActiveProfileTab] = useState(
+    () => initialSavedCredState.activeProfileTab || 'A'
+  )
   const [busy, setBusy] = useState(false)
+  const selectedIdRef = useRef(selectedId)
+  const editFormRef = useRef(editForm)
+  const selectCredentialRef = useRef(null)
+  useEffect(() => {
+    selectedIdRef.current = selectedId
+  }, [selectedId])
+  useEffect(() => {
+    editFormRef.current = editForm
+  }, [editForm])
+  useEffect(() => {
+    writeAdminPanelState('credentials', {
+      statusFilter,
+      search,
+      selectedId,
+      activeProfileTab,
+    })
+  }, [statusFilter, search, selectedId, activeProfileTab])
 
   // AI API key configuration UI state
   const [aiPanelOpen, setAiPanelOpen] = useState(false)
@@ -74,13 +109,24 @@ export function CredentialsAdminPanel({
       const res = await fetch('/api/admin/credentials', { cache: 'no-store' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Failed to load credentials.')
-      setCredentials(data.credentials || [])
+      const loadedCredentials = data.credentials || []
+      setCredentials(loadedCredentials)
       setDuplicateDocs(data.duplicateDocuments || [])
       setBatches(data.batches || [])
       const status = data.aiStatus || { configured: false }
       setAiStatus(status)
       onAiStatusChange?.(status)
       setCounts(data.counts || {})
+      if (selectedIdRef.current && !editFormRef.current) {
+        const matched = loadedCredentials.find(
+          (c) => c.id === selectedIdRef.current && !c.deletedAt
+        )
+        if (matched) {
+          void selectCredentialRef.current?.(matched)
+        } else {
+          setSelectedId('')
+        }
+      }
     } catch (err) {
       onNotify?.(err.message, 'error')
     } finally {
@@ -103,7 +149,7 @@ export function CredentialsAdminPanel({
     [credentials, selectedId]
   )
 
-  const selectCredential = async (cred) => {
+  const selectCredential = useCallback(async (cred) => {
     setSelectedId(cred.id)
     setEditForm({
       ...cred,
@@ -125,7 +171,11 @@ export function CredentialsAdminPanel({
     } catch {
       setRevisions([])
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    selectCredentialRef.current = selectCredential
+  }, [selectCredential])
 
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase()

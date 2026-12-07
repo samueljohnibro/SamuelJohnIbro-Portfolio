@@ -1,5 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
+import {
+  readAdminPanelState,
+  writeAdminPanelState,
+} from './adminLocationState.js'
 import {
   MAX_INVITE_EMAIL_LENGTH,
   MAX_INVITE_MESSAGE_LENGTH,
@@ -30,7 +34,12 @@ export function ReviewsAdminPanel({
   onReloadReviews,
   notify,
 }) {
-  const [statusFilter, setStatusFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState(
+    () => readAdminPanelState('reviews', { statusFilter: 'all' }).statusFilter || 'all'
+  )
+  useEffect(() => {
+    writeAdminPanelState('reviews', { statusFilter })
+  }, [statusFilter])
   const [busyId, setBusyId] = useState('')
   const [settingsBusy, setSettingsBusy] = useState(false)
   const [inviteLabel, setInviteLabel] = useState('Verified Client')

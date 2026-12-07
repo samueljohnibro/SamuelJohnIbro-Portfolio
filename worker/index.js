@@ -157,7 +157,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-modals-v8'
+const PUBLIC_CACHE_VERSION = '2026-12-07-admin-persist-v9'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -4445,20 +4445,49 @@ async function renderAdminShellResponse(env, url) {
     return new Response('Assets binding not configured.', { status: 404 })
   }
 
-  const transformed = new HTMLRewriter()
-    .on('title', {
-      element(el) {
-        el.setInnerContent('Portfolio Studio — Admin')
-      },
-    })
-    .on('meta[name="robots"]', {
-      element(el) {
-        el.setAttribute('content', 'noindex, nofollow, noarchive')
-      },
-    })
-    .transform(shellRes)
+  let responseBody
+  if (typeof HTMLRewriter !== 'undefined') {
+    const transformed = new HTMLRewriter()
+      .on('head', {
+        element(el) {
+          el.append('<script>window.__PORTFOLIO_ADMIN_ROUTE__=true;</script>', {
+            html: true,
+          })
+        },
+      })
+      .on('title', {
+        element(el) {
+          el.setInnerContent('Portfolio Studio — Admin')
+        },
+      })
+      .on('meta[name="robots"]', {
+        element(el) {
+          el.setAttribute('content', 'noindex, nofollow, noarchive')
+        },
+      })
+      .on('link[rel="manifest"]', {
+        element(el) {
+          el.remove()
+        },
+      })
+      .transform(shellRes)
+    responseBody = transformed.body
+  } else {
+    const rawHtml = await shellRes.text()
+    responseBody = rawHtml
+      .replace(/<title>[\s\S]*?<\/title>/i, '<title>Portfolio Studio — Admin</title>')
+      .replace(
+        /<meta\b[^>]*name=["']robots["'][^>]*>/i,
+        '<meta name="robots" content="noindex, nofollow, noarchive" />'
+      )
+      .replace(/<link\b[^>]*rel=["']manifest["'][^>]*>\s*/gi, '')
+      .replace(
+        '</head>',
+        '<script>window.__PORTFOLIO_ADMIN_ROUTE__=true;</script></head>'
+      )
+  }
 
-  return new Response(transformed.body, {
+  return new Response(responseBody, {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

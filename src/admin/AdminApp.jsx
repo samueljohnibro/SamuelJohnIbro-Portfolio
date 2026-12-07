@@ -38,6 +38,15 @@ import { SystemAdminPanel } from './SystemAdminPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 import { evaluatePasswordStrength, generatePasswordHash } from './passwordCrypto.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
+import {
+  isValidAdminTab,
+  persistAdminTabOnly,
+  readAdminScrollY,
+  readPersistedAdminTab,
+  readTabFromUrl,
+  syncAdminTabLocation,
+  writeAdminScrollY,
+} from './adminLocationState.js'
 import './admin.css'
 
 const TABS = [
@@ -282,7 +291,13 @@ export default function AdminApp() {
   const [loginError, setLoginError] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
 
-  const [activeTab, setActiveTab] = useState('overview')
+  const [activeTab, setActiveTab] = useState(() => readPersistedAdminTab())
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false)
+  const activeTabRef = useRef(activeTab)
+  const hasRestoredScrollRef = useRef(false)
+  useEffect(() => {
+    activeTabRef.current = activeTab
+  }, [activeTab])
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [draft, setDraft] = useState(() => clonePortfolioData(DEFAULT_PORTFOLIO))
   const [publishedJson, setPublishedJson] = useState(() =>
@@ -513,6 +528,8 @@ export default function AdminApp() {
       const aPayload = await aiRes.json().catch(() => null)
       if (aPayload) setAiStatus(aPayload)
     }
+
+    setWorkspaceLoaded(true)
   }, [loadAdminReviews, loadAdminExperiences])
 
   const checkSession = useCallback(async () => {
@@ -812,12 +829,109 @@ export default function AdminApp() {
   )
 
   const openTab = useCallback((tabId) => {
-    setActiveTab(tabId)
+    const nextTab = isValidAdminTab(tabId) ? tabId : 'overview'
+    if (nextTab !== activeTabRef.current) {
+      syncAdminTabLocation(nextTab, { push: true })
+      writeAdminScrollY(nextTab, 0)
+    }
+    setActiveTab(nextTab)
     setIsMobileMenuOpen(false)
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }, [])
+
+  useEffect(() => {
+    syncAdminTabLocation(activeTabRef.current, { push: false })
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const handlePopState = () => {
+      const urlTab =
+        readTabFromUrl({
+          search: window.location.search,
+          hash: window.location.hash,
+        }) || 'overview'
+      setActiveTab(urlTab)
+      persistAdminTabOnly(urlTab)
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !sessionState.authenticated ||
+      sessionState.loading
+    ) {
+      return undefined
+    }
+    let rafId = 0
+    const saveScroll = () => {
+      rafId = 0
+      writeAdminScrollY(activeTabRef.current, window.scrollY)
+    }
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(saveScroll)
+      }
+    }
+    const onPageHide = () => {
+      writeAdminScrollY(activeTabRef.current, window.scrollY)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('pagehide', onPageHide)
+    }
+  }, [sessionState.authenticated, sessionState.loading])
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !sessionState.authenticated ||
+      !workspaceLoaded ||
+      hasRestoredScrollRef.current
+    ) {
+      return undefined
+    }
+    hasRestoredScrollRef.current = true
+    const savedY = readAdminScrollY(activeTab)
+    if (savedY <= 0) return undefined
+
+    let cancelled = false
+    const cancelRestore = () => {
+      cancelled = true
+    }
+    window.addEventListener('wheel', cancelRestore, { passive: true, once: true })
+    window.addEventListener('touchstart', cancelRestore, { passive: true, once: true })
+    window.addEventListener('pointerdown', cancelRestore, { passive: true, once: true })
+
+    let raf1 = 0
+    let raf2 = 0
+    const restore = () => {
+      if (!cancelled) {
+        window.scrollTo({ top: savedY, behavior: 'auto' })
+      }
+    }
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(restore)
+    })
+    const timerId = window.setTimeout(restore, 180)
+
+    return () => {
+      window.cancelAnimationFrame(raf1)
+      window.cancelAnimationFrame(raf2)
+      window.clearTimeout(timerId)
+      window.removeEventListener('wheel', cancelRestore)
+      window.removeEventListener('touchstart', cancelRestore)
+      window.removeEventListener('pointerdown', cancelRestore)
+    }
+  }, [sessionState.authenticated, workspaceLoaded, activeTab])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined

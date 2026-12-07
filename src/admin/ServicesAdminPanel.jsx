@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
+import {
+  readAdminPanelState,
+  writeAdminPanelState,
+} from './adminLocationState.js'
 import {
   AVAILABILITY_STATUSES,
   ORDER_STATUSES,
@@ -13,7 +17,15 @@ export function ServicesAdminPanel({
   onChangeSectionConfig,
   onNotify,
 }) {
-  const [subTab, setSubTab] = useState('catalogue')
+  const [initialSavedSvcState] = useState(() =>
+    readAdminPanelState('services', {
+      subTab: 'catalogue',
+      selectedServiceId: '',
+    })
+  )
+  const [subTab, setSubTab] = useState(
+    () => initialSavedSvcState.subTab || 'catalogue'
+  )
   const [categories, setCategories] = useState([])
   const [services, setServices] = useState([])
   const [availabilityRules, setAvailabilityRules] = useState([])
@@ -21,8 +33,22 @@ export function ServicesAdminPanel({
   const [consultations, setConsultations] = useState([])
   const [orders, setOrders] = useState([])
   const [paymentsData, setPaymentsData] = useState({ providers: {}, payments: [], events: [] })
-  const [selectedServiceId, setSelectedServiceId] = useState('')
+  const [selectedServiceId, setSelectedServiceId] = useState(
+    () => initialSavedSvcState.selectedServiceId || ''
+  )
   const [serviceForm, setServiceForm] = useState(null)
+  const selectedServiceIdRef = useRef(selectedServiceId)
+  const serviceFormRef = useRef(serviceForm)
+  const editServiceRef = useRef(null)
+  useEffect(() => {
+    selectedServiceIdRef.current = selectedServiceId
+  }, [selectedServiceId])
+  useEffect(() => {
+    serviceFormRef.current = serviceForm
+  }, [serviceForm])
+  useEffect(() => {
+    writeAdminPanelState('services', { subTab, selectedServiceId })
+  }, [subTab, selectedServiceId])
   const [newCatName, setNewCatName] = useState('')
   const [newPkg, setNewPkg] = useState({ name: '', priceMajor: '', description: '', deliveryTimeLabel: '' })
   const [newAddon, setNewAddon] = useState({ name: '', priceMajor: '', description: '' })
@@ -41,9 +67,20 @@ export function ServicesAdminPanel({
       ])
       if (svcRes.ok) {
         const d = await svcRes.json()
+        const loadedServices = d.services || []
         setCategories(d.categories || [])
-        setServices(d.services || [])
+        setServices(loadedServices)
         setAvailabilityRules(d.availabilityRules || [])
+        if (selectedServiceIdRef.current && !serviceFormRef.current) {
+          const matched = loadedServices.find(
+            (s) => s.id === selectedServiceIdRef.current
+          )
+          if (matched) {
+            editServiceRef.current?.(matched)
+          } else {
+            setSelectedServiceId('')
+          }
+        }
       }
       if (enqRes.ok) setEnquiries((await enqRes.json()).enquiries || [])
       if (conRes.ok) setConsultations((await conRes.json()).consultations || [])
@@ -69,7 +106,7 @@ export function ServicesAdminPanel({
     [services, selectedServiceId]
   )
 
-  const editService = (svc) => {
+  const editService = useCallback((svc) => {
     setSelectedServiceId(svc.id)
     setServiceForm({
       ...svc,
@@ -81,7 +118,11 @@ export function ServicesAdminPanel({
       requirementsText: (svc.clientRequirements || []).join('\n'),
       skillsText: (svc.relatedSkillNames || []).join(', '),
     })
-  }
+  }, [])
+
+  useEffect(() => {
+    editServiceRef.current = editService
+  }, [editService])
 
   const handleCreateCategory = async () => {
     if (!newCatName.trim()) return

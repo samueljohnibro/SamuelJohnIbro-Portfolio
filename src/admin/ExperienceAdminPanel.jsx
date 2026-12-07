@@ -13,6 +13,10 @@ import {
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import { MediaField } from './MediaField.jsx'
+import {
+  readAdminPanelState,
+  writeAdminPanelState,
+} from './adminLocationState.js'
 
 function createBlankExperienceForm(classification = 'past') {
   const isFuture =
@@ -234,12 +238,29 @@ export function ExperienceAdminPanel({
   onMediaUploaded,
   notify,
 }) {
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [typeFilter, setTypeFilter] = useState('all')
-  const [searchQuery, setSearchQuery] = useState('')
+  const [initialSavedExpState] = useState(() =>
+    readAdminPanelState('experience', {
+      statusFilter: 'all',
+      typeFilter: 'all',
+      searchQuery: '',
+      editingId: '',
+      editorSection: 'core',
+    })
+  )
+  const [statusFilter, setStatusFilter] = useState(
+    () => initialSavedExpState.statusFilter || 'all'
+  )
+  const [typeFilter, setTypeFilter] = useState(
+    () => initialSavedExpState.typeFilter || 'all'
+  )
+  const [searchQuery, setSearchQuery] = useState(
+    () => initialSavedExpState.searchQuery || ''
+  )
   const [busyId, setBusyId] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
-  const [editorSection, setEditorSection] = useState('core')
+  const [editorSection, setEditorSection] = useState(
+    () => initialSavedExpState.editorSection || 'core'
+  )
   const [form, setForm] = useState(() => createBlankExperienceForm())
   const [savingForm, setSavingForm] = useState(false)
   const [previewExpanded, setPreviewExpanded] = useState(true)
@@ -247,6 +268,7 @@ export function ExperienceAdminPanel({
   const [revisionsLoading, setRevisionsLoading] = useState(false)
   const [restoringRevId, setRestoringRevId] = useState('')
   const editorDialogRef = useRef(null)
+  const restoredEditorRef = useRef(false)
   const { confirmDialog } = useConfirmDialog()
 
   useModalFocusTrap(editorOpen, editorDialogRef, () => {
@@ -277,6 +299,48 @@ export function ExperienceAdminPanel({
     () => (Array.isArray(rawExperiences) ? rawExperiences : []),
     [rawExperiences]
   )
+
+  useEffect(() => {
+    if (
+      restoredEditorRef.current ||
+      !Array.isArray(rawExperiences) ||
+      rawExperiences.length === 0
+    ) {
+      return undefined
+    }
+    restoredEditorRef.current = true
+    const targetId = initialSavedExpState.editingId
+    if (!targetId) return undefined
+    const matched = rawExperiences.find((item) => item.id === targetId)
+    if (!matched) {
+      writeAdminPanelState('experience', { editingId: '' })
+      return undefined
+    }
+    let active = true
+    Promise.resolve().then(() => {
+      if (!active) return
+      setForm(experienceToForm(matched))
+      setRevisions([])
+      setEditorSection(initialSavedExpState.editorSection || 'core')
+      setPreviewExpanded(true)
+      setEditorOpen(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [rawExperiences, initialSavedExpState.editingId, initialSavedExpState.editorSection])
+
+  useEffect(() => {
+    writeAdminPanelState('experience', {
+      statusFilter,
+      typeFilter,
+      searchQuery,
+      editorSection,
+      ...(restoredEditorRef.current || editorOpen
+        ? { editingId: editorOpen && form.id ? form.id : '' }
+        : {}),
+    })
+  }, [statusFilter, typeFilter, searchQuery, editorSection, editorOpen, form.id])
 
   const counts = experiencesState?.counts || {
     total: 0,

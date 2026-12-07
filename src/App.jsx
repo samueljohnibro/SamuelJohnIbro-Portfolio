@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import './styles/commerce.css'
 import { ConfirmDialogProvider } from './components/ConfirmDialogProvider.jsx'
@@ -44,9 +44,16 @@ function App({
       ? normalizeClientPath(window.location.pathname)
       : '/'
   })
-  const [routeMode, setRouteMode] = useState(() =>
-    isKnownPublicSubpath(pathname) ? 'portfolio' : 'checking'
-  )
+  const [routeMode, setRouteMode] = useState(() => {
+    if (typeof window !== 'undefined' && window.__PORTFOLIO_ADMIN_ROUTE__ === true) {
+      return 'admin'
+    }
+    return isKnownPublicSubpath(pathname) ? 'portfolio' : 'checking'
+  })
+  const pathnameRef = useRef(pathname)
+  useEffect(() => {
+    pathnameRef.current = pathname
+  }, [pathname])
 
   const [portfolioData, setPortfolioData] = useState(() =>
     normalizePortfolioData(initialData || DEFAULT_PORTFOLIO)
@@ -76,15 +83,22 @@ function App({
     if (typeof window === 'undefined') return undefined
     const onPopState = () => {
       const next = normalizeClientPath(window.location.pathname)
+      if (next === pathnameRef.current) return
       setPathname(next)
-      setRouteMode(isKnownPublicSubpath(next) ? 'portfolio' : 'checking')
+      setRouteMode(
+        window.__PORTFOLIO_ADMIN_ROUTE__ === true && next === pathnameRef.current
+          ? 'admin'
+          : isKnownPublicSubpath(next)
+            ? 'portfolio'
+            : 'checking'
+      )
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   useEffect(() => {
-    if (isKnownPublicSubpath(pathname)) return undefined
+    if (routeMode === 'admin' || isKnownPublicSubpath(pathname)) return undefined
     let active = true
 
     const verifyRoute = async () => {
@@ -117,7 +131,7 @@ function App({
     return () => {
       active = false
     }
-  }, [pathname])
+  }, [pathname, routeMode])
 
   // Fetch live catalogue data when navigating onto subpages directly in client mode
   useEffect(() => {
@@ -176,7 +190,7 @@ function App({
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
     return () => window.cancelAnimationFrame(frameId)
-  }, [pathname])
+  }, [pathname, routeMode])
 
   useEffect(() => {
     if (
