@@ -162,8 +162,9 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-smart-previews-v12'
+const PUBLIC_CACHE_VERSION = '2026-12-07-smart-previews-v14'
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
+const FRAME_CHECK_ERROR_CACHE_TTL_MS = 30 * 1000
 const frameCheckCache = new Map()
 
 function buildPublicCacheKey(origin, cachePath) {
@@ -2767,6 +2768,13 @@ async function handleApi(request, env, url, ctx) {
       return jsonResponse({ error: 'URL is not an allowed portfolio preview target.' }, 403)
     }
 
+    const isHealthy = (payload) =>
+      Number(payload?.status || 0) >= 200 && Number(payload?.status || 0) < 400
+    const buildCacheControl = (payload) =>
+      isHealthy(payload)
+        ? 'public, max-age=900, stale-while-revalidate=1800'
+        : 'no-store'
+
     const cacheKey = `${url.origin}|${targetUrl}`
     const cached = frameCheckCache.get(cacheKey)
     if (cached && cached.expiresAt > Date.now()) {
@@ -2774,22 +2782,24 @@ async function handleApi(request, env, url, ctx) {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+          'Cache-Control': buildCacheControl(cached.payload),
         },
       })
     }
 
-    const result = await inspectUrlFrameSupport(targetUrl, url.origin)
+    const result = await inspectUrlFrameSupport(targetUrl, url.origin, fetch, env)
     frameCheckCache.set(cacheKey, {
       payload: result,
-      expiresAt: Date.now() + FRAME_CHECK_CACHE_TTL_MS,
+      expiresAt:
+        Date.now() +
+        (isHealthy(result) ? FRAME_CHECK_CACHE_TTL_MS : FRAME_CHECK_ERROR_CACHE_TTL_MS),
     })
 
     return new Response(JSON.stringify(result), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+        'Cache-Control': buildCacheControl(result),
       },
     })
   }

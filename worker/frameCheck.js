@@ -128,15 +128,64 @@ export function evaluateFrameHeaders({
   return { embeddable: true, reason: 'ok' }
 }
 
+export function parseWorkersDevHostname(hostname = '') {
+  const cleanHost = String(hostname || '').trim().toLowerCase()
+  const parts = cleanHost.split('.').filter(Boolean)
+  if (parts.length !== 4 || parts[2] !== 'workers' || parts[3] !== 'dev') {
+    return null
+  }
+  return {
+    workerName: parts[0],
+    accountSubdomain: parts[1],
+  }
+}
+
+export function resolvePeerServiceBinding(targetUrl, requesterOrigin, env = null) {
+  if (!env || typeof env !== 'object') return null
+
+  let parsedTarget
+  let parsedRequester
+  try {
+    parsedTarget = new URL(String(targetUrl || '').trim())
+    parsedRequester = new URL(String(requesterOrigin || '').trim())
+  } catch {
+    return null
+  }
+
+  const targetMeta = parseWorkersDevHostname(parsedTarget.hostname)
+  const requesterMeta = parseWorkersDevHostname(parsedRequester.hostname)
+  if (!targetMeta || !requesterMeta) return null
+  if (targetMeta.accountSubdomain !== requesterMeta.accountSubdomain) return null
+  if (targetMeta.workerName === requesterMeta.workerName) return null
+
+  const bindingKey = `PEER_${targetMeta.workerName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`
+  const candidate = env[bindingKey]
+  return typeof candidate?.fetch === 'function' ? candidate : null
+}
+
 export async function inspectUrlFrameSupport(
   targetUrl,
   requesterOrigin,
-  fetchImpl = fetch
+  fetchImpl = fetch,
+  env = null
 ) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 5000)
+  const peerBinding = resolvePeerServiceBinding(targetUrl, requesterOrigin, env)
 
   const probe = async (method) => {
+    if (peerBinding) {
+      return peerBinding.fetch(
+        new Request(targetUrl, {
+          method,
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'SJI-Portfolio-PreviewProbe/1.0',
+          },
+        })
+      )
+    }
+
     const res = await fetchImpl(targetUrl, {
       method,
       redirect: 'follow',
@@ -150,7 +199,7 @@ export async function inspectUrlFrameSupport(
 
   try {
     let res = await probe('HEAD')
-    if (res.status === 405 || res.status === 501 || res.status === 403) {
+    if (res.status === 405 || res.status === 501 || res.status === 403 || res.status === 404) {
       await res.body?.cancel?.().catch(() => {})
       res = await probe('GET')
     }

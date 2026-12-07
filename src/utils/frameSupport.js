@@ -38,7 +38,7 @@ export async function checkUrlEmbeddable(targetUrl) {
   const promise = (async () => {
     try {
       const res = await fetch(
-        `/api/preview-frame-check?url=${encodeURIComponent(cleanUrl)}`,
+        `/api/preview-frame-check?v=2&url=${encodeURIComponent(cleanUrl)}`,
         { cache: 'default' }
       )
       if (!res.ok) {

@@ -3,6 +3,7 @@ import worker, { syncProjectPreviewImagesIfNeeded } from '../worker/index.js'
 import {
   evaluateFrameHeaders,
   inspectUrlFrameSupport,
+  resolvePeerServiceBinding,
 } from '../worker/frameCheck.js'
 import { createTestEnv } from './helpers/d1SqliteShim.js'
 
@@ -88,7 +89,7 @@ describe('Server-side frame embeddability evaluator', () => {
     ).toEqual({ embeddable: false, reason: 'non_html_content' })
   })
 
-  it('falls back from 405 HEAD to GET cleanly in inspectUrlFrameSupport', async () => {
+  it('falls back from 405 or 404 HEAD to GET cleanly in inspectUrlFrameSupport', async () => {
     const mockFetch = vi
       .fn()
       .mockResolvedValueOnce(new Response(null, { status: 405 }))
@@ -107,6 +108,114 @@ describe('Server-side frame embeddability evaluator', () => {
     expect(result.embeddable).toBe(true)
     expect(result.status).toBe(200)
     expect(mockFetch).toHaveBeenCalledTimes(2)
+
+    const mockFetch404 = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response('<html>ok</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      )
+
+    const result404 = await inspectUrlFrameSupport(
+      'https://fondant-fusion.sjip.workers.dev/',
+      'https://sji.sjip.workers.dev',
+      mockFetch404
+    )
+    expect(result404.embeddable).toBe(true)
+    expect(result404.status).toBe(200)
+    expect(mockFetch404).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves and uses peer Cloudflare Service Bindings for same-account *.workers.dev probes', async () => {
+    const df1Binding = {
+      fetch: vi.fn(async () =>
+        new Response(null, {
+          status: 200,
+          headers: {
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "frame-ancestors 'none'",
+          },
+        })
+      ),
+    }
+    const fondantBinding = {
+      fetch: vi.fn(async () =>
+        new Response('<html>ok</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      ),
+    }
+    const envWithBindings = {
+      PEER_DF1: df1Binding,
+      PEER_FONDANT_FUSION: fondantBinding,
+    }
+
+    expect(
+      resolvePeerServiceBinding(
+        'https://df1.sjip.workers.dev/',
+        'https://sji.sjip.workers.dev',
+        envWithBindings
+      )
+    ).toBe(df1Binding)
+    expect(
+      resolvePeerServiceBinding(
+        'https://fondant-fusion.sjip.workers.dev/',
+        'https://sji.sjip.workers.dev',
+        envWithBindings
+      )
+    ).toBe(fondantBinding)
+    expect(
+      resolvePeerServiceBinding(
+        'https://sji.sjip.workers.dev/',
+        'https://sji.sjip.workers.dev',
+        envWithBindings
+      )
+    ).toBeNull()
+    expect(
+      resolvePeerServiceBinding(
+        'https://silachomka.vercel.app/',
+        'https://sji.sjip.workers.dev',
+        envWithBindings
+      )
+    ).toBeNull()
+
+    const fallbackFetch = vi.fn(() => {
+      throw new Error('global fetch should not be called when peer binding exists')
+    })
+
+    const fondantRes = await inspectUrlFrameSupport(
+      'https://fondant-fusion.sjip.workers.dev/',
+      'https://sji.sjip.workers.dev',
+      fallbackFetch,
+      envWithBindings
+    )
+    expect(fondantRes).toEqual({
+      embeddable: true,
+      status: 200,
+      reason: 'ok',
+      checkedUrl: 'https://fondant-fusion.sjip.workers.dev/',
+    })
+    expect(fondantBinding.fetch).toHaveBeenCalledTimes(1)
+    expect(fallbackFetch).not.toHaveBeenCalled()
+
+    const df1Res = await inspectUrlFrameSupport(
+      'https://df1.sjip.workers.dev/',
+      'https://sji.sjip.workers.dev',
+      fallbackFetch,
+      envWithBindings
+    )
+    expect(df1Res).toEqual({
+      embeddable: false,
+      status: 200,
+      reason: 'x_frame_options_deny',
+      checkedUrl: 'https://df1.sjip.workers.dev/',
+    })
+    expect(df1Binding.fetch).toHaveBeenCalledTimes(1)
+    expect(fallbackFetch).not.toHaveBeenCalled()
   })
 })
 
@@ -141,6 +250,9 @@ describe('Portfolio preview endpoint & idempotent D1 preview image sync', () => 
           },
         })
       }
+      if (href.includes('fixroom-aun.netlify.app/failing-probe')) {
+        return new Response(null, { status: 502 })
+      }
       return new Response(null, {
         status: 200,
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
@@ -155,6 +267,9 @@ describe('Portfolio preview endpoint & idempotent D1 preview image sync', () => 
       ctx
     )
     expect(df1Res.status).toBe(200)
+    expect(df1Res.headers.get('cache-control')).toBe(
+      'public, max-age=900, stale-while-revalidate=1800'
+    )
     const df1Json = await df1Res.json()
     expect(df1Json.embeddable).toBe(false)
     expect(df1Json.reason).toBe('x_frame_options_deny')
@@ -167,8 +282,76 @@ describe('Portfolio preview endpoint & idempotent D1 preview image sync', () => 
       ctx
     )
     expect(silRes.status).toBe(200)
+    expect(silRes.headers.get('cache-control')).toBe(
+      'public, max-age=900, stale-while-revalidate=1800'
+    )
     const silJson = await silRes.json()
     expect(silJson.embeddable).toBe(true)
+
+    const failingRes = await worker.fetch(
+      new Request(
+        'https://sji.sjip.workers.dev/api/preview-frame-check?url=https%3A%2F%2Ffixroom-aun.netlify.app%2Ffailing-probe'
+      ),
+      env,
+      ctx
+    )
+    expect(failingRes.status).toBe(200)
+    expect(failingRes.headers.get('cache-control')).toBe('no-store')
+    const failingJson = await failingRes.json()
+    expect(failingJson.embeddable).toBe(false)
+    expect(failingJson.status).toBe(502)
+
+    const cachedFailingRes = await worker.fetch(
+      new Request(
+        'https://sji.sjip.workers.dev/api/preview-frame-check?url=https%3A%2F%2Ffixroom-aun.netlify.app%2Ffailing-probe'
+      ),
+      env,
+      ctx
+    )
+    expect(cachedFailingRes.status).toBe(200)
+    expect(cachedFailingRes.headers.get('cache-control')).toBe('no-store')
+
+    const existingRow = await env.DB.prepare(
+      'SELECT data_json FROM portfolio_state WHERE id = 1'
+    ).first()
+    const portfolioWithFondant = JSON.parse(existingRow.data_json)
+    portfolioWithFondant.projects.push({
+      id: 'project-fondant-fusion',
+      title: 'Fondant Fusion',
+      liveUrl: 'https://fondant-fusion.sjip.workers.dev/',
+      previewImage: '/assets/fondant-fusion-preview.jpg',
+      isLive: true,
+      status: 'LIVE',
+      visible: true,
+    })
+    await env.DB.prepare('UPDATE portfolio_state SET data_json = ? WHERE id = 1')
+      .bind(JSON.stringify(portfolioWithFondant))
+      .run()
+
+    const routeBinding = {
+      fetch: vi.fn(async () =>
+        new Response('<html>fondant</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      ),
+    }
+    globalThis.fetch = vi.fn(() => {
+      throw new Error('global fetch should not be called for binding route test')
+    })
+
+    const bindingRouteRes = await worker.fetch(
+      new Request(
+        'https://sji.sjip.workers.dev/api/preview-frame-check?url=https%3A%2F%2Ffondant-fusion.sjip.workers.dev%2F%3Fprobe%3Dbinding-test'
+      ),
+      { ...env, PEER_FONDANT_FUSION: routeBinding },
+      ctx
+    )
+    expect(bindingRouteRes.status).toBe(200)
+    const bindingRouteJson = await bindingRouteRes.json()
+    expect(bindingRouteJson.embeddable).toBe(true)
+    expect(bindingRouteJson.status).toBe(200)
+    expect(routeBinding.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('backfills exact preview screenshots onto live projects & extras in D1 while preserving custom uploads', async () => {

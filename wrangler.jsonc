@@ -4,6 +4,7 @@
   "main": "./worker/index.js",
   "tsconfig": "./tsconfig.worker.json",
   "compatibility_date": "2026-11-19",
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
   "assets": {
     "directory": "./dist",
@@ -24,6 +25,16 @@
       "binding": "DB",
       "database_name": "sji-portfolio-db",
       "database_id": "77085a15-2b39-4602-b9d3-df92fc12bccd"
+    }
+  ],
+  "services": [
+    {
+      "binding": "PEER_DF1",
+      "service": "df1"
+    },
+    {
+      "binding": "PEER_FONDANT_FUSION",
+      "service": "fondant-fusion"
     }
   ],
   "observability": {
