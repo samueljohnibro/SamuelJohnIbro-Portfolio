@@ -65,6 +65,10 @@ import {
   seedVerifiedDraftExperiencesIfFresh,
 } from './experience.js'
 import {
+  inspectUrlFrameSupport,
+  isAllowedPortfolioPreviewUrl,
+} from './frameCheck.js'
+import {
   ensurePaymentsSchema,
   handleAdminPaymentRoutes,
   handlePublicPaymentRoutes,
@@ -158,7 +162,9 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-smart-cred-order-v11'
+const PUBLIC_CACHE_VERSION = '2026-12-07-smart-previews-v12'
+const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
+const frameCheckCache = new Map()
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -594,6 +600,7 @@ async function ensureDatabaseReady(db) {
     await ensureExperienceSchema(db)
     await seedVerifiedDraftExperiencesIfFresh(db)
     await applyDf1PortfolioRefreshIfNeeded(db)
+    await syncProjectPreviewImagesIfNeeded(db)
 
     initializedDbs.add(db)
     schemaInitPromises.delete(db)
@@ -1756,6 +1763,96 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
   return true
 }
 
+function resolveDefaultPreviewForItem(item = {}) {
+  const id = String(item?.id || '').toLowerCase()
+  const title = String(item?.title || '').toLowerCase()
+  const liveUrl = String(item?.liveUrl || item?.url || item?.ctaHref || '').toLowerCase()
+
+  if (id === 'df1' || liveUrl.includes('df1.sjip.workers.dev')) {
+    return '/assets/df1-preview.jpg'
+  }
+  if (
+    liveUrl.includes('fondant-fusion.sjip.workers.dev') ||
+    title.includes('fondant fusion')
+  ) {
+    return '/assets/fondant-fusion-preview.jpg'
+  }
+  if (id === 'silachomka' || id === 'silachomka-extra' || liveUrl.includes('silachomka.vercel.app')) {
+    return '/assets/silachomka-preview.jpg'
+  }
+  if (id === 'fixroomaun' || liveUrl.includes('fixroom-aun.netlify.app')) {
+    return '/assets/fixroomaun-preview.jpg'
+  }
+  return ''
+}
+
+/**
+ * One-time idempotent backfill assigning real preview screenshots to live projects
+ * and extras whose previewImage is empty, never overwriting custom Admin uploads.
+ */
+export async function syncProjectPreviewImagesIfNeeded(db) {
+  if (!db) return false
+  const flag = await db
+    .prepare('SELECT value FROM internal_config WHERE key = ?')
+    .bind('portfolio_project_previews_v1')
+    .first()
+    .catch(() => null)
+  if (flag?.value === '1') return false
+
+  const now = new Date().toISOString()
+  const row = await db
+    .prepare('SELECT data_json FROM portfolio_state WHERE id = 1')
+    .first()
+    .catch(() => null)
+
+  let updated = false
+  if (row?.data_json) {
+    try {
+      const current = normalizePortfolioData(JSON.parse(row.data_json))
+      const nextProjects = (current.projects || []).map((proj) => {
+        if (String(proj?.previewImage || '').trim()) return proj
+        const matched = resolveDefaultPreviewForItem(proj)
+        if (!matched) return proj
+        updated = true
+        return { ...proj, previewImage: matched }
+      })
+
+      const nextExtras = (current.extras || []).map((extra) => {
+        if (String(extra?.previewImage || '').trim()) return extra
+        const matched = resolveDefaultPreviewForItem(extra)
+        if (!matched) return extra
+        updated = true
+        return { ...extra, previewImage: matched }
+      })
+
+      if (updated) {
+        const nextData = normalizePortfolioData({
+          ...current,
+          projects: nextProjects,
+          extras: nextExtras,
+        })
+        await db
+          .prepare('UPDATE portfolio_state SET data_json = ?, updated_at = ? WHERE id = 1')
+          .bind(JSON.stringify(nextData), now)
+          .run()
+      }
+    } catch {
+      // Non-fatal: retain existing JSON if malformed
+    }
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('portfolio_project_previews_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return updated
+}
+
 async function readPortfolioFromDb(env) {
   if (!env.DB) {
     return {
@@ -2654,6 +2751,46 @@ async function handleApi(request, env, url, ctx) {
     const adminPath = normalizeRoutePath(env.ADMIN_PATH || '/admin')
     return jsonResponse({
       isAdminRoute: requestedPath === adminPath,
+    })
+  }
+
+  if (path === '/api/preview-frame-check' && request.method === 'GET') {
+    const targetUrl = String(url.searchParams.get('url') || '').trim()
+    if (!targetUrl) {
+      return jsonResponse({ error: 'url query parameter is required.' }, 400)
+    }
+
+    const { data } = await readPortfolioFromDb(env).catch(() => ({
+      data: DEFAULT_PORTFOLIO,
+    }))
+    if (!isAllowedPortfolioPreviewUrl(targetUrl, data)) {
+      return jsonResponse({ error: 'URL is not an allowed portfolio preview target.' }, 403)
+    }
+
+    const cacheKey = `${url.origin}|${targetUrl}`
+    const cached = frameCheckCache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      return new Response(JSON.stringify(cached.payload), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+        },
+      })
+    }
+
+    const result = await inspectUrlFrameSupport(targetUrl, url.origin)
+    frameCheckCache.set(cacheKey, {
+      payload: result,
+      expiresAt: Date.now() + FRAME_CHECK_CACHE_TTL_MS,
+    })
+
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+      },
     })
   }
 

@@ -3,6 +3,11 @@ import { createPortal } from 'react-dom'
 import { useManageableReviews } from '../hooks/useManageableReviews.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import {
+  checkUrlEmbeddable,
+  doesDeviceSupportLiveFrames,
+  getCachedEmbedResult,
+} from '../utils/frameSupport.js'
+import {
   ProjectCommentAvatar,
   ProjectReviewList,
 } from './ProjectReviewsWidgets.jsx'
@@ -23,15 +28,44 @@ export function ProjectSitePreview({
   isPaused = false,
   onExpand,
 }) {
-  const [loadedUrl, setLoadedUrl] = useState(null)
-  const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
-  const containerRef = useRef(null)
+  const cleanUrl = String(url || '').trim()
   const hasPoster = Boolean(previewImage)
-  const isLoaded = hasPoster || (!isPaused && loadedUrl === url)
-  const hostname = getPreviewHostname(url || previewImage)
+  const framesSupported = doesDeviceSupportLiveFrames()
+  const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
+  const [probeState, setProbeState] = useState(null)
+  const [frameState, setFrameState] = useState(null)
+  const containerRef = useRef(null)
+  const settleTimerRef = useRef(null)
+  const settleRafRef = useRef(null)
+
+  const cachedProbe = cleanUrl ? getCachedEmbedResult(cleanUrl) : null
+  const activeProbe =
+    cleanUrl && probeState?.url === cleanUrl
+      ? probeState
+      : cachedProbe
+        ? { url: cleanUrl, ...cachedProbe }
+        : null
+
+  const embedAllowed = Boolean(framesSupported && cleanUrl && activeProbe?.embeddable)
+  const embedBlocked = Boolean(
+    cleanUrl && (!framesSupported || (activeProbe && !activeProbe.embeddable))
+  )
+  const hasFrameFailed = Boolean(cleanUrl && frameState?.url === cleanUrl && frameState.failed)
+  const isFrameReady = Boolean(
+    !isPaused &&
+      embedAllowed &&
+      !hasFrameFailed &&
+      frameState?.url === cleanUrl &&
+      frameState.ready
+  )
+  const shouldMountIframe = Boolean(
+    !isPaused && shouldLoadFrame && embedAllowed && !hasFrameFailed
+  )
+
+  const hostname = getPreviewHostname(cleanUrl || previewImage || title)
 
   useEffect(() => {
-    if (hasPoster) return undefined
+    if (!cleanUrl || !framesSupported) return undefined
     const el = containerRef.current
     if (!el || typeof window === 'undefined' || !('IntersectionObserver' in window)) {
       const id = setTimeout(() => setShouldLoadFrame(true), 0)
@@ -49,10 +83,68 @@ export function ProjectSitePreview({
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasPoster])
+  }, [cleanUrl, framesSupported])
+
+  useEffect(() => {
+    if (!shouldLoadFrame || !cleanUrl || !framesSupported) return undefined
+    let active = true
+
+    checkUrlEmbeddable(cleanUrl).then((res) => {
+      if (!active) return
+      setProbeState({
+        url: cleanUrl,
+        embeddable: Boolean(res?.embeddable),
+        reason: res?.reason || '',
+      })
+    })
+
+    return () => {
+      active = false
+    }
+  }, [cleanUrl, framesSupported, shouldLoadFrame])
+
+  useEffect(() => {
+    if (!shouldMountIframe || isFrameReady || hasFrameFailed) return undefined
+    const timeoutId = window.setTimeout(() => {
+      setFrameState({ url: cleanUrl, ready: false, failed: true })
+    }, 12000)
+    return () => window.clearTimeout(timeoutId)
+  }, [cleanUrl, hasFrameFailed, isFrameReady, shouldMountIframe])
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+      if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    }
+  }, [])
+
+  const handleIframeLoad = () => {
+    if (!cleanUrl) return
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+    if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleRafRef.current = window.requestAnimationFrame(() => {
+        setFrameState({ url: cleanUrl, ready: true, failed: false })
+      })
+    }, 550)
+  }
+
+  const handleIframeError = () => {
+    if (!cleanUrl) return
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+    if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    setFrameState({ url: cleanUrl, ready: false, failed: true })
+  }
 
   const handleExpand = (event) => {
     onExpand(event.currentTarget)
+  }
+
+  let hintLabel = 'Interactive preview ⤢'
+  if (isFrameReady) {
+    hintLabel = 'Live interactive preview ⤢'
+  } else if (hasPoster && (embedBlocked || hasFrameFailed)) {
+    hintLabel = 'Platform overview ⤢'
   }
 
   return (
@@ -64,7 +156,7 @@ export function ProjectSitePreview({
             <span />
             <span />
           </div>
-          <span className="project-preview-url" title={url || title}>
+          <span className="project-preview-url" title={cleanUrl || title}>
             {hostname}
           </span>
         </div>
@@ -95,14 +187,14 @@ export function ProjectSitePreview({
       </div>
 
       <div className="project-preview-viewport">
-        {!hasPoster && !isPaused && !isLoaded && (
+        {!hasPoster && !isPaused && !isFrameReady && (
           <div className="project-preview-loading" aria-hidden="true">
             Loading live preview...
           </div>
         )}
 
         <div className="project-preview-frame">
-          {hasPoster ? (
+          {hasPoster && (
             <img
               src={previewImage}
               alt={`${title} platform preview`}
@@ -110,20 +202,20 @@ export function ProjectSitePreview({
               decoding="async"
               className="project-preview-image"
             />
-          ) : (
-            !isPaused &&
-            shouldLoadFrame && (
-              <iframe
-                src={url}
-                title={`${title} site preview`}
-                loading="lazy"
-                scrolling="no"
-                tabIndex={-1}
-                aria-hidden="true"
-                onLoad={() => setLoadedUrl(url)}
-                className={`project-preview-iframe${isLoaded ? ' is-loaded' : ''}`}
-              />
-            )
+          )}
+
+          {shouldMountIframe && (
+            <iframe
+              src={cleanUrl}
+              title={`${title} site preview`}
+              loading="lazy"
+              scrolling="no"
+              tabIndex={-1}
+              aria-hidden="true"
+              onLoad={handleIframeLoad}
+              onError={handleIframeError}
+              className={`project-preview-iframe${hasPoster ? ' is-overlay' : ''}${isFrameReady ? ' is-loaded' : ''}`}
+            />
           )}
         </div>
 
@@ -133,9 +225,7 @@ export function ProjectSitePreview({
           onClick={handleExpand}
           aria-label={`Open interactive preview of ${title}`}
         >
-          <span className="project-preview-hint">
-            {hasPoster ? 'Platform overview ⤢' : 'Interactive preview ⤢'}
-          </span>
+          <span className="project-preview-hint">{hintLabel}</span>
         </button>
       </div>
     </div>
@@ -360,14 +450,87 @@ export function ProjectPreviewModal({
   onDeleteReview,
   deletingReviewId = null,
 }) {
+  const targetUrl = String(project.liveUrl || '').trim()
+  const hasPoster = Boolean(project.previewImage)
+  const framesSupported = doesDeviceSupportLiveFrames()
+
   const [viewportMode, setViewportMode] = useState('desktop')
-  const [loadedId, setLoadedId] = useState(null)
+  const [probeState, setProbeState] = useState(null)
+  const [frameState, setFrameState] = useState(null)
   const [showReviewsPanel, setShowReviewsPanel] = useState(false)
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
-  const hasPoster = Boolean(project.previewImage)
-  const isLoaded = hasPoster || loadedId === project.id
-  const hostname = getPreviewHostname(project.liveUrl || project.title)
+  const settleTimerRef = useRef(null)
+  const settleRafRef = useRef(null)
+
+  const cachedProbe = targetUrl ? getCachedEmbedResult(targetUrl) : null
+  const activeProbe =
+    targetUrl && probeState?.url === targetUrl
+      ? probeState
+      : cachedProbe
+        ? { url: targetUrl, ...cachedProbe }
+        : null
+
+  const embedAllowed = Boolean(framesSupported && targetUrl && activeProbe?.embeddable)
+  const embedBlocked = Boolean(
+    !targetUrl || !framesSupported || (activeProbe && !activeProbe.embeddable)
+  )
+  const hasFrameFailed = Boolean(targetUrl && frameState?.url === targetUrl && frameState.failed)
+  const isFrameReady = Boolean(
+    embedAllowed && !hasFrameFailed && frameState?.url === targetUrl && frameState.ready
+  )
+  const showPosterOnly = Boolean(hasPoster && (embedBlocked || hasFrameFailed))
+  const canRenderInteractiveIframe = Boolean(embedAllowed && !hasFrameFailed && !showPosterOnly)
+  const hostname = getPreviewHostname(targetUrl || project.title)
+
+  useEffect(() => {
+    if (!targetUrl || !framesSupported) return undefined
+    let active = true
+    checkUrlEmbeddable(targetUrl).then((res) => {
+      if (!active) return
+      setProbeState({
+        url: targetUrl,
+        embeddable: Boolean(res?.embeddable),
+        reason: res?.reason || '',
+      })
+    })
+    return () => {
+      active = false
+    }
+  }, [framesSupported, targetUrl])
+
+  useEffect(() => {
+    if (!canRenderInteractiveIframe || isFrameReady || hasFrameFailed) return undefined
+    const timeoutId = window.setTimeout(() => {
+      setFrameState({ url: targetUrl, ready: false, failed: true })
+    }, 14000)
+    return () => window.clearTimeout(timeoutId)
+  }, [canRenderInteractiveIframe, hasFrameFailed, isFrameReady, targetUrl])
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+      if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    }
+  }, [])
+
+  const handleModalIframeLoad = () => {
+    if (!targetUrl) return
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+    if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleRafRef.current = window.requestAnimationFrame(() => {
+        setFrameState({ url: targetUrl, ready: true, failed: false })
+      })
+    }, 450)
+  }
+
+  const handleModalIframeError = () => {
+    if (!targetUrl) return
+    if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current)
+    if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current)
+    setFrameState({ url: targetUrl, ready: false, failed: true })
+  }
 
   const projectReviews = useMemo(() => {
     const matched = (reviews || []).filter(
@@ -454,7 +617,7 @@ export function ProjectPreviewModal({
               </span>
             </button>
 
-            {!hasPoster && (
+            {!showPosterOnly && (
               <div
                 className="project-modal-viewport-toggle"
                 role="group"
@@ -504,12 +667,12 @@ export function ProjectPreviewModal({
         </div>
 
         <div
-          className={`project-modal-body${!hasPoster && viewportMode === 'mobile' ? ' is-mobile' : ''}${showReviewsPanel ? ' has-reviews-open' : ''}`}
+          className={`project-modal-body${!showPosterOnly && viewportMode === 'mobile' ? ' is-mobile' : ''}${showReviewsPanel ? ' has-reviews-open' : ''}`}
         >
           <div
-            className={`project-modal-stage${!hasPoster && viewportMode === 'mobile' ? ' is-mobile' : ''}${hasPoster ? ' is-poster' : ''}`}
+            className={`project-modal-stage${!showPosterOnly && viewportMode === 'mobile' ? ' is-mobile' : ''}${showPosterOnly ? ' is-poster' : ''}`}
           >
-            {hasPoster ? (
+            {showPosterOnly ? (
               <div className="project-modal-poster-stage">
                 <div className="project-modal-poster-media">
                   <img
@@ -547,24 +710,56 @@ export function ProjectPreviewModal({
                       </a>
                     )}
                     <span className="project-modal-poster-security-note">
-                      Security-isolated platform (<code>X-Frame-Options: DENY</code>) — opens directly in a dedicated tab.
+                      {activeProbe?.reason === 'x_frame_options_deny' ||
+                      activeProbe?.reason === 'csp_frame_ancestors_none' ||
+                      activeProbe?.reason === 'csp_frame_ancestors_blocked' ? (
+                        <>
+                          Security-isolated platform (<code>X-Frame-Options: DENY</code>) — opens directly in a dedicated tab.
+                        </>
+                      ) : !framesSupported ? (
+                        'Data-saver mode active — displaying lightweight snapshot; open live site in a dedicated tab.'
+                      ) : (
+                        'Showing crisp snapshot preview — opens directly in a dedicated tab.'
+                      )}
                     </span>
                   </div>
                 </div>
               </div>
             ) : (
               <>
-                {!isLoaded && (
-                  <div className="project-preview-loading" aria-hidden="true">
-                    Loading interactive preview...
+                {hasPoster ? (
+                  <div
+                    className={`project-modal-loading-poster${isFrameReady ? ' is-hidden' : ''}`}
+                    aria-hidden={isFrameReady}
+                  >
+                    <img
+                      src={project.previewImage}
+                      alt={`${project.title} platform preview`}
+                      className="project-modal-loading-poster-img"
+                    />
+                    {!isFrameReady && (
+                      <div className="project-modal-loading-pill">
+                        <span className="project-modal-loading-dot" aria-hidden="true" />
+                        <span>Loading interactive live site...</span>
+                      </div>
+                    )}
                   </div>
+                ) : (
+                  !isFrameReady && (
+                    <div className="project-preview-loading" aria-hidden="true">
+                      Loading interactive preview...
+                    </div>
+                  )
                 )}
-                <iframe
-                  src={project.liveUrl}
-                  title={`${project.title} interactive site preview`}
-                  onLoad={() => setLoadedId(project.id)}
-                  className={`project-modal-iframe${isLoaded ? ' is-loaded' : ''}`}
-                />
+                {canRenderInteractiveIframe && (
+                  <iframe
+                    src={targetUrl}
+                    title={`${project.title} interactive site preview`}
+                    onLoad={handleModalIframeLoad}
+                    onError={handleModalIframeError}
+                    className={`project-modal-iframe${hasPoster ? ' is-overlay' : ''}${isFrameReady ? ' is-loaded' : ''}`}
+                  />
+                )}
               </>
             )}
 

@@ -70,12 +70,16 @@ export function ExtrasSection({
                 <ProjectSitePreview
                   title={extra.title}
                   url={extra.liveUrl}
+                  previewImage={extra.previewImage || ''}
                   isPaused={isPreviewModalOpen}
                   onExpand={(triggerEl) =>
                     onOpenPreview(
                       {
                         id: extra.id,
                         title: extra.title,
+                        description: extra.description,
+                        tags: extra.tags,
+                        previewImage: extra.previewImage || '',
                         liveUrl: extra.liveUrl,
                         isLive: Boolean(extra.isLive),
                       },
