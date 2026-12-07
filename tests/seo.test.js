@@ -16,6 +16,7 @@ import {
   buildSocialPreviewHtml,
   isLargeCardOnlyBot,
   isSocialPreviewBot,
+  resolveFallbackHostRedirectUrl,
   resolveRouteSeoMetadata,
   resolveSeoMetadata,
 } from '../src/seo/portfolioSeo.js'
@@ -395,5 +396,80 @@ describe('portfolio social preview & SEO metadata', () => {
     const xml = buildBingSiteAuthXml('ABC123DEF456')
     expect(xml).toContain('<user>ABC123DEF456</user>')
     expect(xml).toContain('<users>')
+  })
+
+  it('resolves safe 301 fallback-host redirects while protecting admin, APIs, assets, and verification files', () => {
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'https://sji.sjip.workers.dev/',
+        'https://samueljohnibro.is-a.dev'
+      )
+    ).toBe('https://samueljohnibro.is-a.dev/')
+
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'https://samueljohnibro.pages.dev/credentials/aws-ccp?ref=li',
+        'https://samueljohnibro.is-a.dev/'
+      )
+    ).toBe('https://samueljohnibro.is-a.dev/credentials/aws-ccp?ref=li')
+
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'https://sji.sjip.workers.dev/',
+        'https://samueljohnibro.pages.dev'
+      )
+    ).toBe('https://samueljohnibro.pages.dev/')
+
+    // Same origin or empty canonical or local hosts or non-fallback domains must NOT redirect
+    expect(resolveFallbackHostRedirectUrl('https://sji.sjip.workers.dev/', '')).toBe('')
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'https://samueljohnibro.is-a.dev/',
+        'https://samueljohnibro.is-a.dev'
+      )
+    ).toBe('')
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'http://127.0.0.1:8787/',
+        'https://samueljohnibro.is-a.dev'
+      )
+    ).toBe('')
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'http://localhost:8787/',
+        'https://samueljohnibro.is-a.dev'
+      )
+    ).toBe('')
+    expect(
+      resolveFallbackHostRedirectUrl(
+        'https://custom.samueljohnibro.dev/',
+        'https://samueljohnibro.is-a.dev'
+      )
+    ).toBe('')
+
+    // Admin, APIs, assets, media, orders, crawlers & verification endpoints must NEVER redirect
+    const protectedPaths = [
+      '/admin',
+      '/admin/login',
+      '/api/portfolio',
+      '/assets/index.js',
+      '/media/abc/img.png',
+      '/orders/tok-123',
+      '/robots.txt',
+      '/sitemap.xml',
+      '/llms.txt',
+      '/oembed.json',
+      '/google6aa11f3467599d2c.html',
+      '/BingSiteAuth.xml',
+      '/favicon.png',
+    ]
+    for (const p of protectedPaths) {
+      expect(
+        resolveFallbackHostRedirectUrl(
+          `https://sji.sjip.workers.dev${p}`,
+          'https://samueljohnibro.is-a.dev'
+        )
+      ).toBe('')
+    }
   })
 })

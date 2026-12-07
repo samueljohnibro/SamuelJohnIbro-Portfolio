@@ -40,6 +40,7 @@ import {
   isLargeCardOnlyBot,
   isSocialPreviewBot,
   resolveCanonicalOrigin,
+  resolveFallbackHostRedirectUrl,
   resolveRouteSeoMetadata,
   serializeJsonForHtml,
 } from '../src/seo/portfolioSeo.js'
@@ -5090,6 +5091,32 @@ export default {
         })
       }
 
+      const reqHostLower = url.hostname.toLowerCase()
+      if (
+        reqHostLower.endsWith('.workers.dev') ||
+        reqHostLower.endsWith('.pages.dev')
+      ) {
+        let configuredCanonical = String(
+          env?.CANONICAL_ORIGIN || env?.SITE_URL || ''
+        ).trim()
+        if (!configuredCanonical) {
+          const { data } = await readPortfolioFromDb(env).catch(() => ({
+            data: DEFAULT_PORTFOLIO,
+          }))
+          configuredCanonical = String(data?.site?.seo?.canonicalUrl || '').trim()
+        }
+        if (configuredCanonical) {
+          const redirectTarget = resolveFallbackHostRedirectUrl(
+            request.url,
+            configuredCanonical,
+            adminPath
+          )
+          if (redirectTarget) {
+            return Response.redirect(redirectTarget, 301)
+          }
+        }
+      }
+
       if (url.pathname === '/index.html' || url.pathname === '/home') {
         const { data } = await readPortfolioFromDb(env).catch(() => ({
           data: DEFAULT_PORTFOLIO,
@@ -5257,7 +5284,36 @@ export default {
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request)
       if (assetRes.status !== 404) {
-        return assetRes
+        const headers = new Headers(assetRes.headers)
+        if (!headers.has('X-Content-Type-Options')) {
+          headers.set('X-Content-Type-Options', 'nosniff')
+        }
+        if (!headers.has('Referrer-Policy')) {
+          headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+        }
+        if (
+          url.pathname.startsWith('/assets/') &&
+          /\.(js|css)$/i.test(url.pathname)
+        ) {
+          headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+        } else if (
+          (url.pathname.startsWith('/assets/') &&
+            /\.(webp|png|jpg|jpeg|svg|gif|mp4|woff2)$/i.test(url.pathname)) ||
+          /^\/(favicon|icon-192\.png|apple-touch-icon\.png)/i.test(url.pathname)
+        ) {
+          headers.set(
+            'Cache-Control',
+            'public, max-age=604800, stale-while-revalidate=86400'
+          )
+          headers.set('Access-Control-Allow-Origin', '*')
+          headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
+        } else if (url.pathname === '/site.webmanifest') {
+          headers.set('Cache-Control', 'public, max-age=86400')
+        }
+        return new Response(request.method === 'HEAD' ? null : assetRes.body, {
+          status: assetRes.status,
+          headers,
+        })
       }
     }
 

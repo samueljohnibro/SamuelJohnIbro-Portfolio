@@ -86,6 +86,93 @@ export function resolveCanonicalOrigin(portfolio, requestUrl = '', env = null) {
   return DEFAULT_CANONICAL_ORIGIN
 }
 
+const NON_REDIRECT_EXACT_PATHS = new Set([
+  '/robots.txt',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/oembed.json',
+  '/BingSiteAuth.xml',
+  '/site.webmanifest',
+  '/og-image.jpg',
+])
+
+const PUBLIC_SECTION_REDIRECT_SLUGS = new Set([
+  'about',
+  'experience',
+  'projects',
+  'skills',
+  'training',
+  'extras',
+  'reviews',
+  'contact',
+])
+
+/**
+ * Computes a 301 redirect target when a fallback *.workers.dev / *.pages.dev
+ * host is visited while a separate HTTPS canonical origin is configured.
+ * Leaves /admin, /api/*, assets, media, and verification endpoints untouched.
+ */
+export function resolveFallbackHostRedirectUrl(
+  requestUrl,
+  canonicalOrigin,
+  adminPath = '/admin'
+) {
+  let reqParsed
+  let canonicalParsed
+  try {
+    reqParsed = new URL(String(requestUrl || ''))
+    canonicalParsed = new URL(String(canonicalOrigin || '').trim())
+  } catch {
+    return ''
+  }
+
+  if (canonicalParsed.protocol !== 'https:') return ''
+  const canonicalHost = canonicalParsed.hostname.toLowerCase()
+  const reqHost = reqParsed.hostname.toLowerCase()
+  if (LOCAL_HOSTNAMES.has(canonicalHost) || LOCAL_HOSTNAMES.has(reqHost)) {
+    return ''
+  }
+  if (reqParsed.origin === canonicalParsed.origin) return ''
+  if (!reqHost.endsWith('.workers.dev') && !reqHost.endsWith('.pages.dev')) {
+    return ''
+  }
+
+  const pathname = reqParsed.pathname.replace(/\/+$/, '') || '/'
+  const cleanAdmin = String(adminPath || '/admin').trim().replace(/^\/+|\/+$/g, '')
+  const normalizedAdminPath = cleanAdmin ? `/${cleanAdmin}` : '/admin'
+
+  if (
+    pathname === normalizedAdminPath ||
+    pathname.startsWith(`${normalizedAdminPath}/`) ||
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/media/') ||
+    pathname.startsWith('/assets/') ||
+    pathname.startsWith('/orders/') ||
+    NON_REDIRECT_EXACT_PATHS.has(pathname) ||
+    /^\/google[a-f0-9]+\.html$/i.test(pathname) ||
+    /^\/[a-zA-Z0-9-]{8,128}\.txt$/.test(pathname) ||
+    /^\/(favicon|icon-|apple-touch-icon)/i.test(pathname)
+  ) {
+    return ''
+  }
+
+  const slugLower = pathname.slice(1).toLowerCase()
+  const isPublicPortfolioRoute =
+    pathname === '/' ||
+    pathname === '/index.html' ||
+    pathname === '/home' ||
+    pathname === '/services' ||
+    pathname.startsWith('/services/') ||
+    pathname === '/credentials' ||
+    pathname.startsWith('/credentials/') ||
+    PUBLIC_SECTION_REDIRECT_SLUGS.has(slugLower)
+
+  if (!isPublicPortfolioRoute) return ''
+
+  return `${canonicalParsed.origin}${reqParsed.pathname}${reqParsed.search}`
+}
+
 export function toAbsoluteUrl(rawUrl, origin = DEFAULT_CANONICAL_ORIGIN) {
   if (typeof rawUrl !== 'string') return ''
   const trimmed = rawUrl.trim()
