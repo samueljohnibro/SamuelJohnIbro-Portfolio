@@ -126,12 +126,56 @@ const DEFAULT_OWNER_NAME_PATTERNS = [
   'samuel',
 ]
 
+const MICRO_COURSE_PLATFORMS = /\b(programming\s+hub|sololearn|alison|mimo|grasshopper)\b/i
+
 const KNOWN_ISSUERS = [
   { pattern: /\bprogramming[\s_-]*hub\b/i, name: 'Programming Hub' },
   { pattern: /\b(amazon\s+web\s+services|aws)\b/i, name: 'Amazon Web Services (AWS)' },
   { pattern: /\bisc2\b|\(isc\)\s*2|\(isc\)²/i, name: 'ISC2' },
   { pattern: /\bamerican\s+university\s+of\s+nigeria\b|\baun\b/i, name: 'American University of Nigeria' },
   { pattern: /\bmanagement\s+edge\b/i, name: 'Management Edge LTD' },
+  { pattern: /\bgoogle\s+cloud\b|\bgcp\b/i, name: 'Google Cloud' },
+  { pattern: /\bdeeplearning\.ai\b/i, name: 'DeepLearning.AI' },
+  { pattern: /\bcomptia\b/i, name: 'CompTIA' },
+  { pattern: /\bhashicorp\b/i, name: 'HashiCorp' },
+  { pattern: /\blinux\s+foundation\b/i, name: 'Linux Foundation' },
+  { pattern: /\bcncf\b|\bcloud\s+native\s+computing\s+foundation\b/i, name: 'Cloud Native Computing Foundation (CNCF)' },
+  { pattern: /\boffensive\s+security\b|\boffsec\b/i, name: 'OffSec' },
+  { pattern: /\bisaca\b/i, name: 'ISACA' },
+  { pattern: /\bred\s*hat\b/i, name: 'Red Hat' },
+  { pattern: /\bistqb\b/i, name: 'ISTQB' },
+  { pattern: /\bproject\s+management\s+institute\b|\bpmi\b/i, name: 'Project Management Institute (PMI)' },
+  { pattern: /\bscrum\.org\b/i, name: 'Scrum.org' },
+  { pattern: /\bec-?council\b/i, name: 'EC-Council' },
+  { pattern: /\bgiac\b/i, name: 'GIAC' },
+  { pattern: /\bsans\b/i, name: 'SANS Institute' },
+  { pattern: /\bsnowflake\b/i, name: 'Snowflake' },
+  { pattern: /\bdatabricks\b/i, name: 'Databricks' },
+  { pattern: /\bsalesforce\b/i, name: 'Salesforce' },
+  { pattern: /\bmongodb(?:\s+university)?\b/i, name: 'MongoDB University' },
+  { pattern: /\bcloudflare\b/i, name: 'Cloudflare' },
+  { pattern: /\bnvidia\b/i, name: 'NVIDIA' },
+  { pattern: /\bopenai\b/i, name: 'OpenAI' },
+  { pattern: /\banthropic\b/i, name: 'Anthropic' },
+  { pattern: /\bgithub\b/i, name: 'GitHub' },
+  { pattern: /\bstripe\b/i, name: 'Stripe' },
+  { pattern: /\bvercel\b/i, name: 'Vercel' },
+  { pattern: /\batlassian\b/i, name: 'Atlassian' },
+  { pattern: /\bjetbrains\b/i, name: 'JetBrains' },
+  { pattern: /\bapple\b/i, name: 'Apple' },
+  { pattern: /\bieee\b/i, name: 'IEEE' },
+  { pattern: /\bacm\b/i, name: 'ACM' },
+  { pattern: /\bedx\b/i, name: 'edX' },
+  { pattern: /\budacity\b/i, name: 'Udacity' },
+  { pattern: /\bandela\b/i, name: 'Andela' },
+  { pattern: /\bpluralsight\b/i, name: 'Pluralsight' },
+  { pattern: /\bcodecademy\b/i, name: 'Codecademy' },
+  { pattern: /\bfrontend\s+masters\b/i, name: 'Frontend Masters' },
+  { pattern: /\bharvard\b/i, name: 'Harvard University' },
+  { pattern: /\b(?:mit|massachusetts\s+institute\s+of\s+technology)\b/i, name: 'Massachusetts Institute of Technology (MIT)' },
+  { pattern: /\bstanford\b/i, name: 'Stanford University' },
+  { pattern: /\boxford\b/i, name: 'University of Oxford' },
+  { pattern: /\bcambridge\b/i, name: 'University of Cambridge' },
   { pattern: /\bfreecodecamp\b/i, name: 'freeCodeCamp' },
   { pattern: /\bcoursera\b/i, name: 'Coursera' },
   { pattern: /\budemy\b/i, name: 'Udemy' },
@@ -148,7 +192,6 @@ const KNOWN_ISSUERS = [
   { pattern: /\bmeta\b/i, name: 'Meta' },
   { pattern: /\balx\b/i, name: 'ALX' },
   { pattern: /\balison\b/i, name: 'Alison' },
-  { pattern: /\bdeeplearning\.ai\b/i, name: 'DeepLearning.AI' },
 ]
 
 const TECH_ACRONYM_MAP = {
@@ -715,14 +758,53 @@ export function inferSmartCredentialMetadata({
     cleanTitle = issuingOrganization ? `${issuingOrganization} Certificate` : 'Verified Technical Certificate'
   }
 
-  // 4. Determine credential type
+  // 4. Determine credential type (generalized for existing & future credentials)
+  const typeSource = `${cleanTitle} ${readableText.slice(0, 600)}`
+  const isMicroCourseApp = MICRO_COURSE_PLATFORMS.test(issuingOrganization)
+  const isExplicitCoursePhrase = /\bcertification\s+course\b|\bcourse\s+completion\b/i.test(typeSource)
+  const hasProctoredVendorCert =
+    /\b(aws\s+certified|microsoft\s+certified|google\s+cloud\s+certified|professional\s+cloud\s+|associate\s+cloud\s+engineer|certified\s+kubernetes|cka|ckad|cks|cissp|ccsp|sscp|cism|cisa|oscp|ceh|ccna|ccnp|ccie|rhcsa|rhce|istqb|pmp|psm|csm|comptia\b|hashicorp\s+certified|terraform\s+associate|isc2\s+certified\s+in\s+cybersecurity|oracle\s+certified|salesforce\s+certified|snowpro|databricks\s+certified)\b/i.test(
+      typeSource
+    ) ||
+    /\bazure\s+(?:solutions|administrator|developer|ai|data|security|fundamentals)\b/i.test(
+      cleanTitle
+    ) ||
+    (!isMicroCourseApp &&
+      !isExplicitCoursePhrase &&
+      /\bcertified\s+(?:specialist|architect|engineer|practitioner|administrator|developer|analyst|tester)\b/i.test(
+        cleanTitle
+      ))
+
   let credentialType = 'course_completion'
-  if (/certified\s+cloud\s+practitioner/i.test(cleanTitle)) {
-    credentialType = 'professional_certification'
-  } else if (/\bb\.?sc\.?\b|\bdegree\b/i.test(cleanTitle)) {
+  if (
+    /\b(ph\.?d|doctorate|doctoral|m\.?sc|m\.?eng|m\.?tech|mba|master(?:'s|\s+of)|b\.?sc|b\.?eng|b\.?tech|b\.?a\b|bachelor(?:'s|\s+of)|postgraduate\s+diploma|\bpgd\b|associate\s+degree|higher\s+national\s+diploma|\bhnd\b|\bdegree\b)\b/i.test(
+      cleanTitle
+    )
+  ) {
     credentialType = 'degree'
-  } else if (/\bpre-assessment\b|\btraining\b/i.test(cleanTitle) || issuingOrganization === 'ISC2') {
+  } else if (hasProctoredVendorCert) {
+    credentialType = 'professional_certification'
+  } else if (
+    /\b(pre-assessment|bootcamp|workshop|industrial\s+training|corporate\s+training|readiness\s+training|internship\s+certificate|training\s+certificate)\b/i.test(
+      typeSource
+    ) ||
+    (issuingOrganization === 'ISC2' && !/\b(candidate|member|certified)\b/i.test(cleanTitle)) ||
+    /management\s+edge|andela/i.test(issuingOrganization)
+  ) {
     credentialType = 'training_certificate'
+  } else if (
+    /\b(certificate\s+of\s+(?:excellence|achievement|merit|distinction)|dean'?s\s+list|honor\s+roll|hackathon|first\s+place|1st\s+place|award|finalist|fellowship)\b/i.test(
+      cleanTitle
+    )
+  ) {
+    credentialType = 'achievement'
+  } else if (
+    /\b(candidate|professional\s+member|associate\s+member|\bfellow\b|community\s+builder|developer\s+expert|campus\s+expert|microsoft\s+mvp)\b/i.test(
+      cleanTitle
+    ) ||
+    (/^(?:isc2|ieee|acm)$/i.test(issuingOrganization) && /\b(member|candidate)\b/i.test(cleanTitle))
+  ) {
+    credentialType = 'membership'
   }
 
   // 5. Grounded dates, credential IDs, and verification URLs from readable text only
@@ -780,12 +862,12 @@ export function inferSmartCredentialMetadata({
 const DOMAIN_VALUE_RULES = [
   {
     pattern:
-      /\b(cloud\s+architect|solutions\s+architect|devops|kubernetes|docker|terraform|ci\/cd|aws)\b/i,
+      /\b(cloud\s+architect|solutions\s+architect|distributed\s+systems|platform\s+engineering|site\s+reliability|\bsre\b|devops|devsecops|kubernetes|docker|terraform|ci\/cd|aws|google\s+cloud|\bgcp\b|azure|cloudflare|edge\s+computing)\b/i,
     bonus: 116,
   },
   {
     pattern:
-      /\b(machine\s+learning|deep\s+learning|large\s+language\s+model|llm|generative\s+ai)\b/i,
+      /\b(machine\s+learning|deep\s+learning|mlops|large\s+language\s+model|llm|generative\s+ai|computer\s+vision|natural\s+language\s+processing|\bnlp\b)\b/i,
     bonus: 112,
   },
   {
@@ -794,11 +876,11 @@ const DOMAIN_VALUE_RULES = [
   },
   {
     pattern:
-      /\b(cybersecurity|cyber\s+security|ethical\s+hacking|penetration\s+testing|network\s+security|infosec|isc2)\b/i,
+      /\b(cybersecurity|cyber\s+security|ethical\s+hacking|penetration\s+testing|application\s+security|appsec|cloud\s+security|network\s+security|cryptography|zero\s+trust|infosec|cissp|oscp|security\+|isc2)\b/i,
     bonus: 106,
   },
   {
-    pattern: /\b(data\s+science|data\s+engineering)\b/i,
+    pattern: /\b(data\s+science|data\s+engineering|apache\s+spark|kafka|airflow)\b/i,
     bonus: 98,
   },
   {
@@ -807,22 +889,26 @@ const DOMAIN_VALUE_RULES = [
   },
   {
     pattern:
-      /\b(firebase|supabase|sql|postgresql|nosql|graphql|rest\s+api|microservices)\b/i,
+      /\b(firebase|supabase|sql|postgresql|mysql|mongodb|nosql|graphql|rest\s+api|microservices)\b/i,
     bonus: 92,
   },
   {
     pattern:
-      /\b(software\s+engineering|quality\s+engineering|\bqa\b|software\s+testing|system\s+design|data\s+structures|algorithms)\b/i,
+      /\b(software\s+engineering|quality\s+engineering|\bqa\b|istqb|software\s+testing|playwright|cypress|selenium|system\s+design|data\s+structures|algorithms)\b/i,
     bonus: 88,
   },
   {
     pattern:
-      /\b(typescript|react|next\.js|node\.js|flutter|kotlin|android|ios|swift|angular|vue)\b/i,
+      /\b(typescript|react|next\.js|node\.js|hono|fastapi|django|spring\s+boot|flutter|kotlin|android|ios|swift|angular|vue)\b/i,
     bonus: 82,
   },
   {
+    pattern: /\b(blockchain|web3|solidity|smart\s+contracts)\b/i,
+    bonus: 78,
+  },
+  {
     pattern:
-      /(?:^|\W)(?:c\+\+|c#)(?=\W|$)|\b(?:rust|golang|python)\b|\bjava\b(?!\s*script)/i,
+      /(?:^|\W)(?:c\+\+|c#)(?=\W|$)|\b(?:rust|golang|\bgo\b|scala|python)\b|\bjava\b(?!\s*script)/i,
     bonus: 74,
   },
   {
@@ -830,7 +916,11 @@ const DOMAIN_VALUE_RULES = [
     bonus: 72,
   },
   {
-    pattern: /\b(ui\s*\/\s*ux|product\s+design|user\s+experience)\b/i,
+    pattern: /\b(linux|git|github|agile|scrum|pmp|product\s+management)\b/i,
+    bonus: 64,
+  },
+  {
+    pattern: /\b(ui\s*\/\s*ux|product\s+design|user\s+experience|figma)\b/i,
     bonus: 58,
   },
   {
@@ -855,6 +945,10 @@ const DOMAIN_VALUE_RULES = [
     bonus: 32,
   },
   {
+    pattern: /\b(microsoft\s+office|excel|powerpoint|word\s+processing)\b/i,
+    bonus: 22,
+  },
+  {
     pattern: /\bdigital\s+marketing\b/i,
     bonus: 14,
   },
@@ -871,19 +965,19 @@ function inferEffectiveCredentialType(cred = {}) {
   }
 
   const labelAndTitle = `${cred?.label || ''} ${cred?.publicTitle || cred?.officialTitle || cred?.title || ''}`.toLowerCase()
-  if (/\b(degree|b\.?sc|m\.?sc|b\.?eng|m\.?eng|ph\.?d|bachelor|master|doctorate)\b/.test(labelAndTitle)) {
+  if (/\b(degree|b\.?sc|m\.?sc|b\.?eng|m\.?eng|ph\.?d|mba|bachelor|master|doctorate|diploma|hnd)\b/.test(labelAndTitle)) {
     return 'degree'
   }
-  if (/\b(certification|certified|AWS\s+Certified|CISSP|CCNA|CompTIA)\b/i.test(labelAndTitle)) {
+  if (/\b(certification|certified|cissp|ccsp|cka|ckad|oscp|ccna|comptia|istqb|pmp)\b/i.test(labelAndTitle)) {
     return 'professional_certification'
   }
-  if (/\b(membership|candidate|member|fellow)\b/.test(labelAndTitle)) {
+  if (/\b(membership|candidate|member|fellow|builder|mvp)\b/.test(labelAndTitle)) {
     return 'membership'
   }
-  if (/\b(training|pre-assessment|bootcamp)\b/.test(labelAndTitle)) {
+  if (/\b(training|pre-assessment|bootcamp|workshop)\b/.test(labelAndTitle)) {
     return 'training_certificate'
   }
-  if (/\b(achievement|excellence|award|honors?)\b/.test(labelAndTitle)) {
+  if (/\b(achievement|excellence|award|honors?|dean'?s\s+list|hackathon)\b/.test(labelAndTitle)) {
     return 'achievement'
   }
   if (/\b(course|completion)\b/.test(labelAndTitle)) {
@@ -897,20 +991,33 @@ function getIssuerPrestigeBonus(issuer = '') {
   if (!s) return 0
 
   if (
-    /\b(university|polytechnic|college|institute\s+of\s+technology|aun)\b/.test(s) ||
-    /\b(amazon\s+web\s+services|aws|isc2|google\s+cloud|microsoft|comptia|cisco|hashicorp|linux\s+foundation|cncf|oracle|isaca)\b/.test(s)
+    /\b(university|polytechnic|college|institute\s+of\s+technology|harvard|mit|stanford|oxford|cambridge|aun)\b/.test(
+      s
+    )
   ) {
-    return 45
+    return 48
   }
 
   if (
-    /\b(meta|ibm|nvidia|openai|anthropic|deeplearning\.ai|cloudflare|github|stripe|databricks|snowflake)\b/.test(s)
+    /\b(amazon\s+web\s+services|aws|isc2|google\s+cloud|microsoft|comptia|cisco|hashicorp|linux\s+foundation|cncf|cloud\s+native\s+computing\s+foundation|offsec|offensive\s+security|isaca|oracle|red\s*hat|istqb|project\s+management\s+institute|pmi|scrum\.org|ec-council|giac|sans|snowflake|databricks|salesforce|mongodb|cloudflare)\b/.test(
+      s
+    )
+  ) {
+    return 46
+  }
+
+  if (
+    /\b(google|meta|ibm|nvidia|openai|anthropic|deeplearning\.ai|github|stripe|vercel|netlify|atlassian|jetbrains|apple|unity|ieee|acm)\b/.test(
+      s
+    )
   ) {
     return 38
   }
 
   if (
-    /\b(coursera|edx|udacity|alx|freecodecamp|management\s+edge|pluralsight|datacamp)\b/.test(s)
+    /\b(coursera|edx|udacity|alx|andela|freecodecamp|management\s+edge|pluralsight|datacamp|codecademy|frontend\s+masters|o'reilly|fast\.ai)\b/.test(
+      s
+    )
   ) {
     return 24
   }
@@ -919,7 +1026,19 @@ function getIssuerPrestigeBonus(issuer = '') {
     return 14
   }
 
-  return 0
+  if (MICRO_COURSE_PLATFORMS.test(s)) {
+    return 0
+  }
+
+  if (
+    /\b(academy|institute|foundation|association|council|board|society|labs?|systems|technologies|ltd|inc)\b/.test(
+      s
+    )
+  ) {
+    return 18
+  }
+
+  return 6
 }
 
 function getTechnicalDomainBonus(titleText = '', fallbackText = '') {
@@ -939,8 +1058,9 @@ function getTechnicalDomainBonus(titleText = '', fallbackText = '') {
 }
 
 /**
- * Compute deterministic career/engineering value score so credentials always
- * sort strictly from most valuable to least valuable.
+ * Compute deterministic + hybrid AI career/engineering value score so all
+ * current and future credentials always sort strictly from most valuable
+ * to least valuable.
  */
 export function computeCredentialValueScore(cred = {}) {
   const title = String(
@@ -962,11 +1082,11 @@ export function computeCredentialValueScore(cred = {}) {
     score = 1000
     if (/\b(ph\.?d|doctorate|doctoral)\b/i.test(title)) {
       score += 180
-    } else if (/\b(m\.?sc|m\.?eng|mba|master'?s|masters)\b/i.test(title)) {
+    } else if (/\b(m\.?sc|m\.?eng|m\.?tech|mba|master'?s|masters)\b/i.test(title)) {
       score += 120
     } else if (/\b(b\.?sc|b\.?eng|b\.?tech|b\.?a|bachelor'?s|bachelors)\b/i.test(title)) {
       score += 60
-    } else if (/\b(diploma|associate)\b/i.test(title)) {
+    } else if (/\b(postgraduate|pgd|hnd|diploma|associate)\b/i.test(title)) {
       score += 20
     } else {
       score += 40
@@ -974,15 +1094,18 @@ export function computeCredentialValueScore(cred = {}) {
   } else if (effectiveType === 'professional_certification') {
     score = 840
     if (
-      /\b(architect|professional|specialty|expert|cissp|cka|ckad|oscp)\b/i.test(
+      /\b(professional|specialty|expert|cissp|ccsp|cka|ckad|cks|oscp|ccie)\b/i.test(
         title
-      )
+      ) ||
+      (/\barchitect\b/i.test(title) && !/\bassociate\b/i.test(title))
     ) {
       score += 110
     } else if (
-      /\b(associate|developer|sysops|security\+|ccna|\bcc\b)\b/i.test(title)
+      /\b(associate|developer|sysops|administrator|security\+|ccna|ccnp|rhcsa|istqb|pmp|\bcc\b)\b/i.test(
+        title
+      )
     ) {
-      score += 70
+      score += 75
     } else if (/\b(practitioner|foundational|fundamentals)\b/i.test(title)) {
       score += 40
     } else {
@@ -1030,7 +1153,41 @@ export function computeCredentialValueScore(cred = {}) {
     score += 4
   }
 
+  // Bounded hybrid AI intra-tier signal (refines ranking inside a tier without letting courses outrank degrees/certs)
+  const rawAiScore =
+    cred?.aiValueScore ?? cred?.aiProfiles?.B?.data?.credentialValueScore
+  const numericAi = Number(rawAiScore)
+  if (Number.isFinite(numericAi) && numericAi >= 1 && numericAi <= 100) {
+    const clamped = Math.max(1, Math.min(100, numericAi))
+    score += Math.round(((clamped - 50) / 50) * 35)
+  }
+
   return score
+}
+
+export function getCredentialValueTierMeta(cred = {}) {
+  const score = computeCredentialValueScore(cred)
+  const effectiveType = inferEffectiveCredentialType(cred)
+
+  if (effectiveType === 'degree') {
+    return { score, tierKey: 'degree', tierLabel: 'Academic Degree' }
+  }
+  if (effectiveType === 'professional_certification') {
+    return { score, tierKey: 'certification', tierLabel: 'Proctored Certification' }
+  }
+  if (effectiveType === 'membership' || effectiveType === 'achievement') {
+    return { score, tierKey: effectiveType, tierLabel: 'Membership & Honors' }
+  }
+  if (effectiveType === 'training_certificate') {
+    return { score, tierKey: 'training', tierLabel: 'Official Training' }
+  }
+  if (score >= 475) {
+    return { score, tierKey: 'specialized', tierLabel: 'Specialized Engineering' }
+  }
+  if (score >= 435) {
+    return { score, tierKey: 'core', tierLabel: 'Core Engineering' }
+  }
+  return { score, tierKey: 'foundations', tierLabel: 'Foundations & Auxiliary' }
 }
 
 export function compareCredentialsByValue(a = {}, b = {}) {

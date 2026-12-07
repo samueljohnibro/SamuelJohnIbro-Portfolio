@@ -1381,7 +1381,9 @@ Return JSON with this exact top-level structure:
     "technologies": ["tools, languages, cloud platforms evidenced"],
     "professionalRelevance": "1-2 calm, grounded sentences explaining practical engineering relevance for software, cloud, security, or AI roles",
     "suggestedCategory": "e.g. Cloud & Infrastructure | Software Engineering | Data & AI | Cybersecurity | Mobile Development | Programming Languages | Web Development",
-    "suggestedTags": ["short tags"]
+    "suggestedTags": ["short tags"],
+    "credentialValueScore": "integer 1-100 industry career weight (92-100 accredited degrees, 78-91 proctored industry certs, 66-77 memberships/honors/official vendor training, 42-65 specialized engineering courses, 15-41 intro basics & non-engineering)",
+    "credentialValueReason": "brief 1-line factual rationale for this credential's industry weight"
   },
   "profileC": {
     "seoTitle": "search-friendly title under 65 chars",
@@ -1502,6 +1504,13 @@ export function validateAndSanitizeAiProfilesPayload(
     description = summary
   }
 
+  const rawAiScore = Number(rawB.credentialValueScore)
+  const credentialValueScore =
+    Number.isFinite(rawAiScore) && rawAiScore >= 1 && rawAiScore <= 100
+      ? Math.round(Math.max(1, Math.min(100, rawAiScore)))
+      : null
+  const credentialValueReason = cleanSingleLine(rawB.credentialValueReason, 180)
+
   const profileB = {
     publicTitle,
     description,
@@ -1512,6 +1521,8 @@ export function validateAndSanitizeAiProfilesPayload(
     professionalRelevance: cleanMultiline(rawB.professionalRelevance, 800),
     suggestedCategory,
     suggestedTags: cleanStringList(rawB.suggestedTags, 15, 60),
+    credentialValueScore,
+    credentialValueReason,
   }
 
   const profileC = {

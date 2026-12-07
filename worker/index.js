@@ -52,6 +52,7 @@ import {
   readPublicCredentialBySlug,
   readPublicCredentials,
   seedLegacyCredentialsIfEmpty,
+  syncCredentialSmartOrderIfNeeded,
   syncLegacyCredentialAttachments,
   syncPublishedCredentialDocumentsPublic,
   upgradeBoilerplateCredentialDescriptions,
@@ -157,7 +158,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-cred-value-order-v10'
+const PUBLIC_CACHE_VERSION = '2026-12-07-smart-cred-order-v11'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -586,6 +587,7 @@ async function ensureDatabaseReady(db) {
     await syncLegacyCredentialAttachments(db)
     await syncPublishedCredentialDocumentsPublic(db)
     await upgradeBoilerplateCredentialDescriptions(db)
+    await syncCredentialSmartOrderIfNeeded(db)
     await ensureServicesSchema(db)
     await ensurePaymentsSchema(db)
     await ensureResourcesSchema(db)

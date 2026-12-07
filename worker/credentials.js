@@ -12,6 +12,7 @@ import {
   VALID_DOCUMENT_VISIBILITIES,
   VALID_VERIFICATION_STATUSES,
   buildFlagshipCredentialDescription,
+  getCredentialValueTierMeta,
   inferSmartCredentialMetadata,
   isBoilerplateCredentialDescription,
   isReadableExtractedText,
@@ -689,7 +690,12 @@ export async function upgradeBoilerplateCredentialDescriptions(db) {
   return changed > 0
 }
 
-function serializeCredential(row, doc = null, aiProfiles = [], { admin = false } = {}) {
+function serializeCredential(
+  row,
+  doc = null,
+  aiProfiles = [],
+  { admin = false, aiValueScore = null } = {}
+) {
   const typeMeta = CREDENTIAL_TYPE_MAP[row.credential_type] || CREDENTIAL_TYPE_MAP.other
   const docVisibility = VALID_DOCUMENT_VISIBILITIES.has(row.document_visibility)
     ? row.document_visibility
@@ -699,6 +705,29 @@ function serializeCredential(row, doc = null, aiProfiles = [], { admin = false }
     doc?.media_id && docVisibility !== 'private'
       ? `/media/${doc.media_id}/${encodeURIComponent(doc.original_filename)}`
       : ''
+
+  let resolvedAiValueScore = null
+  if (
+    aiValueScore !== null &&
+    aiValueScore !== undefined &&
+    Number.isFinite(Number(aiValueScore)) &&
+    Number(aiValueScore) >= 1 &&
+    Number(aiValueScore) <= 100
+  ) {
+    resolvedAiValueScore = Math.round(Number(aiValueScore))
+  } else if (Array.isArray(aiProfiles) && aiProfiles.length > 0) {
+    const profB = aiProfiles.find((p) => p?.profile_key === 'B')
+    const rawScore = profB ? parseJsonObjectSafe(profB.profile_json)?.credentialValueScore : null
+    if (
+      rawScore !== null &&
+      rawScore !== undefined &&
+      Number.isFinite(Number(rawScore)) &&
+      Number(rawScore) >= 1 &&
+      Number(rawScore) <= 100
+    ) {
+      resolvedAiValueScore = Math.round(Number(rawScore))
+    }
+  }
 
   const base = {
     id: row.id,
@@ -763,12 +792,17 @@ function serializeCredential(row, doc = null, aiProfiles = [], { admin = false }
           : null,
     featured: Boolean(row.is_featured),
     displayOrder: Number(row.display_order || 0),
+    aiValueScore: resolvedAiValueScore,
     seoTitle: row.seo_title || '',
     seoDescription: row.seo_description || '',
     socialDescription: row.social_description || '',
     publishedAt: row.published_at || '',
     updatedAt: row.updated_at || '',
   }
+
+  const tierMeta = getCredentialValueTierMeta(base)
+  base.valueScore = tierMeta.score
+  base.valueTierLabel = tierMeta.tierLabel
 
   if (!admin) {
     return base
@@ -821,27 +855,118 @@ function serializeCredential(row, doc = null, aiProfiles = [], { admin = false }
   }
 }
 
+async function readProfileBAiValueScoreMap(db) {
+  const scoreMap = new Map()
+  if (!db) return scoreMap
+  const { results } = await db
+    .prepare("SELECT credential_id, profile_json FROM credential_ai_profiles WHERE profile_key = 'B'")
+    .all()
+    .catch(() => ({ results: [] }))
+
+  for (const row of results || []) {
+    const rawScore = parseJsonObjectSafe(row?.profile_json)?.credentialValueScore
+    if (
+      rawScore !== null &&
+      rawScore !== undefined &&
+      Number.isFinite(Number(rawScore)) &&
+      Number(rawScore) >= 1 &&
+      Number(rawScore) <= 100
+    ) {
+      scoreMap.set(row.credential_id, Math.round(Number(rawScore)))
+    }
+  }
+  return scoreMap
+}
+
+/**
+ * Automatically recomputes and persists sequential value-ranked `display_order`
+ * (`0, 1, 2, ...`) in D1 for all active credentials (including future drafts and
+ * newly published records) so the database order matches value order at all times.
+ */
+export async function recomputeCredentialSmartOrder(db) {
+  if (!db) return { updatedCount: 0, totalActive: 0, orderedIds: [] }
+  await ensureCredentialsSchema(db)
+
+  const [{ results: rows }, aiScoreMap] = await Promise.all([
+    db.prepare('SELECT * FROM credentials').all().catch(() => ({ results: [] })),
+    readProfileBAiValueScoreMap(db),
+  ])
+
+  const serialized = (rows || []).map((row) =>
+    serializeCredential(row, null, [], {
+      admin: true,
+      aiValueScore: aiScoreMap.get(row.id) ?? null,
+    })
+  )
+  const activeSorted = sortCredentialsByValue(serialized.filter((c) => !c.deletedAt))
+  const deletedSorted = sortCredentialsByValue(serialized.filter((c) => c.deletedAt))
+  const combined = [...activeSorted, ...deletedSorted]
+
+  let updatedCount = 0
+  for (let i = 0; i < combined.length; i += 1) {
+    const item = combined[i]
+    if (Number(item.displayOrder) !== i) {
+      await db
+        .prepare('UPDATE credentials SET display_order = ? WHERE id = ?')
+        .bind(i, item.id)
+        .run()
+      updatedCount += 1
+    }
+  }
+
+  return {
+    updatedCount,
+    totalActive: activeSorted.length,
+    orderedIds: activeSorted.map((c) => c.id),
+  }
+}
+
+export async function syncCredentialSmartOrderIfNeeded(db) {
+  if (!db) return false
+  const flag = await db
+    .prepare("SELECT value FROM internal_config WHERE key = 'credentials_smart_order_sync_v1'")
+    .first()
+    .catch(() => null)
+  if (flag?.value === '1') return false
+
+  const res = await recomputeCredentialSmartOrder(db)
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('credentials_smart_order_sync_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(new Date().toISOString())
+    .run()
+
+  return res.updatedCount > 0
+}
+
 export async function readPublicCredentials(db, filters = {}) {
   if (!db) return { credentials: [], categories: [], types: [] }
   await ensureCredentialsSchema(db)
 
-  const [{ results: credRows }, { results: docRows }] = await Promise.all([
+  const [{ results: credRows }, { results: docRows }, aiScoreMap] = await Promise.all([
     db
       .prepare(
         `SELECT * FROM credentials
          WHERE publication_status = 'published'
            AND is_visible = 1
            AND deleted_at = ''
-         ORDER BY is_featured DESC, display_order ASC, published_at DESC, created_at DESC`
+         ORDER BY display_order ASC, is_featured DESC, published_at DESC, created_at DESC`
       )
       .all(),
     db.prepare('SELECT id, media_id, original_filename FROM credential_documents').all(),
+    readProfileBAiValueScoreMap(db),
   ])
 
   const docMap = new Map((docRows || []).map((d) => [d.id, d]))
   let list = sortCredentialsByValue(
     (credRows || []).map((row) =>
-      serializeCredential(row, docMap.get(row.document_id) || null, [], { admin: false })
+      serializeCredential(row, docMap.get(row.document_id) || null, [], {
+        admin: false,
+        aiValueScore: aiScoreMap.get(row.id) ?? null,
+      })
     )
   )
 
@@ -1395,6 +1520,8 @@ export async function handleAdminCredentialRoutes(
       updatedCount += 1
     }
 
+    await recomputeCredentialSmartOrder(env.DB)
+
     await recordAuditLog(env.DB, {
       session,
       request,
@@ -1671,6 +1798,10 @@ export async function handleAdminCredentialRoutes(
       )
       .run()
 
+    if (acceptedCount > 0) {
+      await recomputeCredentialSmartOrder(env.DB)
+    }
+
     await recordAuditLog(env.DB, {
       session,
       request,
@@ -1754,6 +1885,10 @@ export async function handleAdminCredentialRoutes(
       previewImageUrl,
       batchId: cleanSingleLine(body?.batchId, 64),
     })
+
+    if (res.status === 'imported') {
+      await recomputeCredentialSmartOrder(env.DB)
+    }
 
     await recordAuditLog(env.DB, {
       session,
@@ -1886,6 +2021,7 @@ export async function handleAdminCredentialRoutes(
       }
     }
 
+    await recomputeCredentialSmartOrder(env.DB)
     const created = await readSingleAdminCredential(env.DB, id)
     await recordCredentialRevision(env.DB, id, created, 'Created credential', session?.sub)
     await recordAuditLog(env.DB, {
@@ -2044,6 +2180,8 @@ export async function handleAdminCredentialRoutes(
         .run()
     }
 
+    await recomputeCredentialSmartOrder(env.DB)
+
     await recordAuditLog(env.DB, {
       session,
       request,
@@ -2120,6 +2258,7 @@ export async function handleAdminCredentialRoutes(
         .run()
     }
 
+    await recomputeCredentialSmartOrder(env.DB)
     const updated = await readSingleAdminCredential(env.DB, credId)
     await recordCredentialRevision(
       env.DB,
@@ -2233,6 +2372,7 @@ export async function handleAdminCredentialRoutes(
       )
       .run()
 
+    await recomputeCredentialSmartOrder(env.DB)
     const updated = await readSingleAdminCredential(env.DB, credId)
     await recordCredentialRevision(
       env.DB,
@@ -2384,6 +2524,7 @@ export async function handleAdminCredentialRoutes(
         .run()
     }
 
+    await recomputeCredentialSmartOrder(env.DB)
     const updated = await readSingleAdminCredential(env.DB, credId)
     await recordCredentialRevision(
       env.DB,
@@ -2415,6 +2556,7 @@ export async function handleAdminCredentialRoutes(
     )
       .bind(now, now, credId)
       .run()
+    await recomputeCredentialSmartOrder(env.DB)
     await recordAuditLog(env.DB, {
       session,
       request,

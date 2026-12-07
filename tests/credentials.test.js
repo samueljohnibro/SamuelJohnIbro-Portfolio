@@ -1512,4 +1512,244 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
       titles.indexOf('Social Media Marketing')
     )
   })
+
+  it('automatically classifies, persists D1 display_order, and smart-ranks unseen future credentials', async () => {
+    // 1. Generalized smart type inference for future credentials & micro-course guard
+    const ckaMeta = inferSmartCredentialMetadata({
+      filename: 'CKA_Certified_Kubernetes_Administrator_(CNCF).pdf',
+      extractedText: 'Cloud Native Computing Foundation Certified Kubernetes Administrator',
+    })
+    expect(ckaMeta.credentialType).toBe('professional_certification')
+
+    const secPlusMeta = inferSmartCredentialMetadata({
+      filename: 'CompTIA_Security+_ce_Certificate.pdf',
+      extractedText: 'CompTIA Security+ Certification',
+    })
+    expect(secPlusMeta.credentialType).toBe('professional_certification')
+
+    const mscMeta = inferSmartCredentialMetadata({
+      filename: 'M.Sc._Computer_Science_University_of_Oxford.pdf',
+      extractedText: 'University of Oxford Master of Science in Computer Science',
+    })
+    expect(mscMeta.credentialType).toBe('degree')
+
+    const deansMeta = inferSmartCredentialMetadata({
+      filename: 'Deans_List_Certificate_of_Excellence_AUN.pdf',
+      extractedText: 'American University of Nigeria Certificate of Excellence Dean List',
+    })
+    expect(deansMeta.credentialType).toBe('achievement')
+
+    const microCourseMeta = inferSmartCredentialMetadata({
+      filename: 'Java_Certification_Course_(Programming_Hub).pdf',
+      extractedText: 'Programming Hub Certifies that Samuel completed Java Certification Course',
+    })
+    expect(microCourseMeta.credentialType).toBe('course_completion')
+
+    // 2. Future catalog value ordering + bounded hybrid AI score guardrail
+    const futureCatalog = sortCredentialsByValue([
+      {
+        id: 'future-rust',
+        title: 'Rust Systems Programming',
+        issuingOrganization: 'Coursera',
+        credentialType: 'course_completion',
+      },
+      {
+        id: 'future-genai',
+        title: 'Generative AI with LLMs',
+        issuingOrganization: 'DeepLearning.AI',
+        credentialType: 'course_completion',
+        aiValueScore: 95,
+      },
+      {
+        id: 'future-istqb',
+        title: 'ISTQB Certified Tester Foundation Level',
+        issuingOrganization: 'ISTQB',
+        credentialType: 'professional_certification',
+      },
+      {
+        id: 'future-isc2-cc',
+        title: 'ISC2 Certified in Cybersecurity (CC)',
+        issuingOrganization: 'ISC2',
+        credentialType: 'professional_certification',
+      },
+      {
+        id: 'future-secplus',
+        title: 'CompTIA Security+',
+        issuingOrganization: 'CompTIA',
+        credentialType: 'professional_certification',
+      },
+      {
+        id: 'future-saa',
+        title: 'AWS Certified Solutions Architect – Associate',
+        issuingOrganization: 'Amazon Web Services',
+        credentialType: 'professional_certification',
+      },
+      {
+        id: 'future-cka',
+        title: 'CKA Certified Kubernetes Administrator',
+        issuingOrganization: 'Cloud Native Computing Foundation (CNCF)',
+        credentialType: 'professional_certification',
+      },
+      {
+        id: 'future-bsc',
+        title: 'B.Sc. Software Engineering',
+        issuingOrganization: 'American University of Nigeria',
+        credentialType: 'degree',
+      },
+      {
+        id: 'future-msc',
+        title: 'M.Sc. Computer Science',
+        issuingOrganization: 'University of Oxford',
+        credentialType: 'degree',
+      },
+      {
+        id: 'future-deans',
+        title: "Dean's List Certificate of Excellence",
+        issuingOrganization: 'American University of Nigeria',
+        credentialType: 'achievement',
+      },
+      // Course with max AI score=100 still cannot jump over proctored cert or degree
+      {
+        id: 'future-inflated-course',
+        title: 'Introductory HTML Workshop',
+        issuingOrganization: 'Programming Hub',
+        credentialType: 'course_completion',
+        aiValueScore: 100,
+      },
+    ])
+
+    const futureTitles = futureCatalog.map((c) => c.title)
+    expect(futureTitles.indexOf('M.Sc. Computer Science')).toBe(0)
+    expect(futureTitles.indexOf('B.Sc. Software Engineering')).toBe(1)
+    expect(futureTitles.indexOf('CKA Certified Kubernetes Administrator')).toBeLessThan(
+      futureTitles.indexOf('AWS Certified Solutions Architect – Associate')
+    )
+    expect(futureTitles.indexOf('CompTIA Security+')).toBeLessThan(
+      futureTitles.indexOf("Dean's List Certificate of Excellence")
+    )
+    expect(futureTitles.indexOf("Dean's List Certificate of Excellence")).toBeLessThan(
+      futureTitles.indexOf('Generative AI with LLMs')
+    )
+    expect(futureTitles.indexOf('Generative AI with LLMs')).toBeLessThan(
+      futureTitles.indexOf('Rust Systems Programming')
+    )
+    expect(futureTitles.indexOf('ISTQB Certified Tester Foundation Level')).toBeLessThan(
+      futureTitles.indexOf('Introductory HTML Workshop')
+    )
+
+    // 3. D1 automatic persistent display_order on import, manual POST, PATCH promotion & publish
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    // Initial boot syncs sequential display_order (0, 1, 2...)
+    const firstPub = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    expect(firstPub.credentials.map((c) => c.displayOrder)).toEqual(
+      firstPub.credentials.map((_, idx) => idx)
+    )
+
+    // Manual future credential creation (higher than AWS CCP & ISC2) automatically receives exact smart slot!
+    const manualRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials', {
+        method: 'POST',
+        cookie,
+        body: {
+          officialTitle: 'AWS Certified Solutions Architect – Associate',
+          issuingOrganization: 'Amazon Web Services',
+          credentialType: 'professional_certification',
+          category: 'Cloud & Infrastructure',
+          publicationStatus: 'published',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(manualRes.status).toBe(201)
+    const manualJson = await manualRes.json()
+    expect(manualJson.credential.displayOrder).toBe(1)
+
+    // Import a future PDF draft and verify D1 automatically places it in smart order (NOT stuck at 99!)
+    const futurePdf = makeValidPdfBytes('SAMUEL_JOHN-IBRO_RUST_SYSTEMS_COURSE')
+    const pdfImportRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/import/pdf', {
+        method: 'POST',
+        cookie,
+        body: {
+          filename: 'CKA_Certified_Kubernetes_Administrator_(CNCF).pdf',
+          pdfBase64: Buffer.from(futurePdf).toString('base64'),
+          extractedText: 'Cloud Native Computing Foundation Certified Kubernetes Administrator',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(pdfImportRes.status).toBe(201)
+    const importedCka = await pdfImportRes.json()
+
+    // Admin list has CKA draft automatically placed ahead of SAA and CCP, with clean sequential display_order
+    const adminListAfter = await (
+      await worker.fetch(makeAdminRequest('/api/admin/credentials', { cookie }), env, ctx)
+    ).json()
+    const activeIds = adminListAfter.credentials.filter((c) => !c.deletedAt)
+    expect(activeIds.map((c) => c.displayOrder)).toEqual(activeIds.map((_, idx) => idx))
+    const ckaItem = activeIds.find((c) => c.id === importedCka.credentialId)
+    const saaItem = activeIds.find((c) => c.id === manualJson.credential.id)
+    expect(ckaItem.credentialType).toBe('professional_certification')
+    expect(ckaItem.displayOrder).toBeLessThan(saaItem.displayOrder)
+
+    // Promote a course draft via PATCH to M.Sc. degree -> D1 automatically moves it to #0 above B.Sc.
+    const lowDraftRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials', {
+        method: 'POST',
+        cookie,
+        body: {
+          officialTitle: 'HTML Intro',
+          issuingOrganization: 'Programming Hub',
+          credentialType: 'course_completion',
+          publicationStatus: 'draft',
+        },
+      }),
+      env,
+      ctx
+    )
+    const lowDraft = (await lowDraftRes.json()).credential
+    expect(lowDraft.displayOrder).toBeGreaterThan(2)
+
+    const patchRes = await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${lowDraft.id}`, {
+        method: 'PATCH',
+        cookie,
+        body: {
+          officialTitle: 'M.Sc. Distributed Cloud Engineering',
+          publicTitle: 'M.Sc. Distributed Cloud Engineering',
+          issuingOrganization: 'University of Oxford',
+          credentialType: 'degree',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(patchRes.status).toBe(200)
+    const promoted = (await patchRes.json()).credential
+    expect(promoted.displayOrder).toBe(0)
+
+    // Publish promoted M.Sc. -> live public API returns sequential 0..N without 99 placeholders
+    await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${lowDraft.id}/publish`, {
+        method: 'POST',
+        cookie,
+      }),
+      env,
+      ctx
+    )
+    const finalPub = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    expect(finalPub.credentials[0].title).toBe('M.Sc. Distributed Cloud Engineering')
+    expect(finalPub.credentials[1].title).toBe('B.Sc. Software Engineering')
+    expect(finalPub.credentials[2].title).toBe('AWS Certified Solutions Architect – Associate')
+    expect(finalPub.credentials[3].title).toBe('AWS Certified Cloud Practitioner')
+    expect(finalPub.credentials.map((c) => c.displayOrder)).not.toContain(99)
+  })
 })

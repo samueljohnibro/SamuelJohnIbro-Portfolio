@@ -3,8 +3,10 @@ import {
   CREDENTIAL_TYPES,
   CREDENTIAL_VERIFICATION_STATUSES,
   DOCUMENT_VISIBILITIES,
+  getCredentialValueTierMeta,
   isBoilerplateCredentialDescription,
   isReadableExtractedText,
+  sortCredentialsByValue,
 } from '../data/credentialsMeta.js'
 import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
@@ -177,9 +179,19 @@ export function CredentialsAdminPanel({
     selectCredentialRef.current = selectCredential
   }, [selectCredential])
 
+  const smartRankedMap = useMemo(() => {
+    const active = sortCredentialsByValue(credentials.filter((c) => !c.deletedAt))
+    const map = new Map()
+    active.forEach((item, index) => {
+      const meta = getCredentialValueTierMeta(item)
+      map.set(item.id, { rank: index + 1, ...meta })
+    })
+    return map
+  }, [credentials])
+
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return credentials.filter((c) => {
+    const filtered = credentials.filter((c) => {
       if (c.deletedAt) return false
       if (statusFilter !== 'all' && c.publicationStatus !== statusFilter) return false
       if (!q) return true
@@ -188,6 +200,7 @@ export function CredentialsAdminPanel({
         .toLowerCase()
         .includes(q)
     })
+    return sortCredentialsByValue(filtered)
   }, [credentials, statusFilter, search])
 
   const handlePdfFilesUpload = async (e) => {
@@ -952,7 +965,15 @@ function broadcastCredentialsUpdated() {
         <div className="admin-grid-2" style={{ alignItems: 'start' }}>
           {/* Left Column: Credential List */}
           <div className="admin-stack">
-            {filteredList.map((cred) => (
+            <div className="admin-alert admin-alert-info">
+              <strong>Automatic Smart Value Order:</strong> All existing and
+              future credentials (including drafts) are automatically ranked from
+              most valuable to least valuable and persisted in D1 on import, edit,
+              AI profiling, or publish.
+            </div>
+            {filteredList.map((cred) => {
+              const rankInfo = smartRankedMap.get(cred.id)
+              return (
               <div
                 key={cred.id}
                 className={`admin-item-card${selectedId === cred.id ? ' is-selected-card' : ''}`}
@@ -969,15 +990,22 @@ function broadcastCredentialsUpdated() {
                     <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
                       {cred.issuingOrganization || 'Issuer pending'} ·{' '}
                       {cred.credentialTypeLabel}
+                      {rankInfo?.tierLabel ? ` · ${rankInfo.tierLabel}` : ''}
                     </div>
                   </div>
                   <div className="admin-chip-list">
+                    {rankInfo?.rank ? (
+                      <span className="admin-chip" title={`Value score: ${rankInfo.score}`}>
+                        #{rankInfo.rank}
+                      </span>
+                    ) : null}
                     <span className="admin-chip">{cred.publicationStatus}</span>
                     {cred.featured && <span className="admin-chip">★ Featured</span>}
                   </div>
                 </div>
               </div>
-            ))}
+              )
+            })}
 
             {duplicateDocs.length > 0 && (
               <div className="admin-item-card">
