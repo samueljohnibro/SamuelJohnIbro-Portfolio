@@ -6,6 +6,7 @@ import {
   isCredentialExpired,
 } from '../data/credentialsMeta.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
+import { getCachedPdfPreview } from '../utils/pdfRender.js'
 import { detectTransparentBadge } from './credentialMedia.js'
 
 export function CredentialModal({
@@ -18,6 +19,7 @@ export function CredentialModal({
   const closeButtonRef = useRef(null)
   const imgRef = useRef(null)
   const [detectedBadgeSrc, setDetectedBadgeSrc] = useState('')
+  const [pdfPreviewState, setPdfPreviewState] = useState(null)
 
   useModalFocusTrap({
     isOpen: Boolean(credential),
@@ -52,6 +54,36 @@ export function CredentialModal({
     })
     return () => window.cancelAnimationFrame(frameId)
   }, [attachSrc, attachment?.shape, isImageAttach])
+
+  useEffect(() => {
+    if (!publicPdfSrc || typeof window === 'undefined') return undefined
+    let active = true
+
+    import('../utils/pdfRender.js')
+      .then(({ renderPdfUrlFirstPage }) =>
+        renderPdfUrlFirstPage(publicPdfSrc, { maxWidth: 1200 })
+      )
+      .then((rendered) => {
+        if (!active) return
+        setPdfPreviewState({
+          src: publicPdfSrc,
+          dataUrl: rendered.dataUrl,
+          failed: false,
+        })
+      })
+      .catch(() => {
+        if (!active) return
+        setPdfPreviewState({
+          src: publicPdfSrc,
+          dataUrl: '',
+          failed: true,
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [publicPdfSrc])
 
   if (!credential) {
     return null
@@ -100,6 +132,17 @@ export function CredentialModal({
     credential.description ||
     credential.summary ||
     ''
+
+  const cachedHighResPdf = publicPdfSrc ? getCachedPdfPreview(publicPdfSrc, 1200) : null
+  const cachedCardPdf = publicPdfSrc ? getCachedPdfPreview(publicPdfSrc, 480) : null
+  const activePdfState =
+    publicPdfSrc && pdfPreviewState?.src === publicPdfSrc ? pdfPreviewState : null
+  const resolvedPdfDataUrl =
+    activePdfState?.dataUrl ||
+    cachedHighResPdf?.dataUrl ||
+    cachedCardPdf?.dataUrl ||
+    ''
+  const pdfCanvasFailed = Boolean(activePdfState?.failed && !resolvedPdfDataUrl)
 
   const externalAssetHref =
     isImageAttach
@@ -155,7 +198,7 @@ export function CredentialModal({
                 rel="noopener noreferrer"
                 className="project-modal-open-link"
               >
-                <span>{isImageAttach ? 'Open visual' : 'Open PDF'}</span>
+                <span>{isImageAttach ? 'Open visual' : 'Open certificate'}</span>
                 <span aria-hidden="true">↗</span>
               </a>
             )}
@@ -190,6 +233,26 @@ export function CredentialModal({
                   }}
                   className={`credential-modal-image${isFramelessBadge ? ' is-badge' : ''}`}
                 />
+              </div>
+            )}
+
+            {publicPdfSrc && !isImageAttach && (
+              <div className="credential-modal-hero">
+                {resolvedPdfDataUrl ? (
+                  <img
+                    src={resolvedPdfDataUrl}
+                    alt={`${displayTitle} certificate`}
+                    className="credential-modal-image"
+                  />
+                ) : pdfCanvasFailed ? (
+                  <iframe
+                    src={allowPdfDownload ? publicPdfSrc : `${publicPdfSrc}#toolbar=0`}
+                    title={`${displayTitle} certificate`}
+                    className="credential-modal-pdf-embed"
+                  />
+                ) : (
+                  <div className="credential-modal-pdf-loading" aria-hidden="true" />
+                )}
               </div>
             )}
 
@@ -332,25 +395,16 @@ export function CredentialModal({
                 </div>
               )}
 
-              {publicPdfSrc && (
+              {publicPdfSrc && isImageAttach && resolvedPdfDataUrl && (
                 <section className="credential-modal-section">
                   <h4>Certificate Document</h4>
-                  <iframe
-                    src={allowPdfDownload ? publicPdfSrc : `${publicPdfSrc}#toolbar=0`}
-                    title={`${displayTitle} certificate PDF`}
-                    className="credential-modal-pdf-embed"
+                  <img
+                    src={resolvedPdfDataUrl}
+                    alt={`${displayTitle} certificate document`}
+                    className="credential-modal-image"
                   />
                 </section>
               )}
-
-              {!publicPdfSrc &&
-                credential.hasDocument &&
-                credential.documentVisibility === 'private' && (
-                  <div className="commerce-alert commerce-alert-info">
-                    Original PDF certificate is stored privately in the owner&apos;s
-                    verified archive.
-                  </div>
-                )}
             </div>
           </div>
         </div>

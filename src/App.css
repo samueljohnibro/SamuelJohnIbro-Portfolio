@@ -4567,13 +4567,35 @@ main {
 }
 
 .credential-attachment.is-opaque .credential-media-img {
-  border-radius: 8px;
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.54));
+  border-radius: 6px;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.56));
 }
 
 .credential-attachment.is-opaque .credential-media-btn:hover .credential-media-img {
   transform: translateY(-2px) scale(1.025);
   filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.68));
+}
+
+.credential-media-skeleton {
+  display: block;
+  width: clamp(104px, 14vw, 154px);
+  aspect-ratio: 1.41 / 1;
+  border-radius: 6px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.08),
+    rgba(255, 255, 255, 0.025)
+  );
+  animation: credSkeletonPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes credSkeletonPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
 }
 
 .credential-attachment.is-wide .credential-media-img {
@@ -4747,6 +4769,18 @@ main {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #0b0b0b;
+}
+
+.credential-modal-pdf-loading {
+  width: min(100%, 420px);
+  aspect-ratio: 1.41 / 1;
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.08),
+    rgba(255, 255, 255, 0.025)
+  );
+  animation: credSkeletonPulse 1.6s ease-in-out infinite;
 }
 
 .credentials-summary {
@@ -8212,6 +8246,10 @@ button:focus:not(:focus-visible) {
 
   .credential-attachment.is-portrait .credential-media-img {
     max-height: 112px;
+  }
+
+  .credential-media-skeleton {
+    width: clamp(82px, 28vw, 122px);
   }
 }
 

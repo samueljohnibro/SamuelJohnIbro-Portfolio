@@ -5,6 +5,7 @@ import {
   isCredentialExpired,
 } from '../data/credentialsMeta.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
+import { getCachedPdfPreview } from '../utils/pdfRender.js'
 import {
   VALID_CREDENTIAL_SHAPES,
   classifyImageAspect,
@@ -13,11 +14,64 @@ import {
 
 function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   const [measured, setMeasured] = useState(null)
+  const [pdfRender, setPdfRender] = useState(null)
   const imgRef = useRef(null)
 
   const attach = cred.attachment?.src ? cred.attachment : null
   const attachSrc = attach?.src || ''
   const isPdf = attach?.type === 'pdf'
+
+  const cachedPdf = isPdf && attachSrc ? getCachedPdfPreview(attachSrc, 480) : null
+  const resolvedPdf =
+    isPdf && attachSrc
+      ? pdfRender?.src === attachSrc
+        ? pdfRender
+        : cachedPdf
+          ? {
+              src: attachSrc,
+              dataUrl: cachedPdf.dataUrl,
+              ...classifyImageAspect(
+                cachedPdf.naturalWidth,
+                cachedPdf.naturalHeight
+              ),
+              failed: false,
+            }
+          : null
+      : null
+
+  useEffect(() => {
+    if (!isPdf || !attachSrc || typeof window === 'undefined') return undefined
+    let active = true
+
+    import('../utils/pdfRender.js')
+      .then(({ renderPdfUrlFirstPage }) =>
+        renderPdfUrlFirstPage(attachSrc, { maxWidth: 480 })
+      )
+      .then((rendered) => {
+        if (!active) return
+        const { ratio, autoShape } = classifyImageAspect(
+          rendered.naturalWidth,
+          rendered.naturalHeight
+        )
+        setPdfRender({
+          src: attachSrc,
+          dataUrl: rendered.dataUrl,
+          ratio,
+          autoShape,
+          failed: false,
+        })
+        onMediaLayout?.()
+      })
+      .catch(() => {
+        if (!active) return
+        setPdfRender({ src: attachSrc, dataUrl: '', failed: true })
+        onMediaLayout?.()
+      })
+
+    return () => {
+      active = false
+    }
+  }, [attachSrc, isPdf, onMediaLayout])
 
   const configuredShape =
     !isPdf && VALID_CREDENTIAL_SHAPES.has(attach?.shape) ? attach.shape : null
@@ -28,8 +82,12 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   let effectiveShape = 'square'
   if (attach) {
     if (isPdf) {
-      effectiveShape = 'pdf'
-    } else if (configuredShape && configuredShape !== 'badge' && configuredShape !== 'circle') {
+      effectiveShape = resolvedPdf?.autoShape || (resolvedPdf?.failed ? 'pdf' : 'landscape')
+    } else if (
+      configuredShape &&
+      configuredShape !== 'badge' &&
+      configuredShape !== 'circle'
+    ) {
       effectiveShape = configuredShape
     } else if (activeMetrics?.autoShape) {
       effectiveShape = activeMetrics.autoShape
@@ -43,20 +101,21 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
         attach.shape === 'circle' ||
         activeMetrics?.isTransparentBadge)
   )
-  const surfaceClass = isPdf
-    ? 'is-pdf'
-    : isTransparentSurface
-      ? 'is-transparent'
-      : 'is-opaque'
+  const surfaceClass =
+    isPdf && resolvedPdf?.failed
+      ? 'is-pdf'
+      : isTransparentSurface
+        ? 'is-transparent'
+        : 'is-opaque'
 
   const cardClassName = attach
     ? `credential-card has-attachment has-attachment-${effectiveShape} ${surfaceClass}`
     : 'credential-card'
 
-  const attachmentStyle =
-    !isPdf && activeMetrics?.ratio
-      ? { '--attach-ratio': String(activeMetrics.ratio) }
-      : undefined
+  const activeRatio = isPdf ? resolvedPdf?.ratio : activeMetrics?.ratio
+  const attachmentStyle = activeRatio
+    ? { '--attach-ratio': String(activeRatio) }
+    : undefined
 
   const inspectImage = useCallback(
     (imgEl) => {
@@ -173,23 +232,49 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
             style={attachmentStyle}
           >
             {isPdf ? (
-              <button
-                type="button"
-                className="credential-pdf-card"
-                onClick={(e) => onOpenCredential(cred, e.currentTarget)}
-                aria-label={`Preview ${displayTitle} PDF certificate`}
-              >
-                <span className="credential-pdf-top">
-                  <span className="credential-pdf-badge">PDF</span>
-                  <span className="credential-pdf-expand" aria-hidden="true">
-                    ⤢
+              resolvedPdf?.dataUrl ? (
+                <button
+                  type="button"
+                  className="credential-media-btn"
+                  onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+                  aria-label={`Inspect ${displayTitle} certificate`}
+                >
+                  <img
+                    src={resolvedPdf.dataUrl}
+                    alt={`${displayTitle} certificate`}
+                    className="credential-media-img"
+                    decoding="async"
+                    onLoad={() => onMediaLayout?.()}
+                  />
+                </button>
+              ) : resolvedPdf?.failed ? (
+                <button
+                  type="button"
+                  className="credential-pdf-card"
+                  onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+                  aria-label={`Preview ${displayTitle} certificate`}
+                >
+                  <span className="credential-pdf-top">
+                    <span className="credential-pdf-badge">CERT</span>
+                    <span className="credential-pdf-expand" aria-hidden="true">
+                      ⤢
+                    </span>
                   </span>
-                </span>
-                <span className="credential-pdf-meta">
-                  <strong>Certificate</strong>
-                  <span>Preview</span>
-                </span>
-              </button>
+                  <span className="credential-pdf-meta">
+                    <strong>View Certificate</strong>
+                    <span>Preview</span>
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="credential-media-btn"
+                  onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+                  aria-label={`Loading ${displayTitle} certificate preview`}
+                >
+                  <span className="credential-media-skeleton" aria-hidden="true" />
+                </button>
+              )
             ) : (
               <button
                 type="button"

@@ -10,7 +10,11 @@ import {
   testAiProviderConnection,
   validateAndSanitizeAiProfilesPayload,
 } from '../worker/ai.js'
-import { isSafeArchiveEntryPath, syncLegacyCredentialAttachments } from '../worker/credentials.js'
+import {
+  isSafeArchiveEntryPath,
+  syncLegacyCredentialAttachments,
+  syncPublishedCredentialDocumentsPublic,
+} from '../worker/credentials.js'
 import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
 import {
   buildSmartCredentialFilters,
@@ -1010,5 +1014,134 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(classifyImageAspect(1200, 850).autoShape).toBe('landscape')
     expect(classifyImageAspect(600, 600).autoShape).toBe('square')
     expect(classifyImageAspect(700, 1000).autoShape).toBe('portrait')
+  })
+
+  it('auto-promotes published credential PDFs to public_preview while keeping drafts private, and backfills existing published PDFs', async () => {
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    // Import 2 draft PDFs
+    const pdfOne = makeValidPdfBytes('SAMUEL_JOHN-IBRO_JAVA_(PROGRAMMING_HUB)')
+    const pdfTwo = makeValidPdfBytes('SAMUEL_JOHN-IBRO_PYTHON_DRAFT')
+
+    const upOne = await (
+      await worker.fetch(
+        makeAdminRequest('/api/admin/credentials/import/pdf', {
+          method: 'POST',
+          cookie,
+          body: {
+            filename: 'java-programming.pdf',
+            pdfBase64: Buffer.from(pdfOne).toString('base64'),
+          },
+        }),
+        env,
+        ctx
+      )
+    ).json()
+    const upTwo = await (
+      await worker.fetch(
+        makeAdminRequest('/api/admin/credentials/import/pdf', {
+          method: 'POST',
+          cookie,
+          body: {
+            filename: 'python-draft.pdf',
+            pdfBase64: Buffer.from(pdfTwo).toString('base64'),
+          },
+        }),
+        env,
+        ctx
+      )
+    ).json()
+
+    // Fetch admin list to verify both start private
+    const adminBefore = await (
+      await worker.fetch(makeAdminRequest('/api/admin/credentials', { cookie }), env, ctx)
+    ).json()
+    const credOneBefore = adminBefore.credentials.find((c) => c.id === upOne.credentialId)
+    const credTwoBefore = adminBefore.credentials.find((c) => c.id === upTwo.credentialId)
+    expect(credOneBefore.documentVisibility).toBe('private')
+    expect(credTwoBefore.documentVisibility).toBe('private')
+
+    // Unauthenticated access to draft PDFs must be 403
+    const draftTry = await worker.fetch(
+      new Request(
+        `https://sji.sjip.workers.dev/media/${credTwoBefore.document.mediaId}/${encodeURIComponent(credTwoBefore.document.originalFilename)}`
+      ),
+      env,
+      ctx
+    )
+    expect(draftTry.status).toBe(403)
+
+    // Publishing credOne automatically makes its uploaded certificate PDF publicly previewable
+    const pubRes = await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${upOne.credentialId}/publish`, {
+        method: 'POST',
+        cookie,
+      }),
+      env,
+      ctx
+    )
+    expect(pubRes.status).toBe(200)
+    const pubJson = await pubRes.json()
+    expect(pubJson.credential.documentVisibility).toBe('public_preview')
+    expect(pubJson.credential.attachment?.type).toBe('pdf')
+    expect(pubJson.credential.attachment?.allowDownload).toBe(false)
+
+    // Public API exposes credOne attachment & serves 200 application/pdf
+    const publicList = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    const pubOne = publicList.credentials.find((c) => c.id === upOne.credentialId)
+    expect(pubOne?.attachment?.src).toBeTruthy()
+    const publicPdfRes = await worker.fetch(
+      new Request(`https://sji.sjip.workers.dev${pubOne.attachment.src}`),
+      env,
+      ctx
+    )
+    expect(publicPdfRes.status).toBe(200)
+    expect(publicPdfRes.headers.get('Content-Type')).toBe('application/pdf')
+
+    // Draft credTwo remains strictly 403 even after credOne was published
+    const draftStillBlocked = await worker.fetch(
+      new Request(
+        `https://sji.sjip.workers.dev/media/${credTwoBefore.document.mediaId}/${encodeURIComponent(credTwoBefore.document.originalFilename)}`
+      ),
+      env,
+      ctx
+    )
+    expect(draftStillBlocked.status).toBe(403)
+
+    // Simulate legacy already-published row stuck at document_visibility = 'private' -> syncPublishedCredentialDocumentsPublic heals it cleanly
+    await env.DB.prepare(
+      "UPDATE credentials SET document_visibility = 'private' WHERE id = ?"
+    )
+      .bind(upOne.credentialId)
+      .run()
+    await env.DB.prepare("UPDATE media_files SET visibility = 'private' WHERE id = ?")
+      .bind(credOneBefore.document.mediaId)
+      .run()
+    await env.DB.prepare(
+      "DELETE FROM internal_config WHERE key = 'credentials_published_docs_public_v1'"
+    ).run()
+
+    const healed = await syncPublishedCredentialDocumentsPublic(env.DB)
+    expect(healed).toBe(true)
+
+    const publicAfterHeal = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    const healedOne = publicAfterHeal.credentials.find((c) => c.id === upOne.credentialId)
+    expect(healedOne?.documentVisibility).toBe('public_preview')
+    expect(healedOne?.attachment?.src).toContain(`/media/${credOneBefore.document.mediaId}/`)
+
+    // Still 403 on draft credTwo after sync
+    const draftAfterSync = await worker.fetch(
+      new Request(
+        `https://sji.sjip.workers.dev/media/${credTwoBefore.document.mediaId}/${encodeURIComponent(credTwoBefore.document.originalFilename)}`
+      ),
+      env,
+      ctx
+    )
+    expect(draftAfterSync.status).toBe(403)
   })
 })

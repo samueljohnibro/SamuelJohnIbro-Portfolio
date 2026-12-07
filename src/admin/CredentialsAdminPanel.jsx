@@ -5,58 +5,12 @@ import {
   DOCUMENT_VISIBILITIES,
   isReadableExtractedText,
 } from '../data/credentialsMeta.js'
+import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
 import { AiKeysPanel } from './AiKeysPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 
 async function extractPdfMetadataFromBytes(bytes, renderThumb = true) {
-  try {
-    const pdfjs = await import('pdfjs-dist')
-    if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
-      // Use inline fake worker fallback when external worker URL isn't bundled
-      pdfjs.GlobalWorkerOptions.workerSrc = ''
-    }
-    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-    const loadingTask = pdfjs.getDocument({ data: arr, disableWorker: true })
-    const doc = await loadingTask.promise
-    const pagesText = []
-    const maxPages = Math.min(doc.numPages || 1, 8)
-    for (let p = 1; p <= maxPages; p += 1) {
-      const page = await doc.getPage(p)
-      const content = await page.getTextContent()
-      const line = (content.items || []).map((i) => i.str || '').join(' ').trim()
-      if (line) pagesText.push(line)
-    }
-
-    let thumbnailBase64 = ''
-    if (renderThumb && typeof document !== 'undefined') {
-      try {
-        const firstPage = await doc.getPage(1)
-        const viewport = firstPage.getViewport({ scale: 0.9 })
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.min(900, Math.max(200, Math.round(viewport.width)))
-        canvas.height = Math.round((canvas.width / viewport.width) * viewport.height)
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          const scale = canvas.width / viewport.width
-          await firstPage.render({
-            canvasContext: ctx,
-            viewport: firstPage.getViewport({ scale: 0.9 * scale }),
-          }).promise
-          thumbnailBase64 = canvas.toDataURL('image/png')
-        }
-      } catch {
-        // Optional thumbnail failure is non-fatal
-      }
-    }
-
-    return {
-      pageCount: doc.numPages || 1,
-      extractedText: pagesText.join('\n\n'),
-      thumbnailBase64,
-    }
-  } catch {
-    return { pageCount: 0, extractedText: '', thumbnailBase64: '' }
-  }
+  return extractPdfTextAndThumbnail(bytes, { renderThumb, maxWidth: 900 })
 }
 
 async function extractPdfClientMetadata(file) {

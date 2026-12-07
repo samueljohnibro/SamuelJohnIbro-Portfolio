@@ -53,6 +53,7 @@ import {
   readPublicCredentials,
   seedLegacyCredentialsIfEmpty,
   syncLegacyCredentialAttachments,
+  syncPublishedCredentialDocumentsPublic,
 } from './credentials.js'
 import {
   ensureExperienceSchema,
@@ -155,7 +156,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v4'
+const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v5'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -582,6 +583,7 @@ async function ensureDatabaseReady(db) {
     await ensureCredentialsSchema(db)
     await seedLegacyCredentialsIfEmpty(db, seedLegacyCreds)
     await syncLegacyCredentialAttachments(db)
+    await syncPublishedCredentialDocumentsPublic(db)
     await ensureServicesSchema(db)
     await ensurePaymentsSchema(db)
     await ensureResourcesSchema(db)
@@ -5330,7 +5332,7 @@ export default {
         }
         if (
           url.pathname.startsWith('/assets/') &&
-          /\.(js|css)$/i.test(url.pathname)
+          /\.(m?js|css)$/i.test(url.pathname)
         ) {
           headers.set('Cache-Control', 'public, max-age=31536000, immutable')
         } else if (

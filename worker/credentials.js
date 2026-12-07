@@ -568,6 +568,60 @@ export async function syncLegacyCredentialAttachments(db) {
   return true
 }
 
+/**
+ * Promote any published credential's uploaded certificate PDF from 'private' to
+ * 'public_preview' so published certificates render cleanly on the public site,
+ * while strictly keeping unpublished draft/archived PDFs private (403).
+ */
+export async function syncPublishedCredentialDocumentsPublic(db) {
+  if (!db) return false
+  const syncedFlag = await db
+    .prepare("SELECT value FROM internal_config WHERE key = 'credentials_published_docs_public_v1'")
+    .first()
+    .catch(() => null)
+  if (syncedFlag?.value === '1') return false
+
+  const { results: rows } = await db
+    .prepare(
+      `SELECT c.id AS cred_id, d.media_id AS media_id
+       FROM credentials c
+       INNER JOIN credential_documents d ON d.id = c.document_id
+       WHERE c.publication_status = 'published'
+         AND c.deleted_at = ''
+         AND c.document_visibility = 'private'
+         AND d.media_id != ''`
+    )
+    .all()
+    .catch(() => ({ results: [] }))
+
+  const now = new Date().toISOString()
+  for (const row of rows || []) {
+    await db
+      .prepare(
+        `UPDATE credentials
+         SET document_visibility = 'public_preview', updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(now, row.cred_id)
+      .run()
+    await db
+      .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
+      .bind(row.media_id)
+      .run()
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('credentials_published_docs_public_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return (rows || []).length > 0
+}
+
 function serializeCredential(row, doc = null, aiProfiles = [], { admin = false } = {}) {
   const typeMeta = CREDENTIAL_TYPE_MAP[row.credential_type] || CREDENTIAL_TYPE_MAP.other
   const docVisibility = VALID_DOCUMENT_VISIBILITIES.has(row.document_visibility)
@@ -1659,6 +1713,18 @@ export async function handleAdminCredentialRoutes(
     )
     const now = new Date().toISOString()
     const publishedAt = data.publicationStatus === 'published' ? now : ''
+    const linkedDocId = cleanSingleLine(parsed.data?.documentId, 64)
+    const hasExplicitDocVisibility = Object.prototype.hasOwnProperty.call(
+      parsed.data || {},
+      'documentVisibility'
+    )
+    const finalDocVisibility =
+      data.publicationStatus === 'published' &&
+      linkedDocId &&
+      data.documentVisibility === 'private' &&
+      !hasExplicitDocVisibility
+        ? 'public_preview'
+        : data.documentVisibility
 
     await env.DB.prepare(
       `INSERT INTO credentials (
@@ -1703,10 +1769,10 @@ export async function handleAdminCredentialRoutes(
         data.professionalRelevance,
         JSON.stringify(data.tags),
         JSON.stringify(data.relatedProjectIds),
-        cleanSingleLine(parsed.data?.documentId, 64),
+        linkedDocId,
         data.previewImageUrl,
         data.thumbnailUrl,
-        data.documentVisibility,
+        finalDocVisibility,
         data.legacyShape,
         data.selectedProfile,
         data.publicationStatus,
@@ -1727,6 +1793,19 @@ export async function handleAdminCredentialRoutes(
         previewImageUrl: data.previewImageUrl,
         publicationStatus: 'published',
       })
+      if (linkedDocId && finalDocVisibility !== 'private') {
+        const docRow = await env.DB.prepare(
+          'SELECT media_id FROM credential_documents WHERE id = ?'
+        )
+          .bind(linkedDocId)
+          .first()
+          .catch(() => null)
+        if (docRow?.media_id) {
+          await env.DB.prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
+            .bind(docRow.media_id)
+            .run()
+        }
+      }
     }
 
     const created = await readSingleAdminCredential(env.DB, id)
@@ -1917,16 +1996,26 @@ export async function handleAdminCredentialRoutes(
 
     const now = new Date().toISOString()
     if (action === 'publish') {
+      const nextDocVisibility =
+        existing.document?.mediaId && existing.documentVisibility === 'private'
+          ? 'public_preview'
+          : existing.documentVisibility
       await env.DB.prepare(
         `UPDATE credentials
          SET publication_status = 'published',
              deleted_at = '',
+             document_visibility = ?,
              published_at = COALESCE(NULLIF(published_at, ''), ?),
              updated_at = ?
          WHERE id = ?`
       )
-        .bind(now, now, credId)
+        .bind(nextDocVisibility, now, now, credId)
         .run()
+      if (existing.document?.mediaId && nextDocVisibility !== 'private') {
+        await env.DB.prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
+          .bind(existing.document.mediaId)
+          .run()
+      }
       await ensurePublicPreviewImageIfPublished(env.DB, {
         previewImageUrl: existing.previewImageUrl,
         publicationStatus: 'published',
@@ -2110,6 +2199,17 @@ export async function handleAdminCredentialRoutes(
       : existing.slug
     const publishedAt =
       data.publicationStatus === 'published' ? existing.publishedAt || now : existing.publishedAt
+    const hasExplicitDocVisibility = Object.prototype.hasOwnProperty.call(
+      parsed.data || {},
+      'documentVisibility'
+    )
+    const finalDocVisibility =
+      data.publicationStatus === 'published' &&
+      existing.document?.mediaId &&
+      data.documentVisibility === 'private' &&
+      !hasExplicitDocVisibility
+        ? 'public_preview'
+        : data.documentVisibility
 
     await env.DB.prepare(
       `UPDATE credentials SET
@@ -2156,7 +2256,7 @@ export async function handleAdminCredentialRoutes(
         JSON.stringify(data.relatedProjectIds),
         data.previewImageUrl,
         data.thumbnailUrl,
-        data.documentVisibility,
+        finalDocVisibility,
         data.legacyShape,
         data.selectedProfile,
         data.publicationStatus,
@@ -2193,7 +2293,7 @@ export async function handleAdminCredentialRoutes(
 
     // Update media_files visibility to match credential documentVisibility
     if (existing.document?.mediaId) {
-      const mediaVis = data.documentVisibility === 'private' ? 'private' : 'public'
+      const mediaVis = finalDocVisibility === 'private' ? 'private' : 'public'
       await env.DB.prepare('UPDATE media_files SET visibility = ? WHERE id = ?')
         .bind(mediaVis, existing.document.mediaId)
         .run()
