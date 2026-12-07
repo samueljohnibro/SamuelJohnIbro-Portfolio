@@ -71,9 +71,10 @@ export function CredentialsCatalogPage({
           <p className="section-label">VERIFIED CREDENTIALS DIRECTORY</p>
           <h1>Certifications, Degrees &amp; Training</h1>
           <p className="subpage-intro">
-            Published academic degrees, industry certifications, course
-            completions, and technical training records—clearly distinguishing
-            credential types, issuers, dates, and verification links.
+            Published academic degrees, AWS and industry certifications, course
+            completions, and technical training records earned by {brandName}
+            —clearly distinguishing credential types, issuers, dates, and
+            verification links.
           </p>
         </header>
 

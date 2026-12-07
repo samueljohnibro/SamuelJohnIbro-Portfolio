@@ -1,36 +1,67 @@
 User-agent: LinkedInBot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Twitterbot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: facebookexternalhit
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Facebot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Slackbot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Discordbot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: WhatsApp
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Applebot
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Embedly
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: Iframely
 Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /orders/
 
 User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin
+Disallow: /orders/
 
 Sitemap: https://sji.sjip.workers.dev/sitemap.xml

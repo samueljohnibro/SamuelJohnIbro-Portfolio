@@ -58,9 +58,10 @@ export function ServicesCatalogPage({
           <p className="section-label">SERVICES CATALOGUE</p>
           <h1>Engineering, Cloud &amp; QA Services</h1>
           <p className="subpage-intro">
-            Evaluate scopes, compare transparent pricing models or custom
-            quotations, book a discovery consultation, or place a direct order
-            with guest-friendly tracking.
+            Evaluate software engineering, cloud, AI, and QA scopes offered by{' '}
+            {brandName}—compare transparent pricing models or custom quotations,
+            book a discovery consultation, or place a direct order with
+            guest-friendly tracking.
           </p>
         </header>
 

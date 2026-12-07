@@ -167,11 +167,12 @@ export function HeroSection({
   restartSignal = 0,
 }) {
   const heroText = hero?.headline || DEFAULT_PORTFOLIO.hero.headline
-  const [typedCount, setTypedCount] = useState(0)
+  const [typedCount, setTypedCount] = useState(null)
   const [heroLineLayout, setHeroLineLayout] = useState(null)
 
   const typewriterTimerRef = useRef(null)
   const restartTypingRef = useRef(null)
+  const hasPlayedInitialRevealRef = useRef(false)
   const heroSectionRef = useRef(null)
   const heroMeasureRef = useRef(null)
 
@@ -184,6 +185,14 @@ export function HeroSection({
 
   const restartTyping = useCallback(() => {
     clearTypewriterTimer()
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      setTypedCount(null)
+      return
+    }
     setTypedCount(0)
 
     let currentCount = 0
@@ -229,6 +238,13 @@ export function HeroSection({
       return undefined
     }
 
+    if (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return undefined
+    }
+
     let isHeroVisible = false
 
     const observer = new IntersectionObserver(
@@ -239,11 +255,19 @@ export function HeroSection({
         if (entry.isIntersecting) {
           if (isHeroVisible) return
           isHeroVisible = true
-          restartTyping()
+          if (!hasPlayedInitialRevealRef.current) {
+            hasPlayedInitialRevealRef.current = true
+            clearTypewriterTimer()
+            typewriterTimerRef.current = window.setTimeout(() => {
+              restartTypingRef.current?.()
+            }, TYPEWRITER_RESTART_DELAY)
+          } else {
+            restartTyping()
+          }
         } else {
           isHeroVisible = false
           clearTypewriterTimer()
-          setTypedCount(0)
+          setTypedCount(null)
         }
       },
       { threshold: 0.05 }
@@ -302,10 +326,10 @@ export function HeroSection({
     }
   }, [heroText, hero?.accentPhrase])
 
-  const activeHeroText = heroText.slice(
-    0,
-    Math.min(typedCount, heroText.length)
-  )
+  const isTyping = typedCount !== null
+  const activeHeroText = isTyping
+    ? heroText.slice(0, Math.min(typedCount, heroText.length))
+    : heroText
   const typedLen = activeHeroText.length
   const beforeEnd = headlineSplit.before.length
   const accentEnd = beforeEnd + headlineSplit.accent.length
@@ -318,7 +342,7 @@ export function HeroSection({
       : null
 
   let activeLineCount = 1
-  if (activeLineLayout) {
+  if (isTyping && activeLineLayout) {
     for (let i = 1; i < activeLineLayout.lines.length; i += 1) {
       if (typedLen > activeLineLayout.lines[i].start) {
         activeLineCount = i + 1
@@ -328,25 +352,28 @@ export function HeroSection({
     }
   }
 
-  const heroHeadingHeight = activeLineLayout
-    ? activeLineLayout.heights[activeLineCount - 1]
-    : null
-  const renderedHeroLines = activeLineLayout
-    ? activeLineLayout.lines
-        .slice(0, activeLineCount)
-        .map((line) =>
-          sliceLineHeadlineParts(
-            activeHeroText,
-            line.start,
-            line.end,
-            beforeEnd,
-            accentEnd
+  const heroHeadingHeight =
+    isTyping && activeLineLayout
+      ? activeLineLayout.heights[activeLineCount - 1]
+      : null
+  const renderedHeroLines =
+    isTyping && activeLineLayout
+      ? activeLineLayout.lines
+          .slice(0, activeLineCount)
+          .map((line) =>
+            sliceLineHeadlineParts(
+              activeHeroText,
+              line.start,
+              line.end,
+              beforeEnd,
+              accentEnd
+            )
           )
-        )
-    : null
-  const fallbackHeroParts = !renderedHeroLines
-    ? sliceLineHeadlineParts(activeHeroText, 0, typedLen, beforeEnd, accentEnd)
-    : null
+      : null
+  const fallbackHeroParts =
+    isTyping && !renderedHeroLines
+      ? sliceLineHeadlineParts(activeHeroText, 0, typedLen, beforeEnd, accentEnd)
+      : null
 
   // Collect all visible skill names (unlimited).
   const rawCapabilityItems = useMemo(() => {
@@ -414,59 +441,66 @@ export function HeroSection({
             )}
           </p>
 
-          <h1
-            className={
-              heroHeadingHeight !== null ? 'hero-headline-animated' : undefined
-            }
-            style={
-              heroHeadingHeight !== null
-                ? { height: `${heroHeadingHeight}px` }
-                : undefined
-            }
-          >
-            <span className="sr-only">{heroText}</span>
-
-            <span
+          <div className="hero-headline-stage">
+            <div
               className="hero-measure"
               aria-hidden="true"
               ref={heroMeasureRef}
             >
               {renderHeadlineParts(headlineSplit)}
-            </span>
+            </div>
 
-            <span className="hero-typewriter" aria-hidden="true">
-              {renderedHeroLines
-                  ? renderedHeroLines.map((parts, idx) => {
-                      const isCurrentLine = idx === renderedHeroLines.length - 1
-                      const hasText = Boolean(
-                        parts.before || parts.accent || parts.after
-                      )
-                      return (
-                        <span key={idx} className="hero-line">
-                          {renderHeadlineParts(parts)}
-                          {isCurrentLine && !hasText && '\u200b'}
-                          {isCurrentLine && (
-                            <span
-                              className="hero-cursor-anchor"
-                              aria-hidden="true"
-                            >
-                              <span className="hero-cursor" />
-                            </span>
-                          )}
+            <h1
+              aria-label={heroText}
+              className={
+                heroHeadingHeight !== null ? 'hero-headline-animated' : undefined
+              }
+              style={
+                heroHeadingHeight !== null
+                  ? { height: `${heroHeadingHeight}px` }
+                  : undefined
+              }
+            >
+              {!isTyping ? (
+                <span className="hero-typewriter">
+                  {renderHeadlineParts(headlineSplit)}
+                </span>
+              ) : (
+                <span className="hero-typewriter" aria-hidden="true">
+                  {renderedHeroLines
+                    ? renderedHeroLines.map((parts, idx) => {
+                        const isCurrentLine = idx === renderedHeroLines.length - 1
+                        const hasText = Boolean(
+                          parts.before || parts.accent || parts.after
+                        )
+                        return (
+                          <span key={idx} className="hero-line">
+                            {renderHeadlineParts(parts)}
+                            {isCurrentLine && !hasText && '\u200b'}
+                            {isCurrentLine && (
+                              <span
+                                className="hero-cursor-anchor"
+                                aria-hidden="true"
+                              >
+                                <span className="hero-cursor" />
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })
+                    : (
+                      <>
+                        {renderHeadlineParts(fallbackHeroParts)}
+                        {!activeHeroText && '\u200b'}
+                        <span className="hero-cursor-anchor" aria-hidden="true">
+                          <span className="hero-cursor" />
                         </span>
-                      )
-                    })
-                  : (
-                    <>
-                      {renderHeadlineParts(fallbackHeroParts)}
-                      {!activeHeroText && '\u200b'}
-                      <span className="hero-cursor-anchor" aria-hidden="true">
-                        <span className="hero-cursor" />
-                      </span>
-                    </>
-                  )}
-            </span>
-          </h1>
+                      </>
+                    )}
+                </span>
+              )}
+            </h1>
+          </div>
 
           {hero?.description && (
             <p className="hero-description">

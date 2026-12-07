@@ -7,13 +7,16 @@ import {
   DEFAULT_CARD_OG_IMAGE_PATH,
   DEFAULT_PORTRAIT_OG_IMAGE_PATH,
   applyLargeCardPreviewVariant,
+  buildBingSiteAuthXml,
   buildJsonLdGraph,
   buildLlmsTxt,
   buildOembedPayload,
+  buildRobotsTxt,
   buildSitemapXml,
   buildSocialPreviewHtml,
   isLargeCardOnlyBot,
   isSocialPreviewBot,
+  resolveRouteSeoMetadata,
   resolveSeoMetadata,
 } from '../src/seo/portfolioSeo.js'
 
@@ -168,5 +171,229 @@ describe('portfolio social preview & SEO metadata', () => {
     const llms = buildLlmsTxt(DEFAULT_PORTFOLIO, 'https://sji.sjip.workers.dev')
     expect(llms).toContain('### DF1 (LIVE)')
     expect(llms).toContain('https://df1.sjip.workers.dev/')
+  })
+
+  it('produces RFC 9309 compliant robots.txt rules across every User-agent group', () => {
+    const robots = buildRobotsTxt('https://sji.sjip.workers.dev')
+    const blocks = robots.split(/\r?\n\r?\n/).filter((b) => b.includes('User-agent:'))
+    expect(blocks.length).toBeGreaterThanOrEqual(11)
+    for (const block of blocks) {
+      expect(block).toContain('Disallow: /api/')
+      expect(block).toContain('Disallow: /admin')
+      expect(block).toContain('Disallow: /orders/')
+    }
+    expect(robots).toContain('Sitemap: https://sji.sjip.workers.dev/sitemap.xml')
+  })
+
+  it('emits Schema.org-valid Person Occupation/OrganizationRole, ProfilePage, and zero /api/ images', () => {
+    const sampleExperiences = [
+      {
+        id: 'exp-1',
+        classification: 'current',
+        title: 'Founder & Software Engineer',
+        organization: 'chomkaTECH™',
+        startDate: '2024-06',
+        isCurrent: true,
+        shortDescription: 'Founder of chomkaTECH™.',
+        skills: ['TypeScript'],
+      },
+      {
+        id: 'exp-2',
+        classification: 'past',
+        title: 'Cloud Computing Trainer',
+        organization: 'Management Edge LTD',
+        startDate: '2024-04',
+        endDate: '2024-08',
+        isCurrent: false,
+        shortDescription: 'Delivered AWS training.',
+        skills: ['AWS'],
+      },
+    ]
+
+    const graph = buildJsonLdGraph(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      '2026-12-07T00:00:00Z',
+      null,
+      [],
+      sampleExperiences
+    )
+
+    const person = graph['@graph'].find((n) => n['@id'] === 'https://sji.sjip.workers.dev/#person')
+    expect(person.image[0]).toBe('https://sji.sjip.workers.dev/assets/samuel-profile.webp')
+    expect(person.hasOccupation.every((o) => o['@type'] === 'Occupation' && !o.memberOf)).toBe(true)
+    expect(Array.isArray(person.worksFor)).toBe(true)
+    expect(person.worksFor[0]).toEqual({ '@id': 'https://sji.sjip.workers.dev/#organization' })
+    expect(person.worksFor[1]['@type']).toBe('OrganizationRole')
+    expect(person.worksFor[1].worksFor.name).toBe('Management Edge LTD')
+
+    const webpage = graph['@graph'].find((n) => n['@id'] === 'https://sji.sjip.workers.dev/#webpage')
+    expect(webpage['@type']).toBe('ProfilePage')
+    expect(webpage.dateCreated).toBe('2024-06-01T00:00:00Z')
+    expect(webpage.mainEntity).toEqual({ '@id': 'https://sji.sjip.workers.dev/#person' })
+
+    const serialized = JSON.stringify(graph)
+    expect(serialized).not.toContain('/api/favicon')
+  })
+
+  it('builds route-specific JSON-LD graphs for services and credentials pages', () => {
+    const sampleService = {
+      id: 'svc-1',
+      slug: 'cloud-architecture',
+      title: 'Cloud Architecture Audit',
+      tagline: 'Edge & AWS review',
+      shortDescription: 'Full audit of cloud infrastructure.',
+      categoryName: 'Cloud & Infrastructure',
+      priceVisible: true,
+      basePriceMinor: 50000,
+      currency: 'USD',
+      availabilityStatus: 'available',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const sampleCred = {
+      id: 'cred-1',
+      slug: 'aws-certified-cloud-practitioner',
+      officialTitle: 'AWS Certified Cloud Practitioner',
+      publicTitle: 'AWS Certified Cloud Practitioner',
+      credentialTypeLabel: 'Professional Certification',
+      issuingOrganization: 'Amazon Web Services',
+      issueDate: '2024-05-01',
+      shortDescription: 'Foundational AWS certification.',
+      skills: ['AWS', 'Cloud Security'],
+      attachment: { type: 'image', src: '/media/aws-cert.png' },
+      documentVisibility: 'public_preview',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+
+    const servicesGraph = buildJsonLdGraph(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      null,
+      [],
+      [],
+      [sampleService],
+      [sampleCred],
+      { pathname: '/services' }
+    )
+    const svcIndexPage = servicesGraph['@graph'].find((n) => n['@type'] === 'CollectionPage')
+    expect(svcIndexPage.url).toBe('https://sji.sjip.workers.dev/services')
+    expect(
+      servicesGraph['@graph'].find((n) => n['@type'] === 'BreadcrumbList').itemListElement
+    ).toHaveLength(2)
+
+    const svcDetailGraph = buildJsonLdGraph(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      null,
+      [],
+      [],
+      [sampleService],
+      [sampleCred],
+      { pathname: '/services/cloud-architecture', service: sampleService }
+    )
+    const svcItemPage = svcDetailGraph['@graph'].find((n) => n['@type'] === 'ItemPage')
+    expect(svcItemPage.mainEntity['@id']).toBe(
+      'https://sji.sjip.workers.dev/services/cloud-architecture#service'
+    )
+    expect(
+      svcDetailGraph['@graph'].find((n) => n['@type'] === 'BreadcrumbList').itemListElement
+    ).toHaveLength(3)
+
+    const credIndexGraph = buildJsonLdGraph(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      null,
+      [],
+      [],
+      [sampleService],
+      [sampleCred],
+      { pathname: '/credentials' }
+    )
+    expect(
+      credIndexGraph['@graph'].find((n) => n['@type'] === 'CollectionPage').mainEntity['@id']
+    ).toBe('https://sji.sjip.workers.dev/#credentials')
+
+    const credDetailGraph = buildJsonLdGraph(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      null,
+      [],
+      [],
+      [sampleService],
+      [sampleCred],
+      {
+        pathname: '/credentials/aws-certified-cloud-practitioner',
+        credential: sampleCred,
+      }
+    )
+    const credItemPage = credDetailGraph['@graph'].find((n) => n['@type'] === 'ItemPage')
+    expect(credItemPage.mainEntity['@id']).toBe(
+      'https://sji.sjip.workers.dev/credentials/aws-certified-cloud-practitioner#credential'
+    )
+    const credEntity = credDetailGraph['@graph'].find(
+      (n) => n['@type'] === 'EducationalOccupationalCredential'
+    )
+    expect(credEntity.image).toBe('https://sji.sjip.workers.dev/media/aws-cert.png')
+  })
+
+  it('applies thin-page noindex guard and dynamic sitemap filtering', () => {
+    const emptyServicesMeta = resolveRouteSeoMetadata(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      { pathname: '/services', publishedServicesCount: 0 }
+    )
+    expect(emptyServicesMeta.robots).toBe('noindex, follow')
+
+    const populatedServicesMeta = resolveRouteSeoMetadata(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      null,
+      { pathname: '/services', publishedServicesCount: 2 }
+    )
+    expect(populatedServicesMeta.robots).toContain('index, follow')
+
+    const emptySitemap = buildSitemapXml(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      '2026-12-07T00:00:00Z',
+      [],
+      []
+    )
+    expect(emptySitemap).not.toContain('/services</loc>')
+    expect(emptySitemap).not.toContain('/credentials</loc>')
+    expect(emptySitemap).toContain('/assets/samuel-profile.webp</image:loc>')
+    expect(emptySitemap).not.toContain('/api/')
+
+    const populatedSitemap = buildSitemapXml(
+      DEFAULT_PORTFOLIO,
+      'https://sji.sjip.workers.dev',
+      '2026-12-07T00:00:00Z',
+      [{ slug: 'qa-audit', title: 'QA Audit', updatedAt: '2026-12-07T00:00:00Z' }],
+      [
+        {
+          slug: 'aws-ccp',
+          title: 'AWS CCP',
+          attachment: { type: 'image', src: '/media/aws.png' },
+          documentVisibility: 'public_preview',
+          updatedAt: '2026-12-07T00:00:00Z',
+        },
+      ]
+    )
+    expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/services</loc>')
+    expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/services/qa-audit</loc>')
+    expect(populatedSitemap).toContain('<loc>https://sji.sjip.workers.dev/credentials</loc>')
+    expect(populatedSitemap).toContain('<image:loc>https://sji.sjip.workers.dev/media/aws.png</image:loc>')
+  })
+
+  it('builds BingSiteAuth.xml only when a token is configured', () => {
+    expect(buildBingSiteAuthXml('')).toBe('')
+    const xml = buildBingSiteAuthXml('ABC123DEF456')
+    expect(xml).toContain('<user>ABC123DEF456</user>')
+    expect(xml).toContain('<users>')
   })
 })

@@ -106,6 +106,37 @@ export function toAbsoluteUrl(rawUrl, origin = DEFAULT_CANONICAL_ORIGIN) {
   return ''
 }
 
+export function isCrawlablePublicAssetUrl(absUrl = '') {
+  if (typeof absUrl !== 'string' || !absUrl.trim()) return false
+  try {
+    const parsed = new URL(absUrl.trim())
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false
+    }
+    return !/^\/api(\/|$)/i.test(parsed.pathname)
+  } catch {
+    return false
+  }
+}
+
+function preferOptimizedImageUrl(rawUrl, origin = DEFAULT_CANONICAL_ORIGIN) {
+  const abs = toAbsoluteUrl(rawUrl, origin)
+  if (!abs) return ''
+  try {
+    const parsed = new URL(abs)
+    const originParsed = new URL(origin)
+    if (
+      parsed.origin === originParsed.origin &&
+      parsed.pathname === '/assets/samuel-profile.png'
+    ) {
+      return `${origin}/assets/samuel-profile.webp`
+    }
+  } catch {
+    return abs
+  }
+  return abs
+}
+
 function dedupeStrings(items = [], limit = 60) {
   const seen = new Set()
   const result = []
@@ -181,7 +212,12 @@ function extractContactAndSocialLinks(portfolio, origin) {
   }
 }
 
-export function collectDynamicKeywords(portfolio) {
+export function collectDynamicKeywords(
+  portfolio,
+  publishedExperiences = [],
+  publishedServices = [],
+  publishedCredentials = []
+) {
   const { brandName, fullName } = extractFullName(portfolio)
   const seo = portfolio?.site?.seo || {}
   const orgName = String(seo.organizationName || 'chomkaTECH™').trim()
@@ -220,6 +256,24 @@ export function collectDynamicKeywords(portfolio) {
     }
   }
 
+  for (const exp of Array.isArray(publishedExperiences) ? publishedExperiences : []) {
+    if (!exp) continue
+    if (exp.title) candidates.push(exp.title)
+    if (exp.organization) candidates.push(exp.organization)
+    for (const skill of exp.skills || []) {
+      candidates.push(skill)
+    }
+  }
+
+  for (const svc of Array.isArray(publishedServices) ? publishedServices : []) {
+    if (!svc) continue
+    if (svc.title) candidates.push(svc.title)
+    if (svc.categoryName) candidates.push(svc.categoryName)
+    for (const skill of svc.relatedSkillNames || []) {
+      candidates.push(skill)
+    }
+  }
+
   if (portfolio?.training?.visible !== false) {
     if (portfolio.training?.metaValue) {
       candidates.push(portfolio.training.metaValue)
@@ -231,11 +285,22 @@ export function collectDynamicKeywords(portfolio) {
     }
   }
 
-  for (const cred of portfolio?.credentials || []) {
+  const credSource =
+    Array.isArray(publishedCredentials) && publishedCredentials.length > 0
+      ? publishedCredentials
+      : portfolio?.credentials || []
+  for (const cred of credSource) {
     if (!cred || cred.visible === false) continue
-    candidates.push(cred.title)
-    if (cred.institution && !cred.institution.includes('•')) {
-      candidates.push(cred.institution)
+    candidates.push(cred.publicTitle || cred.officialTitle || cred.title)
+    const issuer = cred.issuingOrganization || cred.institution || ''
+    if (issuer && !issuer.includes('•')) {
+      candidates.push(issuer)
+    }
+    for (const skill of cred.skills || []) {
+      candidates.push(skill)
+    }
+    for (const tech of cred.technologies || []) {
+      candidates.push(tech)
     }
   }
 
@@ -246,7 +311,7 @@ export function collectDynamicKeywords(portfolio) {
     }
   }
 
-  return dedupeStrings(candidates, 45)
+  return dedupeStrings(candidates, 50)
 }
 
 function inferImageMimeType(imageUrl) {
@@ -267,7 +332,8 @@ export function extractVerificationToken(rawValue) {
 export function resolveSeoMetadata(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
-  env = null
+  env = null,
+  extra = {}
 ) {
   const { brandName, fullName } = extractFullName(portfolio)
   const seo = portfolio?.site?.seo || {}
@@ -298,7 +364,12 @@ export function resolveSeoMetadata(
   const organizationName =
     String(seo.organizationName || '').trim() || 'chomkaTECH™'
   const location = String(seo.location || '').trim()
-  const keywords = collectDynamicKeywords(portfolio)
+  const keywords = collectDynamicKeywords(
+    portfolio,
+    extra?.experiences,
+    extra?.services,
+    extra?.credentials
+  )
 
   const aliases = dedupeStrings(
     [
@@ -516,9 +587,14 @@ export function buildJsonLdGraph(
   approvedReviews = [],
   publishedExperiences = [],
   publishedServices = [],
-  publishedCredentials = []
+  publishedCredentials = [],
+  routeContext = {}
 ) {
-  const meta = resolveSeoMetadata(portfolio, origin, env)
+  const meta = resolveSeoMetadata(portfolio, origin, env, {
+    experiences: publishedExperiences,
+    services: publishedServices,
+    credentials: publishedCredentials,
+  })
   const sortedProjects = sortProjectsByStatusAndTimeline(portfolio?.projects || [])
   const visibleExtras = (portfolio?.extras || []).filter(
     (item) => item && item.visible !== false
@@ -551,8 +627,13 @@ export function buildJsonLdGraph(
     60
   )
 
-  const portraitAbs = toAbsoluteUrl(portfolio?.about?.image?.src || '', origin)
-  const personImages = dedupeStrings([portraitAbs, meta.ogImageUrl], 4)
+  const portraitAbs = preferOptimizedImageUrl(
+    portfolio?.about?.image?.src || '',
+    origin
+  )
+  const personImages = dedupeStrings([portraitAbs, meta.ogImageUrl], 4).filter(
+    isCrawlablePublicAssetUrl
+  )
 
   const alumniOf = visibleCredentials
     .filter(
@@ -566,12 +647,27 @@ export function buildJsonLdGraph(
     }))
 
   const hasCredential = visibleCredentials.map((cred) => {
+    const rawAttach =
+      cred.documentVisibility !== 'private' &&
+      cred.attachment?.src &&
+      cred.attachment.type !== 'pdf'
+        ? toAbsoluteUrl(cred.attachment.src, origin)
+        : ''
+    const attachUrl = isCrawlablePublicAssetUrl(rawAttach) ? rawAttach : ''
     const entry = {
       '@type': 'EducationalOccupationalCredential',
+      ...(cred.slug ? { '@id': `${origin}/credentials/${cred.slug}#credential` } : {}),
       name: cred.officialTitle || cred.title,
+      ...(cred.publicTitle &&
+      cred.officialTitle &&
+      cred.publicTitle !== cred.officialTitle
+        ? { alternateName: cred.publicTitle }
+        : {}),
       credentialCategory: cred.credentialTypeLabel || cred.label || 'Credential',
       description: cred.description || cred.shortDescription || undefined,
-      ...(cred.issueDate ? { dateCreated: cred.issueDate } : {}),
+      ...(cred.issueDate || cred.completionDate
+        ? { dateCreated: cred.issueDate || cred.completionDate }
+        : {}),
       ...(cred.expiryDate ? { expires: cred.expiryDate } : {}),
       ...(cred.credentialId ? { identifier: cred.credentialId } : {}),
       recognizedBy: (cred.issuingOrganization || cred.institution)
@@ -585,9 +681,8 @@ export function buildJsonLdGraph(
         ? `${origin}/credentials/${cred.slug}`
         : cred.verificationUrl
           ? cred.verificationUrl
-          : cred.attachment?.src
-            ? toAbsoluteUrl(cred.attachment.src, origin) || undefined
-            : undefined,
+          : attachUrl || undefined,
+      ...(cred.slug && cred.verificationUrl ? { sameAs: cred.verificationUrl } : {}),
     }
     return JSON.parse(JSON.stringify(entry))
   })
@@ -621,24 +716,44 @@ export function buildJsonLdGraph(
     return ''
   })()
 
-  const confirmedOccupations = confirmedExperiences.map((exp) => ({
-    '@type': 'Role',
-    roleName: exp.title,
-    ...(exp.startDate ? { startDate: exp.startDate } : {}),
-    ...(exp.endDate && !exp.isCurrent ? { endDate: exp.endDate } : {}),
-    ...(exp.shortDescription
-      ? { description: stripMarkdownBold(exp.shortDescription) }
-      : {}),
-    ...(exp.organization
-      ? {
-          memberOf: {
-            '@type': 'Organization',
-            name: exp.organization,
-            ...(exp.organizationUrl ? { url: exp.organizationUrl } : {}),
-          },
-        }
-      : {}),
-  }))
+  const occupations = []
+  const seenOccupations = new Set()
+  for (const exp of confirmedExperiences) {
+    const occName = String(exp?.title || '').trim()
+    if (!occName) continue
+    const occKey = occName.toLowerCase()
+    if (seenOccupations.has(occKey)) continue
+    seenOccupations.add(occKey)
+    occupations.push({
+      '@type': 'Occupation',
+      name: occName,
+      ...(exp.shortDescription
+        ? { description: stripMarkdownBold(exp.shortDescription) }
+        : {}),
+    })
+  }
+
+  const externalOrganizationRoles = confirmedExperiences
+    .filter((exp) => {
+      const org = String(exp?.organization || '').trim()
+      if (!org) return false
+      const lower = org.toLowerCase()
+      return lower !== orgNameLower && lower !== orgPlainLower
+    })
+    .map((exp) => ({
+      '@type': 'OrganizationRole',
+      roleName: exp.title,
+      ...(exp.startDate ? { startDate: exp.startDate } : {}),
+      ...(exp.endDate && !exp.isCurrent ? { endDate: exp.endDate } : {}),
+      ...(exp.shortDescription
+        ? { description: stripMarkdownBold(exp.shortDescription) }
+        : {}),
+      worksFor: {
+        '@type': 'Organization',
+        name: exp.organization,
+        ...(exp.organizationUrl ? { url: exp.organizationUrl } : {}),
+      },
+    }))
 
   const personNode = {
     '@type': 'Person',
@@ -657,15 +772,20 @@ export function buildJsonLdGraph(
     description: meta.description,
     url: `${origin}/`,
     mainEntityOfPage: { '@id': `${origin}/#webpage` },
-    image: personImages.length === 1 ? personImages[0] : personImages,
+    ...(personImages.length === 1
+      ? { image: personImages[0] }
+      : personImages.length > 1
+        ? { image: personImages }
+        : {}),
     ...(meta.email ? { email: `mailto:${meta.email}` } : {}),
     ...(meta.location
       ? { homeLocation: { '@type': 'Place', name: meta.location } }
       : {}),
-    worksFor: { '@id': `${origin}/#organization` },
-    ...(confirmedOccupations.length > 0
-      ? { hasOccupation: confirmedOccupations }
-      : {}),
+    worksFor:
+      externalOrganizationRoles.length > 0
+        ? [{ '@id': `${origin}/#organization` }, ...externalOrganizationRoles]
+        : { '@id': `${origin}/#organization` },
+    ...(occupations.length > 0 ? { hasOccupation: occupations } : {}),
     ...(alumniOf.length > 0 ? { alumniOf } : {}),
     ...(hasCredential.length > 0 ? { hasCredential } : {}),
     ...(knowsAbout.length > 0 ? { knowsAbout } : {}),
@@ -684,6 +804,7 @@ export function buildJsonLdGraph(
     name: meta.organizationName,
     alternateName: meta.organizationName.replace(/™/g, '').trim(),
     url: `${origin}/`,
+    logo: `${origin}/favicon.png`,
     founder: { '@id': `${origin}/#person` },
     description:
       'Software and technology company founded by Samuel John-Ibro focused on building practical digital products, cloud systems, AI solutions, and creative platforms.',
@@ -734,12 +855,22 @@ export function buildJsonLdGraph(
     publisher: { '@id': `${origin}/#person` },
   }
 
+  const pickCrawlableProjectImage = (item) => {
+    for (const candidate of [item?.previewImage, resolveProjectLogo(item)?.src]) {
+      const abs = toAbsoluteUrl(candidate || '', origin)
+      if (abs && isCrawlablePublicAssetUrl(abs)) {
+        return abs
+      }
+    }
+    return ''
+  }
+
   const workItems = [
     ...sortedProjects.map((project) => ({
       title: project.title,
       description: project.description,
       url: toAbsoluteUrl(project.liveUrl || '', origin) || `${origin}/#projects`,
-      image: toAbsoluteUrl(resolveProjectLogo(project)?.src || '', origin),
+      image: pickCrawlableProjectImage(project),
       keywords: (project.tags || []).join(', '),
       status: isProjectLive(project) ? 'Published' : 'In Development',
     })),
@@ -749,7 +880,7 @@ export function buildJsonLdGraph(
       url:
         toAbsoluteUrl(extra.ctaHref || extra.liveUrl || '', origin) ||
         `${origin}/#extras`,
-      image: toAbsoluteUrl(resolveProjectLogo(extra)?.src || '', origin),
+      image: pickCrawlableProjectImage(extra),
       keywords: (extra.tags || []).join(', '),
       status: extra.isLive ? 'Published' : 'Featured',
     })),
@@ -783,7 +914,7 @@ export function buildJsonLdGraph(
   const trainingImages = (portfolio?.training?.media || [])
     .filter((m) => m && m.visible !== false && m.type === 'image' && m.src)
     .map((m) => toAbsoluteUrl(m.src, origin))
-    .filter(Boolean)
+    .filter(isCrawlablePublicAssetUrl)
 
   const trainingNode =
     portfolio?.training?.visible !== false
@@ -803,6 +934,344 @@ export function buildJsonLdGraph(
         }
       : null
 
+  const buildServiceSchemaItem = (svc, includeFull = false) => {
+    const heroAbs = svc?.heroImageUrl ? toAbsoluteUrl(svc.heroImageUrl, origin) : ''
+    return {
+      '@type': 'Service',
+      ...(svc?.slug ? { '@id': `${origin}/services/${svc.slug}#service` } : {}),
+      name: svc.title,
+      description: stripMarkdownBold(
+        (includeFull ? svc.fullDescription : '') ||
+          svc.shortDescription ||
+          svc.tagline ||
+          ''
+      ),
+      url: `${origin}/services/${svc.slug}`,
+      provider: { '@id': `${origin}/#person` },
+      ...(svc.categoryName ? { serviceType: svc.categoryName } : {}),
+      ...(heroAbs && isCrawlablePublicAssetUrl(heroAbs) ? { image: heroAbs } : {}),
+      ...(svc.priceVisible && svc.basePriceMinor > 0
+        ? {
+            offers: {
+              '@type': 'Offer',
+              price: (Number(svc.basePriceMinor) / 100).toFixed(2),
+              priceCurrency: svc.currency || 'USD',
+              availability:
+                svc.availabilityStatus === 'unavailable'
+                  ? 'https://schema.org/OutOfStock'
+                  : 'https://schema.org/InStock',
+            },
+          }
+        : {}),
+    }
+  }
+
+  const servicesListNode =
+    Array.isArray(publishedServices) && publishedServices.length > 0
+      ? {
+          '@type': 'ItemList',
+          '@id': `${origin}/#services`,
+          name: portfolio?.servicesSection?.heading || 'Services & engagements',
+          numberOfItems: publishedServices.length,
+          itemListElement: publishedServices.map((svc, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            item: buildServiceSchemaItem(svc, false),
+          })),
+        }
+      : null
+
+  const cleanPath =
+    String(routeContext?.pathname || '/').replace(/\/+$/, '') || '/'
+
+  if (cleanPath === '/services') {
+    const routeMeta = resolveRouteSeoMetadata(portfolio, origin, env, {
+      pathname: '/services',
+      publishedServicesCount: Array.isArray(publishedServices)
+        ? publishedServices.length
+        : 0,
+    })
+    const breadcrumbNode = {
+      '@type': 'BreadcrumbList',
+      '@id': `${origin}/services#breadcrumb`,
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: meta.brandName,
+          item: `${origin}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Services',
+          item: `${origin}/services`,
+        },
+      ],
+    }
+    const webpageNode = {
+      '@type': 'CollectionPage',
+      '@id': `${origin}/services#webpage`,
+      url: `${origin}/services`,
+      name: routeMeta.title,
+      description: routeMeta.description,
+      inLanguage: 'en',
+      isPartOf: { '@id': `${origin}/#website` },
+      about: { '@id': `${origin}/#person` },
+      breadcrumb: { '@id': `${origin}/services#breadcrumb` },
+      ...(servicesListNode ? { mainEntity: { '@id': `${origin}/#services` } } : {}),
+      ...(updatedAt ? { dateModified: updatedAt } : {}),
+    }
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        personNode,
+        orgNode,
+        websiteNode,
+        webpageNode,
+        breadcrumbNode,
+        ...(servicesListNode ? [servicesListNode] : []),
+      ],
+    }
+  }
+
+  if (cleanPath.startsWith('/services/') && routeContext?.service) {
+    const svc = routeContext.service
+    const routeMeta = resolveRouteSeoMetadata(portfolio, origin, env, {
+      pathname: cleanPath,
+      service: svc,
+    })
+    const svcUrl = `${origin}/services/${svc.slug}`
+    const breadcrumbNode = {
+      '@type': 'BreadcrumbList',
+      '@id': `${svcUrl}#breadcrumb`,
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: meta.brandName,
+          item: `${origin}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Services',
+          item: `${origin}/services`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 3,
+          name: svc.title,
+          item: svcUrl,
+        },
+      ],
+    }
+    const serviceNode = buildServiceSchemaItem(svc, true)
+    const webpageNode = {
+      '@type': 'ItemPage',
+      '@id': `${svcUrl}#webpage`,
+      url: svcUrl,
+      name: routeMeta.title,
+      description: routeMeta.description,
+      inLanguage: 'en',
+      isPartOf: { '@id': `${origin}/#website` },
+      about: { '@id': `${origin}/#person` },
+      mainEntity: { '@id': `${svcUrl}#service` },
+      breadcrumb: { '@id': `${svcUrl}#breadcrumb` },
+      ...(svc.updatedAt || updatedAt
+        ? { dateModified: svc.updatedAt || updatedAt }
+        : {}),
+    }
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        personNode,
+        orgNode,
+        websiteNode,
+        webpageNode,
+        breadcrumbNode,
+        serviceNode,
+      ],
+    }
+  }
+
+  if (cleanPath === '/credentials') {
+    const routeMeta = resolveRouteSeoMetadata(portfolio, origin, env, {
+      pathname: '/credentials',
+      publishedCredentialsCount: visibleCredentials.length,
+    })
+    const breadcrumbNode = {
+      '@type': 'BreadcrumbList',
+      '@id': `${origin}/credentials#breadcrumb`,
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: meta.brandName,
+          item: `${origin}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Credentials',
+          item: `${origin}/credentials`,
+        },
+      ],
+    }
+    const credentialsListNode =
+      hasCredential.length > 0
+        ? {
+            '@type': 'ItemList',
+            '@id': `${origin}/#credentials`,
+            name:
+              portfolio?.credentialsSection?.heading ||
+              'Credentials & Certifications',
+            numberOfItems: hasCredential.length,
+            itemListElement: hasCredential.map((item, idx) => ({
+              '@type': 'ListItem',
+              position: idx + 1,
+              item,
+            })),
+          }
+        : null
+    const webpageNode = {
+      '@type': 'CollectionPage',
+      '@id': `${origin}/credentials#webpage`,
+      url: `${origin}/credentials`,
+      name: routeMeta.title,
+      description: routeMeta.description,
+      inLanguage: 'en',
+      isPartOf: { '@id': `${origin}/#website` },
+      about: { '@id': `${origin}/#person` },
+      ...(credentialsListNode
+        ? { mainEntity: { '@id': `${origin}/#credentials` } }
+        : {}),
+      breadcrumb: { '@id': `${origin}/credentials#breadcrumb` },
+      ...(updatedAt ? { dateModified: updatedAt } : {}),
+    }
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        personNode,
+        orgNode,
+        websiteNode,
+        webpageNode,
+        breadcrumbNode,
+        ...(credentialsListNode ? [credentialsListNode] : []),
+      ],
+    }
+  }
+
+  if (cleanPath.startsWith('/credentials/') && routeContext?.credential) {
+    const cred = routeContext.credential
+    const routeMeta = resolveRouteSeoMetadata(portfolio, origin, env, {
+      pathname: cleanPath,
+      credential: cred,
+    })
+    const credUrl = `${origin}/credentials/${cred.slug}`
+    const credTitle = cred.publicTitle || cred.officialTitle || cred.title
+    const credTopics = dedupeStrings(
+      [...(cred.skills || []), ...(cred.technologies || [])],
+      20
+    )
+    const rawCredImg =
+      cred.documentVisibility !== 'private' &&
+      cred.attachment?.src &&
+      cred.attachment.type !== 'pdf'
+        ? toAbsoluteUrl(cred.attachment.src, origin)
+        : ''
+    const credImg = isCrawlablePublicAssetUrl(rawCredImg) ? rawCredImg : ''
+
+    const breadcrumbNode = {
+      '@type': 'BreadcrumbList',
+      '@id': `${credUrl}#breadcrumb`,
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: meta.brandName,
+          item: `${origin}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Credentials',
+          item: `${origin}/credentials`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 3,
+          name: credTitle,
+          item: credUrl,
+        },
+      ],
+    }
+
+    const credentialNode = JSON.parse(
+      JSON.stringify({
+        '@type': 'EducationalOccupationalCredential',
+        '@id': `${credUrl}#credential`,
+        name: cred.officialTitle || credTitle,
+        ...(cred.publicTitle &&
+        cred.officialTitle &&
+        cred.publicTitle !== cred.officialTitle
+          ? { alternateName: cred.publicTitle }
+          : {}),
+        credentialCategory:
+          cred.credentialTypeLabel || cred.label || 'Credential',
+        description: stripMarkdownBold(
+          cred.fullDescription || cred.shortDescription || cred.summary || ''
+        ),
+        ...(cred.issueDate || cred.completionDate
+          ? { dateCreated: cred.issueDate || cred.completionDate }
+          : {}),
+        ...(cred.expiryDate ? { expires: cred.expiryDate } : {}),
+        ...(cred.credentialId ? { identifier: cred.credentialId } : {}),
+        ...(cred.issuingOrganization || cred.institution
+          ? {
+              recognizedBy: {
+                '@type': 'Organization',
+                name: cred.issuingOrganization || cred.institution,
+                ...(cred.issuerUrl ? { url: cred.issuerUrl } : {}),
+              },
+            }
+          : {}),
+        url: credUrl,
+        ...(cred.verificationUrl ? { sameAs: cred.verificationUrl } : {}),
+        ...(credTopics.length > 0 ? { about: credTopics } : {}),
+        ...(credImg ? { image: credImg } : {}),
+      })
+    )
+
+    const webpageNode = {
+      '@type': 'ItemPage',
+      '@id': `${credUrl}#webpage`,
+      url: credUrl,
+      name: routeMeta.title,
+      description: routeMeta.description,
+      inLanguage: 'en',
+      isPartOf: { '@id': `${origin}/#website` },
+      about: { '@id': `${origin}/#person` },
+      mainEntity: { '@id': `${credUrl}#credential` },
+      breadcrumb: { '@id': `${credUrl}#breadcrumb` },
+      ...(cred.updatedAt || updatedAt
+        ? { dateModified: cred.updatedAt || updatedAt }
+        : {}),
+    }
+
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        personNode,
+        orgNode,
+        websiteNode,
+        webpageNode,
+        breadcrumbNode,
+        credentialNode,
+      ],
+    }
+  }
+
   const breadcrumbNode = {
     '@type': 'BreadcrumbList',
     '@id': `${origin}/#breadcrumb`,
@@ -817,7 +1286,7 @@ export function buildJsonLdGraph(
   }
 
   const webpageNode = {
-    '@type': ['ProfilePage', 'WebPage'],
+    '@type': 'ProfilePage',
     '@id': `${origin}/#webpage`,
     url: `${origin}/`,
     name: meta.title,
@@ -833,6 +1302,7 @@ export function buildJsonLdGraph(
       ...(meta.ogImageWidth ? { width: Number(meta.ogImageWidth) } : {}),
       ...(meta.ogImageHeight ? { height: Number(meta.ogImageHeight) } : {}),
     },
+    dateCreated: '2024-06-01T00:00:00Z',
     ...(updatedAt ? { dateModified: updatedAt } : {}),
     speakable: {
       '@type': 'SpeakableSpecification',
@@ -844,41 +1314,6 @@ export function buildJsonLdGraph(
       ],
     },
   }
-
-  const servicesListNode =
-    Array.isArray(publishedServices) && publishedServices.length > 0
-      ? {
-          '@type': 'ItemList',
-          '@id': `${origin}/#services`,
-          name: portfolio?.servicesSection?.heading || 'Services & engagements',
-          numberOfItems: publishedServices.length,
-          itemListElement: publishedServices.map((svc, idx) => ({
-            '@type': 'ListItem',
-            position: idx + 1,
-            item: {
-              '@type': 'Service',
-              name: svc.title,
-              description: stripMarkdownBold(svc.shortDescription || svc.tagline || ''),
-              url: `${origin}/services/${svc.slug}`,
-              provider: { '@id': `${origin}/#person` },
-              ...(svc.categoryName ? { serviceType: svc.categoryName } : {}),
-              ...(svc.priceVisible && svc.basePriceMinor > 0
-                ? {
-                    offers: {
-                      '@type': 'Offer',
-                      price: (Number(svc.basePriceMinor) / 100).toFixed(2),
-                      priceCurrency: svc.currency || 'USD',
-                      availability:
-                        svc.availabilityStatus === 'unavailable'
-                          ? 'https://schema.org/OutOfStock'
-                          : 'https://schema.org/InStock',
-                    },
-                  }
-                : {}),
-            },
-          })),
-        }
-      : null
 
   const graph = [
     personNode,
@@ -898,46 +1333,39 @@ export function buildJsonLdGraph(
 }
 
 export function buildRobotsTxt(origin = DEFAULT_CANONICAL_ORIGIN) {
-  return [
-    'User-agent: LinkedInBot',
-    'Allow: /',
-    '',
-    'User-agent: Twitterbot',
-    'Allow: /',
-    '',
-    'User-agent: facebookexternalhit',
-    'Allow: /',
-    '',
-    'User-agent: Facebot',
-    'Allow: /',
-    '',
-    'User-agent: Slackbot',
-    'Allow: /',
-    '',
-    'User-agent: Discordbot',
-    'Allow: /',
-    '',
-    'User-agent: WhatsApp',
-    'Allow: /',
-    '',
-    'User-agent: Applebot',
-    'Allow: /',
-    '',
-    'User-agent: Embedly',
-    'Allow: /',
-    '',
-    'User-agent: Iframely',
-    'Allow: /',
-    '',
-    'User-agent: *',
+  const sharedBotDirectives = [
     'Allow: /',
     'Disallow: /api/',
     'Disallow: /admin',
     'Disallow: /orders/',
+  ]
+  const socialAndSearchAgents = [
+    'LinkedInBot',
+    'Twitterbot',
+    'facebookexternalhit',
+    'Facebot',
+    'Slackbot',
+    'Discordbot',
+    'WhatsApp',
+    'Applebot',
+    'Embedly',
+    'Iframely',
+  ]
+
+  const lines = []
+  for (const agent of socialAndSearchAgents) {
+    lines.push(`User-agent: ${agent}`, ...sharedBotDirectives, '')
+  }
+
+  lines.push(
+    'User-agent: *',
+    ...sharedBotDirectives,
     '',
     `Sitemap: ${origin}/sitemap.xml`,
-    '',
-  ].join('\n')
+    ''
+  )
+
+  return lines.join('\n')
 }
 
 function escapeXml(value = '') {
@@ -949,13 +1377,32 @@ function escapeXml(value = '') {
     .replace(/'/g, '&apos;')
 }
 
+export function buildBingSiteAuthXml(verificationToken = '') {
+  const token = extractVerificationToken(verificationToken)
+  if (!token) return ''
+  return `<?xml version="1.0"?>\n<users>\n  <user>${escapeXml(token)}</user>\n</users>\n`
+}
+
 export function resolveRouteSeoMetadata(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
   env = null,
-  { pathname = '/', service = null, credential = null } = {}
+  {
+    pathname = '/',
+    service = null,
+    credential = null,
+    publishedServicesCount = null,
+    publishedCredentialsCount = null,
+    experiences = [],
+    services = [],
+    credentials = [],
+  } = {}
 ) {
-  const base = resolveSeoMetadata(portfolio, origin, env)
+  const base = resolveSeoMetadata(portfolio, origin, env, {
+    experiences,
+    services: service ? [service, ...services] : services,
+    credentials: credential ? [credential, ...credentials] : credentials,
+  })
   const cleanPath = String(pathname || '/').replace(/\/+$/, '') || '/'
 
   if (cleanPath.startsWith('/orders/')) {
@@ -969,6 +1416,10 @@ export function resolveRouteSeoMetadata(
   }
 
   if (cleanPath === '/services') {
+    const robots =
+      publishedServicesCount === 0
+        ? 'noindex, follow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
     return {
       ...base,
       title: `Services — ${base.brandName}`,
@@ -976,7 +1427,7 @@ export function resolveRouteSeoMetadata(
         portfolio?.servicesSection?.intro ||
         `Software engineering, cloud architecture, QA testing, and consulting services by ${base.brandName}.`,
       canonicalUrl: `${origin}/services`,
-      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+      robots,
     }
   }
 
@@ -996,6 +1447,10 @@ export function resolveRouteSeoMetadata(
   }
 
   if (cleanPath === '/credentials') {
+    const robots =
+      publishedCredentialsCount === 0
+        ? 'noindex, follow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
     return {
       ...base,
       title: `Credentials & Certifications — ${base.brandName}`,
@@ -1003,7 +1458,7 @@ export function resolveRouteSeoMetadata(
         portfolio?.credentialsSection?.summary ||
         `Verified academic degree, cloud certifications, and technical credentials earned by ${base.brandName}.`,
       canonicalUrl: `${origin}/credentials`,
-      robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+      robots,
     }
   }
 
@@ -1031,6 +1486,18 @@ export function resolveRouteSeoMetadata(
   }
 }
 
+function formatImageXmlBlock(img) {
+  return `    <image:image>
+      <image:loc>${escapeXml(img.loc)}</image:loc>${
+    img.title ? `\n      <image:title>${escapeXml(img.title)}</image:title>` : ''
+  }${
+    img.caption
+      ? `\n      <image:caption>${escapeXml(stripMarkdownBold(img.caption))}</image:caption>`
+      : ''
+  }
+    </image:image>`
+}
+
 export function buildSitemapXml(
   portfolio,
   origin = DEFAULT_CANONICAL_ORIGIN,
@@ -1048,8 +1515,9 @@ export function buildSitemapXml(
   const imageEntries = []
   const seenImages = new Set()
   const addImage = (rawSrc, title, caption = '') => {
-    const abs = toAbsoluteUrl(rawSrc, origin)
+    const abs = preferOptimizedImageUrl(rawSrc, origin)
     if (!abs || seenImages.has(abs)) return
+    if (!isCrawlablePublicAssetUrl(abs)) return
     if (/\.pdf(\?|$|#)/i.test(abs)) return
     seenImages.add(abs)
     imageEntries.push({ loc: abs, title, caption })
@@ -1123,64 +1591,90 @@ export function buildSitemapXml(
     }
   }
 
-  const imageXml = imageEntries
-    .map(
-      (img) => `    <image:image>
-      <image:loc>${escapeXml(img.loc)}</image:loc>${
-        img.title
-          ? `\n      <image:title>${escapeXml(img.title)}</image:title>`
-          : ''
-      }${
-        img.caption
-          ? `\n      <image:caption>${escapeXml(stripMarkdownBold(img.caption))}</image:caption>`
-          : ''
-      }
-    </image:image>`
-    )
-    .join('\n')
+  const imageXml = imageEntries.map(formatImageXmlBlock).join('\n')
 
-  const extraUrls = [
-    `<url>
-    <loc>${escapeXml(`${origin}/services`)}</loc>
-    <lastmod>${escapeXml(lastModDate)}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
-  </url>`,
-    `<url>
-    <loc>${escapeXml(`${origin}/credentials`)}</loc>
-    <lastmod>${escapeXml(lastModDate)}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.85</priority>
-  </url>`,
-    ...(Array.isArray(publishedServices) ? publishedServices : []).map(
-      (svc) => `  <url>
-    <loc>${escapeXml(`${origin}/services/${svc.slug}`)}</loc>
-    <lastmod>${escapeXml((svc.updatedAt || lastModDate).slice(0, 10))}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>`
-    ),
-    ...(Array.isArray(publishedCredentials) ? publishedCredentials : []).map(
-      (cred) => `  <url>
-    <loc>${escapeXml(`${origin}/credentials/${cred.slug}`)}</loc>
-    <lastmod>${escapeXml((cred.updatedAt || lastModDate).slice(0, 10))}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>`
-    ),
-  ].join('\n')
+  const servicesList = Array.isArray(publishedServices) ? publishedServices : []
+  const credentialsList = Array.isArray(publishedCredentials)
+    ? publishedCredentials
+    : []
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
-  <url>
+  const urlBlocks = [
+    `  <url>
     <loc>${escapeXml(`${origin}/`)}</loc>
     <lastmod>${escapeXml(lastModDate)}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
 ${imageXml}
-  </url>
-  ${extraUrls}
+  </url>`,
+  ]
+
+  if (servicesList.length > 0) {
+    urlBlocks.push(`  <url>
+    <loc>${escapeXml(`${origin}/services`)}</loc>
+    <lastmod>${escapeXml(lastModDate)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>`)
+
+    for (const svc of servicesList) {
+      const heroAbs = svc?.heroImageUrl
+        ? preferOptimizedImageUrl(svc.heroImageUrl, origin)
+        : ''
+      const svcImageXml =
+        heroAbs &&
+        isCrawlablePublicAssetUrl(heroAbs) &&
+        !/\.pdf(\?|$|#)/i.test(heroAbs)
+          ? `\n${formatImageXmlBlock({
+              loc: heroAbs,
+              title: `${svc.title} — ${brandName}`,
+              caption: svc.tagline || svc.shortDescription || '',
+            })}`
+          : ''
+      urlBlocks.push(`  <url>
+    <loc>${escapeXml(`${origin}/services/${svc.slug}`)}</loc>
+    <lastmod>${escapeXml((svc.updatedAt || lastModDate).slice(0, 10))}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>${svcImageXml}
+  </url>`)
+    }
+  }
+
+  if (credentialsList.length > 0) {
+    urlBlocks.push(`  <url>
+    <loc>${escapeXml(`${origin}/credentials`)}</loc>
+    <lastmod>${escapeXml(lastModDate)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>`)
+
+    for (const cred of credentialsList) {
+      const credImgAbs =
+        cred?.documentVisibility !== 'private' &&
+        cred?.attachment?.src &&
+        cred.attachment.type !== 'pdf'
+          ? preferOptimizedImageUrl(cred.attachment.src, origin)
+          : ''
+      const credImageXml =
+        credImgAbs && isCrawlablePublicAssetUrl(credImgAbs)
+          ? `\n${formatImageXmlBlock({
+              loc: credImgAbs,
+              title: `${cred.publicTitle || cred.officialTitle || cred.title} — ${brandName}`,
+              caption: cred.shortDescription || cred.issuingOrganization || '',
+            })}`
+          : ''
+      urlBlocks.push(`  <url>
+    <loc>${escapeXml(`${origin}/credentials/${cred.slug}`)}</loc>
+    <lastmod>${escapeXml((cred.updatedAt || lastModDate).slice(0, 10))}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>${credImageXml}
+  </url>`)
+    }
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${urlBlocks.join('\n')}
 </urlset>
 `
 }

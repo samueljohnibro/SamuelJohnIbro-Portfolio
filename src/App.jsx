@@ -8,6 +8,7 @@ import { PortfolioPage } from './components/PortfolioPage.jsx'
 import { ServiceDetailPage } from './components/ServiceDetailPage.jsx'
 import { ServicesCatalogPage } from './components/ServicesCatalogPage.jsx'
 import { DEFAULT_PORTFOLIO, normalizePortfolioData } from './data/defaultPortfolio.js'
+import { syncDocumentSeo } from './seo/syncDocumentSeo.js'
 
 const AdminApp = lazy(() => import('./admin/AdminApp.jsx'))
 
@@ -160,6 +161,35 @@ function App({
       active = false
     }
   }, [routeMode, pathname, services.length, credentials.length, initialData])
+
+  useEffect(() => {
+    if (routeMode !== 'portfolio' || pathname === '/') return
+    const matchedService = pathname.startsWith('/services/')
+      ? services.find((s) => s.slug === pathname.slice('/services/'.length).split('/')[0]) || null
+      : null
+    const matchedCredential = pathname.startsWith('/credentials/')
+      ? credentials.find((c) => c.slug === pathname.slice('/credentials/'.length).split('/')[0]) || null
+      : null
+
+    syncDocumentSeo({
+      portfolio: portfolioData,
+      pathname,
+      reviews: initialReviews || [],
+      experiences: initialExperiences || [],
+      services,
+      credentials,
+      service: matchedService,
+      credential: matchedCredential,
+    })
+  }, [
+    routeMode,
+    pathname,
+    portfolioData,
+    services,
+    credentials,
+    initialReviews,
+    initialExperiences,
+  ])
 
   if (routeMode === 'checking') {
     return (

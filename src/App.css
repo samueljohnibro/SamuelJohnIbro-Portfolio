@@ -909,7 +909,7 @@ main {
   font-weight: 700;
 }
 
-.hero-section h1 {
+.hero-headline-stage {
   position: relative;
   width: 100%;
   max-width: 950px;
@@ -919,6 +919,16 @@ main {
   line-height: 0.99;
   letter-spacing: -0.055em;
   font-weight: 800;
+}
+
+.hero-section h1 {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  color: var(--muted);
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
 }
 
 .hero-section h1.hero-headline-animated {
@@ -7923,7 +7933,7 @@ button:focus:not(:focus-visible) {
     left: 35%;
   }
 
-  .hero-section h1 {
+  .hero-headline-stage {
     font-size: clamp(2.55rem, 11.5vw, 3.8rem);
     letter-spacing: -0.055em;
   }
@@ -8220,7 +8230,7 @@ button:focus:not(:focus-visible) {
     padding: 6px 12px;
   }
 
-  .hero-section h1 {
+  .hero-headline-stage {
     margin-top: 17px;
     font-size: clamp(2.75rem, 14vw, 4rem);
   }
@@ -8375,7 +8385,7 @@ button:focus:not(:focus-visible) {
     padding-top: 110px;
   }
 
-  .hero-section h1 {
+  .hero-headline-stage {
     font-size: clamp(2.55rem, 14vw, 3.4rem);
   }
 

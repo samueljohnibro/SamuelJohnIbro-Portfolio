@@ -10,11 +10,7 @@ import {
   computeReviewsSummary,
   removeMyReviewSession,
 } from '../data/reviewsMeta.js'
-import {
-  buildJsonLdGraph,
-  resolveCanonicalOrigin,
-  resolveSeoMetadata,
-} from '../seo/portfolioSeo.js'
+import { syncDocumentSeo } from '../seo/syncDocumentSeo.js'
 import '../styles/commerce.css'
 import { renderRichText } from '../utils/richText.jsx'
 import { CredentialModal } from './CredentialModal.jsx'
@@ -367,68 +363,14 @@ export function PortfolioPage({
 
   // Sync document SEO metadata & JSON-LD structured data dynamically
   useEffect(() => {
-    if (typeof document === 'undefined') return
-    const origin = resolveCanonicalOrigin(
+    syncDocumentSeo({
       portfolio,
-      typeof window !== 'undefined' ? window.location.href : ''
-    )
-    const seoMeta = resolveSeoMetadata(portfolio, origin)
-
-    document.title = seoMeta.title
-
-    const setMeta = (selector, content) => {
-      if (!content) return
-      const el = document.querySelector(selector)
-      if (el) el.setAttribute('content', content)
-    }
-
-    setMeta('meta[name="description"]', seoMeta.description)
-    setMeta('meta[name="keywords"]', seoMeta.keywordsContent)
-    setMeta('meta[name="author"]', seoMeta.author)
-    setMeta('meta[property="og:url"]', seoMeta.canonicalUrl)
-    setMeta('meta[property="og:title"]', seoMeta.title)
-    setMeta('meta[property="og:description"]', seoMeta.description)
-    setMeta('meta[property="og:site_name"]', seoMeta.siteName)
-    setMeta('meta[property="og:image"]', seoMeta.ogImageUrl)
-    setMeta('meta[property="og:image:secure_url"]', seoMeta.ogImageUrl)
-    setMeta('meta[property="og:image:type"]', seoMeta.ogImageType)
-    setMeta('meta[property="og:image:width"]', seoMeta.ogImageWidth)
-    setMeta('meta[property="og:image:height"]', seoMeta.ogImageHeight)
-    setMeta('meta[property="og:image:alt"]', seoMeta.ogImageAlt)
-    setMeta('meta[name="twitter:card"]', seoMeta.twitterCard)
-    setMeta('meta[name="twitter:url"]', seoMeta.canonicalUrl)
-    setMeta('meta[name="twitter:title"]', seoMeta.title)
-    setMeta('meta[name="twitter:description"]', seoMeta.description)
-    setMeta('meta[name="twitter:image"]', seoMeta.ogImageUrl)
-    setMeta('meta[name="twitter:image:alt"]', seoMeta.ogImageAlt)
-
-    const oembedLink = document.querySelector(
-      'link[rel="alternate"][type="application/json+oembed"]'
-    )
-    if (oembedLink) {
-      oembedLink.setAttribute('href', seoMeta.oembedUrl)
-      oembedLink.setAttribute('title', seoMeta.title)
-    }
-
-    let ldScript = document.getElementById('sji-structured-data')
-    if (!ldScript) {
-      ldScript = document.createElement('script')
-      ldScript.id = 'sji-structured-data'
-      ldScript.type = 'application/ld+json'
-      document.head.appendChild(ldScript)
-    }
-    ldScript.textContent = JSON.stringify(
-      buildJsonLdGraph(
-        portfolio,
-        origin,
-        null,
-        null,
-        reviews,
-        experiences,
-        services,
-        relationalCredentials
-      )
-    )
+      pathname: '/',
+      reviews,
+      experiences,
+      services,
+      credentials: relationalCredentials,
+    })
   }, [portfolio, reviews, experiences, services, relationalCredentials])
 
   const handleOpenPreview = useCallback((project, triggerElement) => {
