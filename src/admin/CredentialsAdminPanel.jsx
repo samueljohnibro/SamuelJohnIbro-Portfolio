@@ -3,6 +3,7 @@ import {
   CREDENTIAL_TYPES,
   CREDENTIAL_VERIFICATION_STATUSES,
   DOCUMENT_VISIBILITIES,
+  isBoilerplateCredentialDescription,
   isReadableExtractedText,
 } from '../data/credentialsMeta.js'
 import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
@@ -483,8 +484,30 @@ function broadcastCredentialsUpdated() {
     }
   }
 
-  const handleAiGenerate = async (targetProfile = 'all', targetField = '') => {
+  const mergeProfileBIntoForm = (prev, p) => ({
+    ...prev,
+    selectedProfile: 'B',
+    publicTitle: p.publicTitle || prev.publicTitle,
+    shortDescription: p.summary || p.description || prev.shortDescription,
+    fullDescription: p.description || prev.fullDescription,
+    summary: p.summary || prev.summary,
+    professionalRelevance: p.professionalRelevance || prev.professionalRelevance,
+    category: p.suggestedCategory || prev.category,
+    outcomesText: (p.learningOutcomes || []).join('\n') || prev.outcomesText,
+    skillsText: (p.relevantSkills || []).join(', ') || prev.skillsText,
+    technologiesText: (p.technologies || []).join(', ') || prev.technologiesText,
+    tagsText: (p.suggestedTags || []).join(', ') || prev.tagsText,
+  })
+
+  const handleAiGenerate = async (
+    targetProfile = 'all',
+    targetField = '',
+    { autoApplyB = false } = {}
+  ) => {
     if (!editForm) return
+    const prevHadBoilerplateDesc = isBoilerplateCredentialDescription(
+      editForm.shortDescription
+    )
     setBusy(true)
     try {
       const res = await fetch(
@@ -506,9 +529,30 @@ function broadcastCredentialsUpdated() {
             data.aiMeta.failoverUsed ? ' · automatic failover' : ''
           }`
         : ''
-      onNotify?.(`AI profile(s) generated into draft review${via}.`, 'success')
+      if (targetProfile === 'all' || targetProfile === 'B' || autoApplyB) {
+        setActiveProfileTab('B')
+      }
       await loadCredentials()
-      if (data.credential) selectCredential(data.credential)
+      if (data.credential) {
+        await selectCredential(data.credential)
+        const profB = data.credential?.aiProfiles?.B?.data
+        const shouldAutoApply =
+          Boolean(profB) &&
+          (autoApplyB ||
+            ((targetProfile === 'all' || targetProfile === 'B') &&
+              prevHadBoilerplateDesc))
+        if (shouldAutoApply) {
+          setEditForm((prev) => (prev ? mergeProfileBIntoForm(prev, profB) : prev))
+          onNotify?.(
+            `AI generated flagship Profile B description & loaded it into the form${via}. Click Save Draft to publish it.`,
+            'success'
+          )
+        } else {
+          onNotify?.(`AI profile(s) generated into draft review${via}.`, 'success')
+        }
+      } else {
+        onNotify?.(`AI profile(s) generated into draft review${via}.`, 'success')
+      }
     } catch (err) {
       onNotify?.(err.message, 'error')
     } finally {
@@ -537,20 +581,7 @@ function broadcastCredentialsUpdated() {
         skillsText: (p.supportedSkills || []).join(', ') || prev.skillsText,
       }))
     } else if (profileKey === 'B') {
-      setEditForm((prev) => ({
-        ...prev,
-        selectedProfile: 'B',
-        publicTitle: p.publicTitle || prev.publicTitle,
-        shortDescription: p.summary || p.description || prev.shortDescription,
-        fullDescription: p.description || prev.fullDescription,
-        summary: p.summary || prev.summary,
-        professionalRelevance: p.professionalRelevance || prev.professionalRelevance,
-        category: p.suggestedCategory || prev.category,
-        outcomesText: (p.learningOutcomes || []).join('\n') || prev.outcomesText,
-        skillsText: (p.relevantSkills || []).join(', ') || prev.skillsText,
-        technologiesText: (p.technologies || []).join(', ') || prev.technologiesText,
-        tagsText: (p.suggestedTags || []).join(', ') || prev.tagsText,
-      }))
+      setEditForm((prev) => mergeProfileBIntoForm(prev, p))
     } else if (profileKey === 'C') {
       setEditForm((prev) => ({
         ...prev,
@@ -562,6 +593,46 @@ function broadcastCredentialsUpdated() {
       }))
     }
     onNotify?.(`Applied Profile ${profileKey} to draft fields. Review and click Save Draft.`, 'info')
+  }
+
+  const applyAllAiProfiles = () => {
+    if (!editForm || !selectedCred?.aiProfiles) return
+    const pA = selectedCred.aiProfiles.A?.data
+    const pB = selectedCred.aiProfiles.B?.data
+    const pC = selectedCred.aiProfiles.C?.data
+    if (!pA && !pB && !pC) return
+
+    setEditForm((prev) => {
+      let next = { ...prev }
+      if (pA) {
+        next = {
+          ...next,
+          officialTitle: pA.officialTitle || next.officialTitle,
+          issuingOrganization: pA.issuingOrganization || next.issuingOrganization,
+          credentialType: pA.credentialType || next.credentialType,
+          programmeName: pA.programmeName || next.programmeName,
+          issueDate: pA.issueDate || next.issueDate,
+          completionDate: pA.completionDate || next.completionDate,
+          expiryDate: pA.expiryDate || next.expiryDate,
+          datePrecision: pA.datePrecision || next.datePrecision,
+          credentialId: pA.certificateId || next.credentialId,
+          verificationUrl: pA.verificationUrl || next.verificationUrl,
+        }
+      }
+      if (pB) {
+        next = mergeProfileBIntoForm(next, pB)
+      }
+      if (pC) {
+        next = {
+          ...next,
+          seoTitle: pC.seoTitle || next.seoTitle,
+          seoDescription: pC.metaDescription || next.seoDescription,
+          socialDescription: pC.socialDescription || next.socialDescription,
+        }
+      }
+      return next
+    })
+    onNotify?.('Applied best fields from AI Profiles A + B + C. Click Save Draft to update.', 'success')
   }
 
   return (
@@ -965,21 +1036,45 @@ function broadcastCredentialsUpdated() {
 
               {/* 3-Profile AI Comparison Workspace */}
               <div style={{ marginBottom: 18 }}>
-                <div className="admin-chip-list" style={{ marginBottom: 10 }}>
-                  {[
-                    { k: 'A', label: 'Profile A — Strictly Verified' },
-                    { k: 'B', label: 'Profile B — Portfolio' },
-                    { k: 'C', label: 'Profile C — SEO' },
-                  ].map((tab) => (
+                <div className="admin-item-head" style={{ marginBottom: 10 }}>
+                  <div className="admin-chip-list">
+                    {[
+                      { k: 'B', label: 'Profile B — Card & Portfolio Copy' },
+                      { k: 'A', label: 'Profile A — Verified Facts' },
+                      { k: 'C', label: 'Profile C — SEO' },
+                    ].map((tab) => (
+                      <button
+                        key={tab.k}
+                        type="button"
+                        className={`admin-btn admin-btn-sm${activeProfileTab === tab.k ? ' admin-btn-gold' : ''}`}
+                        onClick={() => setActiveProfileTab(tab.k)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="admin-item-actions">
                     <button
-                      key={tab.k}
                       type="button"
-                      className={`admin-btn admin-btn-sm${activeProfileTab === tab.k ? ' admin-btn-gold' : ''}`}
-                      onClick={() => setActiveProfileTab(tab.k)}
+                      className="admin-btn admin-btn-sm admin-btn-gold"
+                      disabled={busy}
+                      onClick={() => handleAiGenerate('all')}
                     >
-                      {tab.label}
+                      Generate All 3 AI Profiles
                     </button>
-                  ))}
+                    {(selectedCred?.aiProfiles?.A?.data ||
+                      selectedCred?.aiProfiles?.B?.data ||
+                      selectedCred?.aiProfiles?.C?.data) && (
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn-sm admin-btn-primary"
+                        disabled={busy}
+                        onClick={applyAllAiProfiles}
+                      >
+                        Apply Best (A + B + C)
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {(() => {
@@ -997,7 +1092,7 @@ function broadcastCredentialsUpdated() {
                         <span style={{ fontSize: '0.78rem', color: '#cfcfcf' }}>
                           {prof?.status === 'ready'
                             ? `Generated via ${prof.provider} (${prof.model})`
-                            : 'Not generated yet'}
+                            : 'Not generated yet — matches your AWS & B.Sc. card style automatically'}
                         </span>
                         <div className="admin-item-actions">
                           <button
@@ -1020,20 +1115,70 @@ function broadcastCredentialsUpdated() {
                         </div>
                       </div>
                       {prof?.data ? (
-                        <pre
-                          style={{
-                            fontSize: '0.75rem',
-                            color: '#d4d4d4',
-                            whiteSpace: 'pre-wrap',
-                            maxHeight: 210,
-                            overflow: 'auto',
-                          }}
-                        >
-                          {JSON.stringify(prof.data, null, 2)}
-                        </pre>
+                        activeProfileTab === 'B' ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.82rem' }}>
+                            <div>
+                              <strong style={{ color: 'var(--accent)', fontSize: '0.72rem', letterSpacing: '0.06em' }}>
+                                FLAGSHIP CARD DESCRIPTION
+                              </strong>
+                              <p style={{ margin: '3px 0 0', color: '#f5f5f5', lineHeight: 1.55 }}>
+                                {prof.data.summary || prof.data.description}
+                              </p>
+                            </div>
+                            {prof.data.description && prof.data.description !== prof.data.summary && (
+                              <div>
+                                <strong style={{ color: 'var(--accent)', fontSize: '0.72rem', letterSpacing: '0.06em' }}>
+                                  DETAIL MODAL OVERVIEW
+                                </strong>
+                                <p style={{ margin: '3px 0 0', color: '#d4d4d4', lineHeight: 1.55 }}>
+                                  {prof.data.description}
+                                </p>
+                              </div>
+                            )}
+                            {prof.data.professionalRelevance && (
+                              <div>
+                                <strong style={{ color: 'var(--accent)', fontSize: '0.72rem', letterSpacing: '0.06em' }}>
+                                  RELEVANCE
+                                </strong>
+                                <p style={{ margin: '3px 0 0', color: '#cfcfcf', lineHeight: 1.5 }}>
+                                  {prof.data.professionalRelevance}
+                                </p>
+                              </div>
+                            )}
+                            <details style={{ marginTop: 4 }}>
+                              <summary style={{ cursor: 'pointer', fontSize: '0.74rem', color: 'var(--muted)' }}>
+                                View full Profile B JSON ({prof.data.relevantSkills?.length || 0} skills · {prof.data.learningOutcomes?.length || 0} outcomes)
+                              </summary>
+                              <pre
+                                style={{
+                                  fontSize: '0.74rem',
+                                  color: '#d4d4d4',
+                                  whiteSpace: 'pre-wrap',
+                                  maxHeight: 180,
+                                  overflow: 'auto',
+                                  marginTop: 6,
+                                }}
+                              >
+                                {JSON.stringify(prof.data, null, 2)}
+                              </pre>
+                            </details>
+                          </div>
+                        ) : (
+                          <pre
+                            style={{
+                              fontSize: '0.75rem',
+                              color: '#d4d4d4',
+                              whiteSpace: 'pre-wrap',
+                              maxHeight: 210,
+                              overflow: 'auto',
+                            }}
+                          >
+                            {JSON.stringify(prof.data, null, 2)}
+                          </pre>
+                        )
                       ) : (
                         <p style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                          Click &quot;Generate All 3 AI Profiles&quot; or &quot;Regenerate {activeProfileTab}&quot; when an AI provider key is configured.
+                          Click &quot;Generate All 3 AI Profiles&quot; or &quot;AI Write Description&quot; below to craft flagship descriptions matching your AWS &amp; B.Sc. cards.
                         </p>
                       )}
                     </div>
@@ -1302,7 +1447,19 @@ function broadcastCredentialsUpdated() {
                 </div>
 
                 <div className="admin-field">
-                  <label className="admin-field-label">Short Description</label>
+                  <div className="admin-item-head" style={{ marginBottom: 6 }}>
+                    <label className="admin-field-label" style={{ marginBottom: 0 }}>
+                      Card Description (Shown on Homepage Card)
+                    </label>
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-sm admin-btn-gold"
+                      disabled={busy}
+                      onClick={() => handleAiGenerate('B', '', { autoApplyB: true })}
+                    >
+                      {busy ? 'Writing...' : '✨ AI Write Description'}
+                    </button>
+                  </div>
                   <textarea
                     className="admin-textarea"
                     rows={2}
@@ -1310,6 +1467,20 @@ function broadcastCredentialsUpdated() {
                     onChange={(e) =>
                       setEditForm((f) => ({ ...f, shortDescription: e.target.value }))
                     }
+                    placeholder="Concise 1-sentence flagship description matching your AWS & B.Sc. cards..."
+                  />
+                </div>
+
+                <div className="admin-field">
+                  <label className="admin-field-label">Full Description (Detail Modal)</label>
+                  <textarea
+                    className="admin-textarea"
+                    rows={3}
+                    value={editForm.fullDescription || ''}
+                    onChange={(e) =>
+                      setEditForm((f) => ({ ...f, fullDescription: e.target.value }))
+                    }
+                    placeholder="Expanded 2-sentence overview for the detail modal..."
                   />
                 </div>
 

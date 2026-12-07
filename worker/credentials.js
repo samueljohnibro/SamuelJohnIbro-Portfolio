@@ -11,7 +11,9 @@ import {
   VALID_CREDENTIAL_TYPES,
   VALID_DOCUMENT_VISIBILITIES,
   VALID_VERIFICATION_STATUSES,
+  buildFlagshipCredentialDescription,
   inferSmartCredentialMetadata,
+  isBoilerplateCredentialDescription,
   isReadableExtractedText,
 } from '../src/data/credentialsMeta.js'
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
@@ -620,6 +622,70 @@ export async function syncPublishedCredentialDocumentsPublic(db) {
     .run()
 
   return (rows || []).length > 0
+}
+
+/**
+ * Upgrade any credentials that still carry empty or robotic boilerplate stubs
+ * ("<Title> issued by <Issuer>.") to flagship portfolio descriptions matching
+ * the early cards, while strictly preserving any custom/AI descriptions.
+ */
+export async function upgradeBoilerplateCredentialDescriptions(db) {
+  if (!db) return false
+  const upgradedFlag = await db
+    .prepare("SELECT value FROM internal_config WHERE key = 'credentials_boilerplate_desc_upgrade_v1'")
+    .first()
+    .catch(() => null)
+  if (upgradedFlag?.value === '1') return false
+
+  const { results: rows } = await db
+    .prepare(
+      `SELECT id, official_title, public_title, credential_type, category, skills_json,
+              short_description, full_description
+       FROM credentials
+       WHERE deleted_at = ''`
+    )
+    .all()
+    .catch(() => ({ results: [] }))
+
+  const now = new Date().toISOString()
+  let changed = 0
+  for (const row of rows || []) {
+    if (!isBoilerplateCredentialDescription(row.short_description)) {
+      continue
+    }
+    const nextDesc = buildFlagshipCredentialDescription({
+      title: row.public_title || row.official_title,
+      credentialType: row.credential_type,
+      category: row.category,
+      skills: parseJsonArraySafe(row.skills_json),
+    })
+    if (!nextDesc) continue
+
+    const updateFull =
+      !row.full_description || isBoilerplateCredentialDescription(row.full_description)
+    await db
+      .prepare(
+        `UPDATE credentials
+         SET short_description = ?,
+             full_description = CASE WHEN ? THEN ? ELSE full_description END,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(nextDesc, updateFull ? 1 : 0, nextDesc, now, row.id)
+      .run()
+    changed += 1
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('credentials_boilerplate_desc_upgrade_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return changed > 0
 }
 
 function serializeCredential(row, doc = null, aiProfiles = [], { admin = false } = {}) {
@@ -1284,6 +1350,7 @@ export async function handleAdminCredentialRoutes(
       const newSlug = await createUniqueTableSlug(env.DB, 'credentials', cleanTitle, row.id, 'cred')
       const existingSkills = parseJsonArraySafe(row.skills_json)
       const finalSkills = existingSkills.length > 0 ? existingSkills : smart.skills || []
+      const replaceDesc = isBoilerplateCredentialDescription(row.short_description)
 
       await env.DB.prepare(
         `UPDATE credentials SET
@@ -1296,7 +1363,7 @@ export async function handleAdminCredentialRoutes(
           credential_id = COALESCE(NULLIF(credential_id, ''), ?),
           verification_url = COALESCE(NULLIF(verification_url, ''), ?),
           verification_status = CASE WHEN verification_status = 'unverified' THEN ? ELSE verification_status END,
-          short_description = COALESCE(NULLIF(short_description, ''), ?),
+          short_description = CASE WHEN ? THEN ? ELSE short_description END,
           skills_json = ?,
           updated_at = ?
          WHERE id = ?`
@@ -1314,6 +1381,7 @@ export async function handleAdminCredentialRoutes(
           cleanSingleLine(smart.credentialId, 120),
           cleanSingleLine(smart.verificationUrl, 300),
           VALID_VERIFICATION_STATUSES.has(smart.verificationStatus) ? smart.verificationStatus : 'unverified',
+          replaceDesc ? 1 : 0,
           cleanMultiline(smart.shortDescription, 1200),
           JSON.stringify(cleanStringList(finalSkills, 20, 80)),
           now,
@@ -1853,8 +1921,8 @@ export async function handleAdminCredentialRoutes(
     let attachmentBase64 = typeof body?.pageImageBase64 === 'string' ? body.pageImageBase64.replace(/^data:image\/[a-z]+;base64,/i, '') : ''
     let attachmentMime = attachmentBase64 ? 'image/png' : ''
 
-    // If no extracted text and Gemini is configured, attach stored PDF bytes for native multimodal OCR
-    if (!attachmentBase64 && existing.document?.mediaId && extractedText.length < 40) {
+    // Attach stored PDF bytes for native multimodal vision/OCR when text is absent or sparse
+    if (!attachmentBase64 && existing.document?.mediaId && extractedText.length < 160) {
       const { results: chunks } = await env.DB.prepare(
         'SELECT data FROM media_chunks WHERE media_id = ? ORDER BY chunk_index ASC'
       )
@@ -1897,6 +1965,13 @@ export async function handleAdminCredentialRoutes(
           A: existing.aiProfiles?.A?.data || null,
           B: existing.aiProfiles?.B?.data || null,
           C: existing.aiProfiles?.C?.data || null,
+        },
+        existingMetadata: {
+          officialTitle: existing.officialTitle,
+          issuingOrganization: existing.issuingOrganization,
+          credentialType: existing.credentialType,
+          category: existing.category,
+          shortDescription: existing.shortDescription,
         },
       })
     } catch (err) {

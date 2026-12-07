@@ -368,6 +368,228 @@ function classifyCredentialTopic(title = '') {
   return { category: 'Technical Credentials', skills: [] }
 }
 
+export const FLAGSHIP_CREDENTIAL_STYLE_EXAMPLES = [
+  {
+    title: 'B.Sc. Software Engineering',
+    credentialType: 'degree',
+    description:
+      "Bachelor's degree in Software Engineering with a focus on software development, systems, and engineering fundamentals.",
+  },
+  {
+    title: 'AWS Certified Cloud Practitioner',
+    credentialType: 'professional_certification',
+    description:
+      'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.',
+  },
+  {
+    title: 'ISC2 Candidate',
+    credentialType: 'membership',
+    description:
+      'Professional cybersecurity pathway supporting continued development in security and technology practices.',
+  },
+  {
+    title: 'Java Programming',
+    credentialType: 'course_completion',
+    description:
+      'Structured Java programming course covering object-oriented design, data types, control flow, and core syntax.',
+  },
+  {
+    title: 'ISC2 Course Pre-assessment Certificate',
+    credentialType: 'training_certificate',
+    description:
+      'Foundational cybersecurity readiness training covering security principles, risk concepts, and access control.',
+  },
+]
+
+const BOILERPLATE_DESC_PATTERNS = [
+  /\bissued by\b/i,
+  /\bcredential\.?$/i,
+  /^(?:this certificate|awarded to|certificate of|validates that|samuel\b)/i,
+  /\bsuccessfully completed all requirements\b/i,
+]
+
+export function isBoilerplateCredentialDescription(text = '') {
+  const s = String(text || '').trim()
+  if (!s || s.length < 45) return true
+  if (s.length < 130 && /\bissued by\b/i.test(s)) return true
+  return BOILERPLATE_DESC_PATTERNS.some((re) => re.test(s))
+}
+
+const DOMAIN_FLAGSHIP_DESCRIPTIONS = [
+  {
+    test: (t) => /isc2.*pre-assessment|pre-assessment.*isc2|\bpre-assessment\b/i.test(t),
+    desc: 'Foundational cybersecurity readiness training covering security principles, risk concepts, and access control.',
+  },
+  {
+    test: (t) => /\bethical hacking\b/i.test(t),
+    desc: 'Practical cybersecurity course covering reconnaissance, vulnerability assessment, threat vectors, and defense basics.',
+  },
+  {
+    test: (t) => /\bcertified cloud practitioner\b/i.test(t),
+    desc: 'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.',
+  },
+  {
+    test: (t) => /\baws\b|\bcloud essentials\b/i.test(t),
+    desc: 'Introductory AWS cloud course covering core compute, storage, networking, billing, and cloud architecture basics.',
+  },
+  {
+    test: (t) => /\bjava advanced\b/i.test(t),
+    desc: 'Advanced Java programming course covering concurrency, collections, generics, and object-oriented system design.',
+  },
+  {
+    test: (t) => /\bjava\b/i.test(t) && !/javascript/i.test(t),
+    desc: 'Structured Java programming course covering object-oriented design, data types, control flow, and core syntax.',
+  },
+  {
+    test: (t) => /\bartificial intelligence\b|\bai\b/i.test(t),
+    desc: 'Introductory artificial intelligence course covering machine intelligence concepts, search reasoning, and automation.',
+  },
+  {
+    test: (t) => /\bmachine learning\b/i.test(t),
+    desc: 'Applied machine learning course covering supervised models, feature engineering, evaluation metrics, and Python.',
+  },
+  {
+    test: (t) => /\bdata science\b/i.test(t),
+    desc: 'Foundational data science course covering data wrangling, exploratory analysis, statistics, and predictive insights.',
+  },
+  {
+    test: (t) => /\bbig data\b/i.test(t),
+    desc: 'Core big data course covering distributed data processing frameworks, large-scale storage, and analytics pipelines.',
+  },
+  {
+    test: (t) => /\bpython\b/i.test(t),
+    desc: 'Foundational Python programming course covering core syntax, data structures, functions, and automation scripting.',
+  },
+  {
+    test: (t) => /\bc\+\+\s*advanced\b/i.test(t),
+    desc: 'Advanced C++ programming course covering memory management, templates, pointers, and object-oriented design.',
+  },
+  {
+    test: (t) => /\bc\+\+\b/i.test(t),
+    desc: 'Foundational C++ programming course covering structured logic, memory concepts, functions, and standard libraries.',
+  },
+  {
+    test: (t) => /\bflutter\b/i.test(t),
+    desc: 'Cross-platform mobile development course covering Dart widgets, reactive UI state, layouts, and app navigation.',
+  },
+  {
+    test: (t) => /\bdart\b/i.test(t),
+    desc: 'Structured Dart programming course covering strong typing, asynchronous futures, collections, and application logic.',
+  },
+  {
+    test: (t) => /\bkotlin\b/i.test(t),
+    desc: 'Modern Kotlin programming course covering null safety, functional idioms, coroutines, and Android fundamentals.',
+  },
+  {
+    test: (t) => /\bui[\s/]*ux\b/i.test(t),
+    desc: 'Product design course covering user research, wireframing, interaction flows, and accessible interface systems.',
+  },
+  {
+    test: (t) => /\bhtml\s*advanced\b/i.test(t),
+    desc: 'Advanced HTML course covering semantic markup, accessible forms, media embedding, and modern web structure.',
+  },
+  {
+    test: (t) => /\bhtml\b/i.test(t),
+    desc: 'Core HTML course covering semantic document structure, elements, forms, links, and accessible web markup.',
+  },
+  {
+    test: (t) => /\bcss\b/i.test(t),
+    desc: 'Structured CSS course covering responsive layouts, flexbox, grid architecture, typography, and modern styling.',
+  },
+  {
+    test: (t) => /\btypescript\b/i.test(t),
+    desc: 'Structured TypeScript course covering static typing, interfaces, generics, and maintainable JavaScript architecture.',
+  },
+  {
+    test: (t) => /\bjavascript\b/i.test(t),
+    desc: 'Core JavaScript course covering DOM manipulation, asynchronous workflows, functions, and interactive web logic.',
+  },
+  {
+    test: (t) => /\breact\b/i.test(t),
+    desc: 'Frontend engineering course covering React components, hooks, state management, and modular UI composition.',
+  },
+  {
+    test: (t) => /\bfirebase\b/i.test(t),
+    desc: 'Cloud backend course covering Firebase authentication, realtime NoSQL databases, hosting, and app integration.',
+  },
+  {
+    test: (t) => /\bcybersecurity\b|\bsecurity\b/i.test(t),
+    desc: 'Foundational cybersecurity course covering core security controls, threat awareness, networking, and risk mitigation.',
+  },
+  {
+    test: (t) => /\bsql\b|\bdatabase/i.test(t),
+    desc: 'Structured database course covering relational schema design, SQL queries, joins, aggregation, and data modeling.',
+  },
+  {
+    test: (t) => /\bsocial media marketing\b/i.test(t),
+    desc: 'Social media strategy course covering audience engagement, content planning, distribution, and campaign metrics.',
+  },
+  {
+    test: (t) => /\bdigital marketing\b/i.test(t),
+    desc: 'Digital marketing course covering audience strategy, search visibility, campaign analytics, and online growth.',
+  },
+  {
+    test: (t) => /\bit basics\b/i.test(t),
+    desc: 'Foundational IT course covering hardware architecture, operating systems, core networking, and troubleshooting.',
+  },
+  {
+    test: (t) => /\bprogramming fundamentals\b/i.test(t),
+    desc: 'Core programming course covering computational logic, algorithms, control structures, and problem solving.',
+  },
+  {
+    test: (t) => /\bsoftware engineering\b/i.test(t),
+    desc: 'Software engineering program focusing on system design, development workflows, testing, and engineering fundamentals.',
+  },
+]
+
+export function buildFlagshipCredentialDescription({
+  title = '',
+  credentialType = 'course_completion',
+  category = '',
+  skills = [],
+} = {}) {
+  const cleanTitle = String(title || '').trim()
+  for (const entry of DOMAIN_FLAGSHIP_DESCRIPTIONS) {
+    if (entry.test(cleanTitle)) {
+      return entry.desc
+    }
+  }
+
+  const subject = cleanTitle
+    .replace(/\b(course|certificate|certification|completion|training|foundational|advanced)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || category || 'technical'
+
+  const topicList = (Array.isArray(skills) ? skills : [])
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+
+  const focusPhrase =
+    topicList.length >= 2
+      ? `${topicList.join(', ')}, and applied fundamentals`
+      : category
+        ? `${category.toLowerCase()} concepts, workflows, and applied fundamentals`
+        : 'core principles, practical techniques, and applied problem solving'
+
+  if (credentialType === 'degree') {
+    return `Academic degree in ${subject} with a focus on ${focusPhrase}.`
+  }
+  if (credentialType === 'professional_certification') {
+    return `Industry certification in ${subject} validating ${focusPhrase}.`
+  }
+  if (credentialType === 'training_certificate') {
+    return `Focused ${subject} training covering ${focusPhrase}.`
+  }
+  if (credentialType === 'membership') {
+    return `Professional ${subject} pathway supporting continued growth in ${focusPhrase}.`
+  }
+  if (credentialType === 'achievement') {
+    return `Recognition credential in ${subject} highlighting ${focusPhrase}.`
+  }
+  return `Structured ${subject} course covering ${focusPhrase}.`
+}
+
 /**
  * Cleanly infer title, issuing organization, credential type, category, and grounded dates/IDs
  * from a certificate filename and readable extracted text — without keeping personal owner names
@@ -531,9 +753,12 @@ export function inferSmartCredentialMetadata({
   }
 
   const { category, skills } = classifyCredentialTopic(cleanTitle)
-  const shortDescription = issuingOrganization
-    ? `${cleanTitle} issued by ${issuingOrganization}${issueDate ? ` (${issueDate.slice(0, 4)})` : ''}.`
-    : `${cleanTitle} credential.`
+  const shortDescription = buildFlagshipCredentialDescription({
+    title: cleanTitle,
+    credentialType,
+    category,
+    skills,
+  })
 
   return {
     officialTitle: cleanTitle,

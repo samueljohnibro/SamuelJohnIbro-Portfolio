@@ -54,6 +54,7 @@ import {
   seedLegacyCredentialsIfEmpty,
   syncLegacyCredentialAttachments,
   syncPublishedCredentialDocumentsPublic,
+  upgradeBoilerplateCredentialDescriptions,
 } from './credentials.js'
 import {
   ensureExperienceSchema,
@@ -156,7 +157,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v6'
+const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v7'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
@@ -584,6 +585,7 @@ async function ensureDatabaseReady(db) {
     await seedLegacyCredentialsIfEmpty(db, seedLegacyCreds)
     await syncLegacyCredentialAttachments(db)
     await syncPublishedCredentialDocumentsPublic(db)
+    await upgradeBoilerplateCredentialDescriptions(db)
     await ensureServicesSchema(db)
     await ensurePaymentsSchema(db)
     await ensureResourcesSchema(db)

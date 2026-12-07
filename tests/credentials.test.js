@@ -14,8 +14,12 @@ import {
   isSafeArchiveEntryPath,
   syncLegacyCredentialAttachments,
   syncPublishedCredentialDocumentsPublic,
+  upgradeBoilerplateCredentialDescriptions,
 } from '../worker/credentials.js'
-import { inferSmartCredentialMetadata } from '../src/data/credentialsMeta.js'
+import {
+  inferSmartCredentialMetadata,
+  isBoilerplateCredentialDescription,
+} from '../src/data/credentialsMeta.js'
 import {
   buildSmartCredentialFilters,
   filterCredentialsBySelection,
@@ -1174,5 +1178,132 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(Math.round(vp.height)).toBe(432)
     expect(typeof loadingTask.destroy).toBe('function')
     await loadingTask.destroy()
+  })
+
+  it('produces flagship descriptions matching AWS & B.Sc. cards, teaches AI style exemplars, and upgrades boilerplate stubs safely', async () => {
+    // 1. Smart naming generates flagship descriptions (no "issued by" stubs, no holder name)
+    for (const filename of [
+      'SAMUEL_JOHN-IBRO_JAVA_(PROGRAMMING_HUB).pdf',
+      'SAMUEL_JOHN-IBRO_ARTIFICIAL_INTELLIGENCE_(PROGRAMMING_HUB).pdf',
+      'SAMUEL_JOHN-IBRO_PYTHON_(PROGRAMMING_HUB).pdf',
+    ]) {
+      const smart = inferSmartCredentialMetadata({ filename })
+      expect(isBoilerplateCredentialDescription(smart.shortDescription)).toBe(false)
+      expect(smart.shortDescription.toLowerCase()).not.toContain('issued by')
+      expect(smart.shortDescription.toLowerCase()).not.toContain('samuel')
+      expect(smart.shortDescription.length).toBeGreaterThanOrEqual(80)
+      expect(smart.shortDescription.length).toBeLessThanOrEqual(160)
+    }
+
+    const isc2Smart = inferSmartCredentialMetadata({
+      filename: 'SAMUEL JOHN-IBRO ISC2 CERTIFICATE OF COMPLETION.pdf',
+      extractedText:
+        'Issued on: 05 July, 2024 Learner ID: 53b17682-492e-42cd-8076-d70e4b18d0c2 This certificate validates that Samuel John-Ibro has successfully completed all requirements for Course Pre-assessment',
+    })
+    expect(isBoilerplateCredentialDescription(isc2Smart.shortDescription)).toBe(false)
+    expect(isc2Smart.shortDescription).toContain('security')
+
+    // 2. AI prompt includes flagship exemplars + existingMetadata, and upgrades robotic "issued by" AI summary
+    const { env, adminPassword } = createTestEnv()
+    await loginTestAdmin(worker, env, { password: adminPassword })
+    await saveStoredAiVaultConfig(env, {
+      preferredProvider: 'openai',
+      openaiApiKey: 'sk-proj-FakeOpenAiStyleTestKey1234567890abcd',
+      openaiModel: 'gpt-4o-mini',
+    })
+
+    let capturedPrompt = ''
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      if (u.includes('api.openai.com/v1/chat/completions')) {
+        capturedPrompt = String(init.body || '')
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    extractedTextFromOcr: '',
+                    profileA: {
+                      officialTitle: 'Java Programming',
+                      issuingOrganization: 'Programming Hub',
+                      credentialType: 'course_completion',
+                    },
+                    profileB: {
+                      publicTitle: 'Java Programming',
+                      summary: 'Java Programming issued by Programming Hub.', // robotic stub should be auto-upgraded!
+                      description: 'Java Programming issued by Programming Hub.',
+                      relevantSkills: ['Java', 'Object-Oriented Programming'],
+                      suggestedCategory: 'Programming Languages',
+                    },
+                    profileC: { seoTitle: 'Java Programming', metaDescription: 'Java Programming' },
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`)
+    }
+
+    try {
+      const aiOut = await generateCredentialAiProfiles(env, {
+        extractedText: 'Java Certification Course',
+        filename: 'java.pdf',
+        existingMetadata: {
+          officialTitle: 'Java Programming',
+          issuingOrganization: 'Programming Hub',
+          credentialType: 'course_completion',
+          category: 'Programming Languages',
+        },
+      })
+      expect(aiOut.ok).toBe(true)
+      expect(capturedPrompt).toContain('Foundational AWS certification covering')
+      expect(capturedPrompt).toContain("Bachelor's degree in Software Engineering")
+      expect(capturedPrompt).toContain('Programming Hub')
+      expect(isBoilerplateCredentialDescription(aiOut.profileB.summary)).toBe(false)
+      expect(aiOut.profileB.summary).toContain('Java programming course covering')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+
+    // 3. D1 backfill upgrades boilerplate rows while preserving cred-degree, cred-aws, cred-isc2 untouched
+    await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    await env.DB.prepare(
+      `INSERT INTO credentials (
+        id, slug, official_title, public_title, issuing_organization, credential_type,
+        category, short_description, full_description, publication_status, is_visible, deleted_at,
+        created_at, updated_at
+      ) VALUES (
+        'cred-java-stub', 'java-programming-stub', 'Java Programming', 'Java Programming',
+        'Programming Hub', 'course_completion', 'Programming Languages',
+        'Java Programming issued by Programming Hub.', 'Java Programming issued by Programming Hub.',
+        'published', 1, '', '2026-12-07T00:00:00Z', '2026-12-07T00:00:00Z'
+      )`
+    ).run()
+    await env.DB.prepare(
+      "DELETE FROM internal_config WHERE key = 'credentials_boilerplate_desc_upgrade_v1'"
+    ).run()
+
+    const didUpgrade = await upgradeBoilerplateCredentialDescriptions(env.DB)
+    expect(didUpgrade).toBe(true)
+
+    const pubAfter = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    const upgradedJava = pubAfter.credentials.find((c) => c.id === 'cred-java-stub')
+    expect(upgradedJava?.shortDescription).toContain('Structured Java programming course covering')
+    expect(upgradedJava?.shortDescription.toLowerCase()).not.toContain('issued by')
+
+    // Original flagship descriptions stay untouched
+    const origAws = pubAfter.credentials.find((c) => c.id === 'cred-aws')
+    const defaultAws = DEFAULT_PORTFOLIO.credentials.find((c) => c.id === 'cred-aws')
+    expect(origAws?.shortDescription).toBe(defaultAws.description)
+
+    // Idempotent second run does nothing
+    expect(await upgradeBoilerplateCredentialDescriptions(env.DB)).toBe(false)
   })
 })
