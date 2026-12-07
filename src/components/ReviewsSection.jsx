@@ -7,6 +7,7 @@ import { useManageableReviews } from '../hooks/useManageableReviews.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { ReviewAuthorAvatar } from './ReviewAuthorAvatar.jsx'
 import { StarDisplay } from './StarRating.jsx'
+import { useConfirmDialog } from './confirmDialogContext.js'
 
 export function ReviewsSection({
   sectionConfig,
@@ -25,7 +26,7 @@ export function ReviewsSection({
 }) {
   const [sortBy, setSortBy] = useState('featured')
   const [ratingFilter, setRatingFilter] = useState(null)
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const { confirmDialog } = useConfirmDialog()
   const gridRef = useRef(null)
   const manageableById = useManageableReviews(reviews)
 
@@ -334,7 +335,6 @@ export function ReviewsSection({
               .map((p) => p.trim())
               .filter(Boolean)
             const manageInfo = manageableById[review.id] || null
-            const isConfirmingDelete = confirmDeleteId === review.id
             const isDeleting = deletingReviewId === review.id
 
             return (
@@ -417,60 +417,45 @@ export function ReviewsSection({
                         </span>
                       </span>
 
-                      {isConfirmingDelete ? (
-                        <div className="review-delete-confirm">
-                          <span className="review-delete-confirm-label">
-                            Delete?
-                          </span>
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-delete-confirm"
-                            disabled={isDeleting}
-                            onClick={async () => {
-                              await onDeleteReview?.(
-                                review,
-                                manageInfo.editToken
-                              )
-                              setConfirmDeleteId(null)
-                            }}
-                          >
-                            {isDeleting ? 'Deleting...' : 'Yes, Delete'}
-                          </button>
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-cancel"
-                            disabled={isDeleting}
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="review-client-btns">
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-edit"
-                            onClick={(e) =>
-                              onEditReview?.(
-                                review,
-                                manageInfo.editToken,
-                                e.currentTarget
-                              )
+                      <div className="review-client-btns">
+                        <button
+                          type="button"
+                          className="review-client-btn review-btn-edit"
+                          onClick={(e) =>
+                            onEditReview?.(
+                              review,
+                              manageInfo.editToken,
+                              e.currentTarget
+                            )
+                          }
+                          disabled={isDeleting}
+                        >
+                          ✎ Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="review-client-btn review-btn-delete"
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              kicker: 'Delete Review',
+                              title: 'Delete your review?',
+                              message:
+                                'This permanently removes your review from the portfolio.',
+                              confirmLabel: isDeleting
+                                ? 'Deleting...'
+                                : 'Delete Review',
+                              cancelLabel: 'Keep Review',
+                              tone: 'danger',
+                            })
+                            if (confirmed) {
+                              await onDeleteReview?.(review, manageInfo.editToken)
                             }
-                            disabled={isDeleting}
-                          >
-                            ✎ Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="review-client-btn review-btn-delete"
-                            onClick={() => setConfirmDeleteId(review.id)}
-                            disabled={isDeleting}
-                          >
-                            🗑 Delete
-                          </button>
-                        </div>
-                      )}
+                          }}
+                          disabled={isDeleting}
+                        >
+                          {isDeleting ? 'Deleting...' : '🗑 Delete'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import {
   AVAILABILITY_STATUSES,
   ORDER_STATUSES,
@@ -27,6 +28,7 @@ export function ServicesAdminPanel({
   const [newAddon, setNewAddon] = useState({ name: '', priceMajor: '', description: '' })
   const [newRule, setNewRule] = useState({ weekday: '1', startTime: '09:00', endTime: '17:00', timezone: 'UTC', slotDurationMin: 45 })
   const [busy, setBusy] = useState(false)
+  const { confirmDialog } = useConfirmDialog()
 
   const loadAll = useCallback(async () => {
     try {
@@ -944,13 +946,28 @@ export function ServicesAdminPanel({
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
                           onClick={async () => {
-                            if (!window.confirm('Record full refund for this payment?')) return
-                            await fetch(`/api/admin/payments/${p.id}/refund`, {
+                            const confirmed = await confirmDialog({
+                              kicker: 'Record Refund',
+                              title: 'Record full refund for this payment?',
+                              message:
+                                'This marks the payment as refunded in your orders ledger and updates the order status.',
+                              confirmLabel: 'Record Full Refund',
+                              cancelLabel: 'Cancel',
+                              tone: 'danger',
+                            })
+                            if (!confirmed) return
+                            const res = await fetch(`/api/admin/payments/${p.id}/refund`, {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ reason: 'Admin recorded refund' }),
                             })
+                            const payload = await res.json().catch(() => ({}))
+                            if (!res.ok) {
+                              onNotify?.(payload.error || 'Could not record refund.', 'error')
+                              return
+                            }
                             await loadAll()
+                            onNotify?.('Refund recorded in ledger.', 'success')
                           }}
                         >
                           Refund

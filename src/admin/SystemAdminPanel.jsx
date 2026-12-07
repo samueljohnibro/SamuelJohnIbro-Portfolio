@@ -59,6 +59,18 @@ export function SystemAdminPanel({ sessionUser, onOpenTab, onNotify }) {
 
   const handleCreateUser = async (e) => {
     e.preventDefault()
+    if (!newUser.email.trim().includes('@')) {
+      onNotify?.('Please enter a valid email address.', 'error')
+      return
+    }
+    if (!newUser.displayName.trim()) {
+      onNotify?.('Please enter a display name.', 'error')
+      return
+    }
+    if (newUser.password.length < 10) {
+      onNotify?.('Password must be at least 10 characters.', 'error')
+      return
+    }
     const res = await fetch('/api/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -152,7 +164,7 @@ export function SystemAdminPanel({ sessionUser, onOpenTab, onNotify }) {
       {isOwner && (
         <div className="admin-item-card" style={{ marginBottom: 18 }}>
           <strong>Administrative Users &amp; Roles (Owner Only)</strong>
-          <form className="admin-grid-2" style={{ marginTop: 10 }} onSubmit={handleCreateUser}>
+          <form className="admin-grid-2" style={{ marginTop: 10 }} onSubmit={handleCreateUser} noValidate>
             <input
               type="email"
               required

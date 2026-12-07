@@ -8463,8 +8463,318 @@ button:focus:not(:focus-visible) {
     scroll-behavior: auto;
   }
 
+  .site-dialog-backdrop,
+  .site-dialog-card {
+    animation: none;
+  }
+
   /*
     Intentionally no global animation kill-switch: the orbital background,
     typewriter cursor, and toolkit marquee must always animate.
   */
+}
+
+/* =========================================================
+   Site Confirmation & Notice Modal
+   ========================================================= */
+
+@keyframes siteDialogFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes siteDialogCardRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.site-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(4, 4, 6, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  animation: siteDialogFadeIn 0.18s ease-out;
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+
+.site-dialog-card {
+  position: relative;
+  width: min(460px, 100%);
+  padding: 22px 24px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(163, 163, 163, 0.22);
+  background: linear-gradient(
+    155deg,
+    rgba(22, 22, 26, 0.97),
+    rgba(9, 9, 12, 0.99)
+  );
+  box-shadow:
+    0 28px 86px rgba(0, 0, 0, 0.86),
+    0 0 42px rgba(110, 20, 41, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  outline: none;
+  animation: siteDialogCardRise 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-dialog-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10%;
+  right: 10%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(200, 155, 60, 0.65),
+    rgba(158, 42, 71, 0.72),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.site-dialog-card.is-tone-gold {
+  border-color: rgba(200, 155, 60, 0.34);
+  box-shadow:
+    0 28px 86px rgba(0, 0, 0, 0.86),
+    0 0 38px rgba(200, 155, 60, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.site-dialog-card.is-tone-danger {
+  border-color: rgba(220, 76, 100, 0.38);
+  box-shadow:
+    0 28px 86px rgba(0, 0, 0, 0.86),
+    0 0 42px rgba(158, 42, 71, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.site-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.site-dialog-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(158, 42, 71, 0.44);
+  background: rgba(110, 20, 41, 0.22);
+  color: #f3dce2;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.site-dialog-card.is-tone-gold .site-dialog-kicker {
+  border-color: rgba(200, 155, 60, 0.44);
+  background: rgba(200, 155, 60, 0.14);
+  color: #f6e3b3;
+}
+
+.site-dialog-card.is-tone-danger .site-dialog-kicker {
+  border-color: rgba(220, 76, 100, 0.48);
+  background: rgba(110, 20, 41, 0.3);
+  color: #ffd6de;
+}
+
+.site-dialog-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(223, 183, 101, 0.78);
+}
+
+.site-dialog-card.is-tone-danger .site-dialog-dot {
+  background: #f06e84;
+  box-shadow: 0 0 8px rgba(240, 110, 132, 0.78);
+}
+
+.site-dialog-close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(163, 163, 163, 0.2);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.site-dialog-close:hover {
+  border-color: rgba(200, 155, 60, 0.5);
+  background: rgba(110, 20, 41, 0.24);
+  color: var(--text);
+}
+
+.site-dialog-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.1rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.site-dialog-message {
+  margin: 10px 0 0;
+  color: #cfcfcf;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.site-dialog-detail {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 163, 163, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.site-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+
+.site-dialog-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(163, 163, 163, 0.24);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease;
+}
+
+.site-dialog-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.site-dialog-btn.is-secondary {
+  background: rgba(26, 26, 30, 0.85);
+  color: var(--text);
+}
+
+.site-dialog-btn.is-secondary:hover {
+  transform: translateY(-1px);
+  border-color: rgba(200, 155, 60, 0.5);
+  background: rgba(42, 42, 46, 0.92);
+}
+
+.site-dialog-btn.is-primary {
+  border-color: rgba(180, 56, 86, 0.58);
+  background: linear-gradient(135deg, #8b1b36 0%, #6b1228 55%, #4a0a1a 100%);
+  color: #ffffff;
+  box-shadow: 0 0 24px rgba(139, 27, 54, 0.3);
+}
+
+.site-dialog-btn.is-primary:hover {
+  transform: translateY(-1px);
+  border-color: rgba(200, 155, 60, 0.68);
+  background: linear-gradient(135deg, #a12241 0%, #7d1730 50%, #5b0e21 100%);
+  box-shadow: 0 0 30px rgba(158, 42, 71, 0.45);
+}
+
+.site-dialog-btn.is-gold {
+  border-color: rgba(200, 155, 60, 0.56);
+  background: rgba(200, 155, 60, 0.18);
+  color: #f6e3b3;
+}
+
+.site-dialog-btn.is-gold:hover {
+  transform: translateY(-1px);
+  border-color: rgba(200, 155, 60, 0.85);
+  background: rgba(200, 155, 60, 0.3);
+  color: #ffffff;
+}
+
+.site-dialog-btn.is-danger {
+  border-color: rgba(220, 76, 100, 0.56);
+  background: linear-gradient(135deg, #941f3b 0%, #6e1429 60%, #4b0b1a 100%);
+  color: #fff2f5;
+  box-shadow: 0 0 24px rgba(180, 42, 71, 0.28);
+}
+
+.site-dialog-btn.is-danger:hover {
+  transform: translateY(-1px);
+  border-color: rgba(240, 110, 132, 0.85);
+  background: linear-gradient(135deg, #b32648 0%, #861832 58%, #5d0e21 100%);
+  box-shadow: 0 0 30px rgba(220, 76, 100, 0.38);
+}
+
+@media (max-width: 520px) {
+  .site-dialog-backdrop {
+    padding: 14px;
+  }
+
+  .site-dialog-card {
+    padding: 18px 18px 16px;
+  }
+
+  .site-dialog-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .site-dialog-btn {
+    width: 100%;
+  }
 }

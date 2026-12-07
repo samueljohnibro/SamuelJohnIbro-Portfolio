@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import './App.css'
 import './styles/commerce.css'
+import { ConfirmDialogProvider } from './components/ConfirmDialogProvider.jsx'
 import { OrderTrackingPage } from './components/OrderTrackingPage.jsx'
 import { PortfolioPage } from './components/PortfolioPage.jsx'
 import { ServiceDetailPage } from './components/ServiceDetailPage.jsx'
@@ -208,8 +209,16 @@ function App({
     initialExperiences,
   ])
 
+  const currentYear = String(initialYear || new Date().getUTCFullYear())
+  const brandName = portfolioData.site?.brandName || 'Samuel John-Ibro'
+  const footerLeftText = (
+    portfolioData.site?.footerLeft || '© {year} Samuel Silachomka John-Ibro'
+  ).replace(/\{year\}/g, currentYear)
+  const footerRightText = portfolioData.site?.footerRight || 'Built by chomkaTECH™'
+
+  let pageContent
   if (routeMode === 'checking') {
-    return (
+    pageContent = (
       <div
         style={{
           minHeight: '100vh',
@@ -218,10 +227,8 @@ function App({
         aria-hidden="true"
       />
     )
-  }
-
-  if (routeMode === 'admin') {
-    return (
+  } else if (routeMode === 'admin') {
+    pageContent = (
       <Suspense
         fallback={
           <div
@@ -235,17 +242,8 @@ function App({
         <AdminApp />
       </Suspense>
     )
-  }
-
-  const currentYear = String(initialYear || new Date().getUTCFullYear())
-  const brandName = portfolioData.site?.brandName || 'Samuel John-Ibro'
-  const footerLeftText = (
-    portfolioData.site?.footerLeft || '© {year} Samuel Silachomka John-Ibro'
-  ).replace(/\{year\}/g, currentYear)
-  const footerRightText = portfolioData.site?.footerRight || 'Built by chomkaTECH™'
-
-  if (pathname === '/services') {
-    return (
+  } else if (pathname === '/services') {
+    pageContent = (
       <ServicesCatalogPage
         services={services}
         categories={serviceCategories}
@@ -255,12 +253,10 @@ function App({
         onNavigate={navigate}
       />
     )
-  }
-
-  if (pathname.startsWith('/services/')) {
+  } else if (pathname.startsWith('/services/')) {
     const slug = pathname.slice('/services/'.length).split('/')[0]
     const matched = services.find((s) => s.slug === slug) || null
-    return (
+    pageContent = (
       <ServiceDetailPage
         service={matched}
         allProjects={portfolioData.projects || []}
@@ -271,13 +267,11 @@ function App({
         onNavigate={navigate}
       />
     )
-  }
-
-  if (pathname === '/credentials' || pathname.startsWith('/credentials/')) {
+  } else if (pathname === '/credentials' || pathname.startsWith('/credentials/')) {
     const slug = pathname.startsWith('/credentials/')
       ? pathname.slice('/credentials/'.length).split('/')[0]
       : ''
-    return (
+    pageContent = (
       <PortfolioPage
         initialData={initialData}
         initialYear={initialYear}
@@ -290,11 +284,9 @@ function App({
         onNavigate={navigate}
       />
     )
-  }
-
-  if (pathname.startsWith('/orders/')) {
+  } else if (pathname.startsWith('/orders/')) {
     const token = pathname.slice('/orders/'.length).split('/')[0]
-    return (
+    pageContent = (
       <OrderTrackingPage
         trackingToken={token}
         brandName={brandName}
@@ -303,20 +295,22 @@ function App({
         onNavigate={navigate}
       />
     )
+  } else {
+    pageContent = (
+      <PortfolioPage
+        initialData={initialData}
+        initialYear={initialYear}
+        initialReviews={initialReviews}
+        initialReviewsSummary={initialReviewsSummary}
+        initialExperiences={initialExperiences}
+        initialServices={initialServices}
+        initialCredentials={initialCredentials}
+        onNavigate={navigate}
+      />
+    )
   }
 
-  return (
-    <PortfolioPage
-      initialData={initialData}
-      initialYear={initialYear}
-      initialReviews={initialReviews}
-      initialReviewsSummary={initialReviewsSummary}
-      initialExperiences={initialExperiences}
-      initialServices={initialServices}
-      initialCredentials={initialCredentials}
-      onNavigate={navigate}
-    />
-  )
+  return <ConfirmDialogProvider>{pageContent}</ConfirmDialogProvider>
 }
 
 export default App

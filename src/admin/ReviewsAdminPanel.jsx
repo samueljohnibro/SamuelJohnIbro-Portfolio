@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import {
   MAX_INVITE_EMAIL_LENGTH,
   MAX_INVITE_MESSAGE_LENGTH,
@@ -43,6 +44,7 @@ export function ReviewsAdminPanel({
   const [inviteRelationship, setInviteRelationship] = useState('Client')
   const [autoSendEmail, setAutoSendEmail] = useState(true)
   const [customInviteMessage, setCustomInviteMessage] = useState('')
+  const { confirmDialog } = useConfirmDialog()
   const [hasCustomMessageEdit, setHasCustomMessageEdit] = useState(false)
   const [activeInviteDispatch, setActiveInviteDispatch] = useState(null)
   const [dispatchMessageDraft, setDispatchMessageDraft] = useState('')
@@ -336,7 +338,16 @@ export function ReviewsAdminPanel({
   }
 
   const handleDeleteInvite = async (invite) => {
-    if (!window.confirm(`Revoke invite code "${invite.code}"?`)) return
+    const confirmed = await confirmDialog({
+      kicker: 'Revoke Invite',
+      title: `Revoke invite code "${invite.code}"?`,
+      message:
+        'Recipients using this link will no longer be able to submit a verified review.',
+      confirmLabel: 'Revoke Invite',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusyId(invite.id)
     try {
       const res = await fetch(
@@ -379,11 +390,16 @@ export function ReviewsAdminPanel({
   }
 
   const handleDeleteReview = async (review) => {
-    if (
-      !window.confirm(
-        `Permanently delete the review from "${review.reviewerName}"?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      kicker: 'Delete Review',
+      title: `Delete review by "${review.reviewerName}"?`,
+      message:
+        'This permanently removes the review from your portfolio and database. This cannot be undone.',
+      confirmLabel: 'Delete Permanently',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    })
+    if (!confirmed) {
       return
     }
     setBusyId(review.id)
@@ -571,7 +587,7 @@ export function ReviewsAdminPanel({
             link you can email, WhatsApp, SMS, or copy immediately.
           </p>
 
-          <form className="admin-stack" onSubmit={handleCreateInvite}>
+          <form className="admin-stack" onSubmit={handleCreateInvite} noValidate>
             <div className="admin-grid-3">
               <div className="admin-field">
                 <label className="admin-field-label">Client / Person Name</label>

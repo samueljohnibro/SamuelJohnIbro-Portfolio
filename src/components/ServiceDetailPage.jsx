@@ -165,6 +165,28 @@ export function ServiceDetailPage({
 
   const handleSubmitEnquiry = async (e) => {
     e.preventDefault()
+    if (!customerName.trim()) {
+      setFeedback({ type: 'error', text: 'Please enter your full name.' })
+      return
+    }
+    if (!customerEmail.trim().includes('@')) {
+      setFeedback({ type: 'error', text: 'Please enter a valid email address.' })
+      return
+    }
+    if (projectDescription.trim().length < 15) {
+      setFeedback({
+        type: 'error',
+        text: 'Please describe your project goals in at least 15 characters.',
+      })
+      return
+    }
+    if (!consentAccepted) {
+      setFeedback({
+        type: 'error',
+        text: 'Please confirm consent before submitting your request.',
+      })
+      return
+    }
     setSubmitting(true)
     setFeedback(null)
     try {
@@ -204,6 +226,22 @@ export function ServiceDetailPage({
 
   const handleBookConsultation = async (e) => {
     e.preventDefault()
+    if (!consultDate) {
+      setFeedback({ type: 'error', text: 'Please select a consultation date.' })
+      return
+    }
+    if (!selectedSlotTime) {
+      setFeedback({ type: 'error', text: 'Please choose an available time slot.' })
+      return
+    }
+    if (!customerName.trim()) {
+      setFeedback({ type: 'error', text: 'Please enter your full name.' })
+      return
+    }
+    if (!customerEmail.trim().includes('@')) {
+      setFeedback({ type: 'error', text: 'Please enter a valid email address.' })
+      return
+    }
     setSubmitting(true)
     setFeedback(null)
     try {
@@ -237,6 +275,21 @@ export function ServiceDetailPage({
 
   const handleDirectCheckout = async (e) => {
     e.preventDefault()
+    if (!customerName.trim()) {
+      setFeedback({ type: 'error', text: 'Please enter your full name.' })
+      return
+    }
+    if (!customerEmail.trim().includes('@')) {
+      setFeedback({ type: 'error', text: 'Please enter a valid email address.' })
+      return
+    }
+    if (!consentAccepted) {
+      setFeedback({
+        type: 'error',
+        text: 'Please confirm the scope and consent checkbox before placing your order.',
+      })
+      return
+    }
     setSubmitting(true)
     setFeedback(null)
     try {
@@ -596,7 +649,7 @@ export function ServiceDetailPage({
 
             {/* Direct Purchase Checkout */}
             {activeJourney === 'direct_purchase' && (
-              <form className="commerce-form" onSubmit={handleDirectCheckout}>
+              <form className="commerce-form" onSubmit={handleDirectCheckout} noValidate>
                 {service.pricingModel === 'hourly' || service.pricingModel === 'daily' ? (
                   <div className="commerce-field">
                     <label htmlFor="order-qty">
@@ -756,7 +809,7 @@ export function ServiceDetailPage({
 
             {/* Consultation Booking */}
             {activeJourney === 'consultation' && (
-              <form className="commerce-form" onSubmit={handleBookConsultation}>
+              <form className="commerce-form" onSubmit={handleBookConsultation} noValidate>
                 <div className="commerce-field">
                   <label htmlFor="con-date">Select Date *</label>
                   <input
@@ -847,7 +900,7 @@ export function ServiceDetailPage({
 
             {/* Quote Request / Custom Enquiry */}
             {(activeJourney === 'quote_request' || activeJourney === 'enquiry') && (
-              <form className="commerce-form" onSubmit={handleSubmitEnquiry}>
+              <form className="commerce-form" onSubmit={handleSubmitEnquiry} noValidate>
                 <div className="commerce-row-2">
                   <div className="commerce-field">
                     <label htmlFor="enq-name">Full Name *</label>

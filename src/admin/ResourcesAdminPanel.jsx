@@ -77,7 +77,10 @@ export function ResourcesAdminPanel({ onNotify }) {
 
   const handleCreateResource = async (e) => {
     e.preventDefault()
-    if (!form.name.trim()) return
+    if (!form.name.trim()) {
+      onNotify?.('Please enter a resource name.', 'error')
+      return
+    }
     const res = await fetch('/api/admin/resources', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -162,7 +165,7 @@ export function ResourcesAdminPanel({ onNotify }) {
 
       <div className="admin-grid-2" style={{ alignItems: 'start' }}>
         <div className="admin-stack">
-          <form className="admin-item-card" onSubmit={handleCreateResource}>
+          <form className="admin-item-card" onSubmit={handleCreateResource} noValidate>
             <strong>Add Business Resource / Expense</strong>
             <div className="admin-stack" style={{ marginTop: 10 }}>
               <div className="admin-grid-2">
@@ -271,7 +274,7 @@ export function ResourcesAdminPanel({ onNotify }) {
         </div>
 
         <div className="admin-stack">
-          <form className="admin-item-card" onSubmit={handleSaveAllocation}>
+          <form className="admin-item-card" onSubmit={handleSaveAllocation} noValidate>
             <strong>Allocate Resource to Service</strong>
             <div className="admin-stack" style={{ marginTop: 10 }}>
               <div className="admin-grid-2">
@@ -342,7 +345,7 @@ export function ResourcesAdminPanel({ onNotify }) {
             </div>
           </form>
 
-          <form className="admin-item-card" onSubmit={handleSaveMarginConfig}>
+          <form className="admin-item-card" onSubmit={handleSaveMarginConfig} noValidate>
             <strong>Margin &amp; Overhead Assumptions</strong>
             <div className="admin-grid-2" style={{ marginTop: 10 }}>
               <select

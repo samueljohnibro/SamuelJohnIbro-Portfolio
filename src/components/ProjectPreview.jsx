@@ -363,7 +363,6 @@ export function ProjectPreviewModal({
   const [viewportMode, setViewportMode] = useState('desktop')
   const [loadedId, setLoadedId] = useState(null)
   const [showReviewsPanel, setShowReviewsPanel] = useState(false)
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
   const hasPoster = Boolean(project.previewImage)
@@ -638,8 +637,6 @@ export function ProjectPreviewModal({
                   <ProjectReviewList
                     projectReviews={projectReviews}
                     manageableById={manageableById}
-                    confirmDeleteId={confirmDeleteId}
-                    setConfirmDeleteId={setConfirmDeleteId}
                     deletingReviewId={deletingReviewId}
                     onEditReview={onEditReview}
                     onDeleteReview={onDeleteReview}

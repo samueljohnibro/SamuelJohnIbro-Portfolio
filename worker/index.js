@@ -157,7 +157,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-creds-v7'
+const PUBLIC_CACHE_VERSION = '2026-12-07-modals-v8'
 
 function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)

@@ -37,6 +37,7 @@ import { ServicesAdminPanel } from './ServicesAdminPanel.jsx'
 import { SystemAdminPanel } from './SystemAdminPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 import { evaluatePasswordStrength, generatePasswordHash } from './passwordCrypto.js'
+import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import './admin.css'
 
 const TABS = [
@@ -190,7 +191,7 @@ function HashGeneratorWidget({ title = 'Generate Hidden Cloudflare Secret Hash' 
         hash goes into Cloudflare Worker Secrets as <code>ADMIN_PASSWORD_HASH</code>.
       </p>
 
-      <form className="admin-stack" onSubmit={handleGenerate}>
+      <form className="admin-stack" onSubmit={handleGenerate} noValidate>
         <div className="admin-grid-2">
           <div className="admin-field">
             <label className="admin-field-label">
@@ -317,6 +318,7 @@ export default function AdminApp() {
 
   const vaultFileRef = useRef(null)
   const importJsonRef = useRef(null)
+  const { confirmDialog } = useConfirmDialog()
 
   const notify = useCallback((message, type = 'info') => {
     setToast({ id: Date.now(), message, type })
@@ -405,6 +407,10 @@ export default function AdminApp() {
     if (!shareProjectModal?.project) return
     const { project, recipientName, recipientEmail, recipientPhone, serviceOffered } =
       shareProjectModal
+    if (recipientEmail.trim() && !recipientEmail.trim().includes('@')) {
+      notify('Please enter a valid client email address.', 'error')
+      return
+    }
     setShareProjectModal((prev) => (prev ? { ...prev, inviteBusy: true } : prev))
     try {
       const origin =
@@ -560,16 +566,6 @@ export default function AdminApp() {
     [draft, publishedJson]
   )
 
-  useEffect(() => {
-    if (!isDirty) return undefined
-    const onBeforeUnload = (e) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isDirty])
-
   const handleLogin = async (event) => {
     event.preventDefault()
     setLoginError('')
@@ -628,6 +624,18 @@ export default function AdminApp() {
   }
 
   const handleLogout = async () => {
+    if (isDirty) {
+      const confirmed = await confirmDialog({
+        kicker: 'Unsaved Draft',
+        title: 'Sign out with unsaved edits?',
+        message:
+          'You have unpublished draft changes in Admin Studio. Signing out now will discard unsaved edits.',
+        confirmLabel: 'Sign Out Anyway',
+        cancelLabel: 'Stay in Studio',
+        tone: 'gold',
+      })
+      if (!confirmed) return
+    }
     await fetch('/api/admin/logout', { method: 'POST' }).catch(() => {})
     setSessionState((prev) => ({ ...prev, authenticated: false }))
     notify('Signed out.', 'info')
@@ -663,7 +671,17 @@ export default function AdminApp() {
     }
   }
 
-  const handleDiscard = () => {
+  const handleDiscard = async () => {
+    const confirmed = await confirmDialog({
+      kicker: 'Discard Draft',
+      title: 'Revert unsaved draft edits?',
+      message:
+        'All unpublished changes will revert to the currently published portfolio.',
+      confirmLabel: 'Discard Edits',
+      cancelLabel: 'Keep Editing',
+      tone: 'gold',
+    })
+    if (!confirmed) return
     try {
       setDraft(normalizePortfolioData(JSON.parse(publishedJson)))
       notify('Reverted unsaved edits.', 'info')
@@ -673,11 +691,16 @@ export default function AdminApp() {
   }
 
   const handleResetDefaults = async () => {
-    if (
-      !window.confirm(
-        'Reset all live portfolio sections back to the original baseline content?'
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      kicker: 'Reset Portfolio',
+      title: 'Reset all live sections to defaults?',
+      message:
+        'This replaces all live portfolio sections with the original baseline content and publishes immediately.',
+      confirmLabel: 'Reset & Publish',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    })
+    if (!confirmed) {
       return
     }
     setIsSaving(true)
@@ -751,7 +774,15 @@ export default function AdminApp() {
   }
 
   const handleDeleteMedia = async (file) => {
-    if (!window.confirm(`Delete "${file.filename}" permanently from D1?`)) return
+    const confirmed = await confirmDialog({
+      kicker: 'Media Vault',
+      title: 'Delete file permanently?',
+      message: `Remove "${file.filename}" permanently from Cloudflare D1 storage? This cannot be undone.`,
+      confirmLabel: 'Delete Permanently',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       const res = await fetch(
         `/api/admin/media/${encodeURIComponent(file.id)}`,
@@ -869,6 +900,7 @@ export default function AdminApp() {
                 action="/api/admin/login"
                 autoComplete="on"
                 onSubmit={handleLogin}
+                noValidate
               >
                 <div className="admin-field">
                   <label className="admin-field-label" htmlFor="admin-username-input">
@@ -4609,6 +4641,7 @@ export default function AdminApp() {
                 <form
                   className="admin-item-card"
                   onSubmit={handleCreateProjectInviteFromShare}
+                  noValidate
                 >
                   <div className="admin-item-head">
                     <strong>

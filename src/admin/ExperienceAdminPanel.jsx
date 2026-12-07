@@ -11,6 +11,7 @@ import {
   getEngagementLabel,
 } from '../data/experienceMeta.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
+import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import { MediaField } from './MediaField.jsx'
 
 function createBlankExperienceForm(classification = 'past') {
@@ -246,6 +247,7 @@ export function ExperienceAdminPanel({
   const [revisionsLoading, setRevisionsLoading] = useState(false)
   const [restoringRevId, setRestoringRevId] = useState('')
   const editorDialogRef = useRef(null)
+  const { confirmDialog } = useConfirmDialog()
 
   useModalFocusTrap(editorOpen, editorDialogRef, () => {
     if (!savingForm) setEditorOpen(false)
@@ -457,10 +459,19 @@ export function ExperienceAdminPanel({
   }
 
   const handleDelete = async (exp, permanent = false) => {
-    const promptMsg = permanent
-      ? `Permanently delete "${exp.title}" and all its revision history? This cannot be undone.`
-      : `Move "${exp.title}" to Trash? You can restore it later from the Trash filter.`
-    if (!window.confirm(promptMsg)) return
+    const confirmed = await confirmDialog({
+      kicker: permanent ? 'Permanent Delete' : 'Move to Trash',
+      title: permanent
+        ? `Permanently delete "${exp.title}"?`
+        : `Move "${exp.title}" to Trash?`,
+      message: permanent
+        ? 'This deletes the experience entry and all of its revision history permanently. This cannot be undone.'
+        : 'This removes the entry from your live timeline. You can restore it later from the Trash filter.',
+      confirmLabel: permanent ? 'Delete Permanently' : 'Move to Trash',
+      cancelLabel: 'Cancel',
+      tone: permanent ? 'danger' : 'gold',
+    })
+    if (!confirmed) return
 
     setBusyId(exp.id)
     try {
@@ -530,11 +541,15 @@ export function ExperienceAdminPanel({
 
   const handleRestoreRevision = async (rev) => {
     if (!form.id || !rev?.id) return
-    if (
-      !window.confirm(
-        `Restore "${form.title}" to the revision saved on ${new Date(rev.createdAt).toLocaleString()}?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      kicker: 'Restore Revision',
+      title: `Restore "${form.title}"?`,
+      message: `Revert this experience entry to the revision saved on ${new Date(rev.createdAt).toLocaleString()}.`,
+      confirmLabel: 'Restore Revision',
+      cancelLabel: 'Cancel',
+      tone: 'gold',
+    })
+    if (!confirmed) {
       return
     }
     setRestoringRevId(rev.id)

@@ -7,6 +7,7 @@ import {
   isReadableExtractedText,
 } from '../data/credentialsMeta.js'
 import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
+import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import { AiKeysPanel } from './AiKeysPanel.jsx'
 import { formatBytes, uploadMediaFile } from './mediaUpload.js'
 
@@ -65,6 +66,7 @@ export function CredentialsAdminPanel({
   const zipInputRef = useRef(null)
   const visualInputRef = useRef(null)
   const [visualUploading, setVisualUploading] = useState(false)
+  const { confirmDialog } = useConfirmDialog()
 
   const loadCredentials = useCallback(async () => {
     setLoading(true)
@@ -391,8 +393,17 @@ function broadcastCredentialsUpdated() {
 
   const handlePublishAction = async (action) => {
     if (!editForm) return
-    if (action === 'publish' && !window.confirm('Publish this credential publicly to your portfolio?')) {
-      return
+    if (action === 'publish') {
+      const credLabel = editForm.publicTitle || editForm.officialTitle || 'this credential'
+      const confirmed = await confirmDialog({
+        kicker: 'Publish Credential',
+        title: `Publish "${credLabel}" publicly?`,
+        message: 'This credential will appear immediately in the live Credentials section of your portfolio.',
+        confirmLabel: 'Approve & Publish',
+        cancelLabel: 'Cancel',
+        tone: 'primary',
+      })
+      if (!confirmed) return
     }
     setBusy(true)
     try {
