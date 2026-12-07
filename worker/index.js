@@ -29,12 +29,14 @@ import {
 } from '../src/data/reviewsMeta.js'
 import {
   applyLargeCardPreviewVariant,
+  buildBingSiteAuthXml,
   buildJsonLdGraph,
   buildLlmsTxt,
   buildOembedPayload,
   buildRobotsTxt,
   buildSitemapXml,
   buildSocialPreviewHtml,
+  extractVerificationToken,
   isLargeCardOnlyBot,
   isSocialPreviewBot,
   resolveCanonicalOrigin,
@@ -158,8 +160,12 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
+const PUBLIC_CACHE_VERSION = '2026-12-07-df1-v2'
+
 function buildPublicCacheKey(origin, cachePath) {
-  return new Request(new URL(cachePath, origin).href, { method: 'GET' })
+  const u = new URL(cachePath, origin)
+  u.searchParams.set('__v', PUBLIC_CACHE_VERSION)
+  return new Request(u.href, { method: 'GET' })
 }
 
 function purgePublicEdgeCache(requestOrigin, env, ctx) {
@@ -184,6 +190,37 @@ function purgePublicEdgeCache(requestOrigin, env, ctx) {
       deletions.push(
         edgeCache.delete(buildPublicCacheKey(origin, cachePath)).catch(() => false)
       )
+    }
+  }
+
+  const indexNowKey =
+    typeof env?.INDEXNOW_KEY === 'string' ? env.INDEXNOW_KEY.trim() : ''
+  if (indexNowKey) {
+    for (const origin of origins) {
+      try {
+        const parsed = new URL(origin)
+        if (
+          parsed.protocol === 'https:' &&
+          parsed.hostname !== 'localhost' &&
+          parsed.hostname !== '127.0.0.1'
+        ) {
+          deletions.push(
+            fetch('https://api.indexnow.org/indexnow', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+              body: JSON.stringify({
+                host: parsed.hostname,
+                key: indexNowKey,
+                keyLocation: `${origin}/${indexNowKey}.txt`,
+                urlList: [`${origin}/`, `${origin}/credentials`, `${origin}/services`],
+              }),
+            }).catch(() => null)
+          )
+          break
+        }
+      } catch {
+        // Ignore malformed IndexNow origin
+      }
     }
   }
 
@@ -1366,18 +1403,31 @@ function validatePortfolioUrls(data) {
 
 const LEGACY_PORTFOLIO_SNAPSHOT = {
   seoTitle: 'Samuel John-Ibro — Software Engineer & Founder of chomkaTECH™',
-  seoDescription:
+  seoDescriptions: new Set([
     'Official portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA tester, and Founder of chomkaTECH™.',
+    'Samuel Silachomka John-Ibro is a Software Engineer and founder of chomkaTECH™, focused on building practical software, cloud systems, AI-driven solutions, and quality engineering.',
+    'Official portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer, and Founder of chomkaTECH™. Creator of DF1, FixRoomAUN, silachomka, and edge-native cloud & AI platforms.',
+  ]),
   seoKeywords:
     'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, Software Engineer, Software Developer, QA Tester, Quality Engineering, AWS Certified Cloud Practitioner, Cloud, AI, Backend Development, Flutter, JavaScript, Python, silachomka',
   heroEyebrow: 'SOFTWARE ENGINEER • FOUNDER • BUILDER • QA TESTER',
-  heroDescription:
+  heroDescriptions: new Set([
     "I'm Samuel John-Ibro (Samuel Silachomka John-Ibro), a Software Engineer and AWS-certified developer focused on software development, cloud, AI, backend systems, and quality engineering. I'm also the founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.",
-  aboutParagraphs: [
-    'I approach software engineering with a focus on practical problem solving, continuous learning, and building systems that can create meaningful impact.',
-    'I am the founder of **chomkaTECH™**, a software and technology company through which I explore ideas, develop digital products, and build technology designed around real problems and real users.',
-    'My interests span software engineering, cloud technologies, backend development, artificial intelligence, and quality engineering. I enjoy taking an idea from concept through design, development, testing, and iteration.',
-    'Through both my professional work and the products I build, my goal is to create software that is useful, reliable, thoughtfully engineered, and capable of growing beyond the initial idea.',
+    "I'm Samuel Silachomka John-Ibro, a Software Engineer and AWS-certified developer focused on software development, cloud, AI, backend systems, and quality engineering. I'm also the founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.",
+  ]),
+  aboutParagraphsVariants: [
+    [
+      'I approach software engineering with a focus on practical problem solving, continuous learning, and building systems that can create meaningful impact.',
+      'I am the founder of **chomkaTECH™**, a software and technology company through which I explore ideas, develop digital products, and build technology designed around real problems and real users.',
+      'My interests span software engineering, cloud technologies, backend development, artificial intelligence, and quality engineering. I enjoy taking an idea from concept through design, development, testing, and iteration.',
+      'Through both my professional work and the products I build, my goal is to create software that is useful, reliable, thoughtfully engineered, and capable of growing beyond the initial idea.',
+    ],
+    [
+      'I approach software engineering with a focus on practical problem solving, rigorous system design, and building products that respect user trust and deliver measurable real-world value.',
+      'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
+      'My work spans TypeScript, React, Hono, Cloudflare Workers & D1, AWS cloud architecture, Python backend services, Flutter cross-platform development, multimodal AI integration, and security-minded QA engineering—taking products from foundational vision and architecture decisions through automated testing and live edge deployment.',
+      'Through both my engineering engagements and the platforms I build, my goal is to craft software that is fast, accessible, transparent, and resilient enough to grow seamlessly from its core workflow into a complete ecosystem.',
+    ],
   ],
   experienceIntro:
     'Verified software engineering, leadership, technical training, and collaborative engagements—plus upcoming initiatives and milestones.',
@@ -1385,6 +1435,14 @@ const LEGACY_PORTFOLIO_SNAPSHOT = {
     'Flexible engineering, cloud, QA, and advisory engagements—configure packages, request custom quotations, book consultations, or track active orders.',
   credentialsSummary:
     'I continue expanding my technical capabilities through practical projects, professional testing, software development, technical training, and ongoing learning.',
+  credentialDescriptions: {
+    'cred-degree':
+      "Bachelor's degree in Software Engineering with a focus on software development, systems, and engineering fundamentals.",
+    'cred-aws':
+      'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.',
+    'cred-isc2':
+      'Professional cybersecurity pathway supporting continued development in security and technology practices.',
+  },
   reviewsIntro:
     'Ratings and reviews from clients, teammates, training participants, and users — with tagged profile pages so you can verify who wrote each review.',
   contactDescription:
@@ -1409,7 +1467,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
   if (!db) return false
   const flag = await db
     .prepare('SELECT value FROM internal_config WHERE key = ?')
-    .bind('portfolio_df1_refresh_v1')
+    .bind('portfolio_df1_refresh_v2')
     .first()
     .catch(() => null)
   if (flag?.value === '1') return false
@@ -1437,6 +1495,16 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
       let nextProjects = current.projects.map((proj) => {
         const defaultMatch = defaultProjectMap.get(proj.id)
         if (!defaultMatch) return proj
+        if (proj.id === 'df1' && defaultDf1) {
+          return {
+            ...proj,
+            date: proj.date || defaultDf1.date,
+            logo: proj.logo?.src ? proj.logo : defaultDf1.logo,
+            previewImage: proj.previewImage || defaultDf1.previewImage,
+            tagline: proj.tagline || defaultDf1.tagline,
+            description: proj.description || defaultDf1.description,
+          }
+        }
         const legacyDesc = LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions[proj.id]
         const shouldRefreshDesc =
           legacyDesc && proj.description.trim() === legacyDesc.trim()
@@ -1480,11 +1548,30 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
         }
       })
 
+      const defaultCredMap = new Map(
+        DEFAULT_PORTFOLIO.credentials.map((c) => [c.id, c])
+      )
+      const nextCredentials = (current.credentials || []).map((cred) => {
+        const defCred = defaultCredMap.get(cred.id)
+        const legacyCredDesc = LEGACY_PORTFOLIO_SNAPSHOT.credentialDescriptions[cred.id]
+        if (
+          defCred &&
+          legacyCredDesc &&
+          String(cred.description || '').trim() === legacyCredDesc.trim()
+        ) {
+          return {
+            ...cred,
+            description: defCred.description,
+          }
+        }
+        return cred
+      })
+
       const seo = { ...current.site.seo }
       if (seo.title === LEGACY_PORTFOLIO_SNAPSHOT.seoTitle) {
         seo.title = DEFAULT_PORTFOLIO.site.seo.title
       }
-      if (seo.description === LEGACY_PORTFOLIO_SNAPSHOT.seoDescription) {
+      if (LEGACY_PORTFOLIO_SNAPSHOT.seoDescriptions.has(String(seo.description || '').trim())) {
         seo.description = DEFAULT_PORTFOLIO.site.seo.description
       }
       if (seo.keywords === LEGACY_PORTFOLIO_SNAPSHOT.seoKeywords) {
@@ -1495,14 +1582,16 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
       if (hero.eyebrow === LEGACY_PORTFOLIO_SNAPSHOT.heroEyebrow) {
         hero.eyebrow = DEFAULT_PORTFOLIO.hero.eyebrow
       }
-      if (hero.description === LEGACY_PORTFOLIO_SNAPSHOT.heroDescription) {
+      if (LEGACY_PORTFOLIO_SNAPSHOT.heroDescriptions.has(String(hero.description || '').trim())) {
         hero.description = DEFAULT_PORTFOLIO.hero.description
       }
 
       const about = { ...current.about }
+      const currentAboutJson = JSON.stringify(about.paragraphs || [])
       if (
-        JSON.stringify(about.paragraphs || []) ===
-        JSON.stringify(LEGACY_PORTFOLIO_SNAPSHOT.aboutParagraphs)
+        LEGACY_PORTFOLIO_SNAPSHOT.aboutParagraphsVariants.some(
+          (variant) => JSON.stringify(variant) === currentAboutJson
+        )
       ) {
         about.paragraphs = [...DEFAULT_PORTFOLIO.about.paragraphs]
       }
@@ -1540,6 +1629,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
         experienceSection,
         servicesSection,
         credentialsSection,
+        credentials: nextCredentials,
         reviewsSection,
         contact,
         projects: nextProjects,
@@ -1555,10 +1645,66 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
     }
   }
 
+  // Sync DF1 link & updated skills into existing chomkaTECH founder experience if present
+  try {
+    const chomkaExp = await db
+      .prepare('SELECT id, skills_json, detailed_description FROM experiences WHERE id = ?')
+      .bind('exp-chomkatech-founder')
+      .first()
+      .catch(() => null)
+    if (chomkaExp?.id) {
+      const existingLink = await db
+        .prepare('SELECT project_id FROM experience_projects WHERE experience_id = ? AND project_id = ?')
+        .bind('exp-chomkatech-founder', 'df1')
+        .first()
+        .catch(() => null)
+      if (!existingLink) {
+        await db
+          .prepare('UPDATE experience_projects SET display_order = display_order + 1 WHERE experience_id = ?')
+          .bind('exp-chomkatech-founder')
+          .run()
+        await db
+          .prepare(
+            `INSERT INTO experience_projects (experience_id, project_id, role_note, display_order, created_at)
+             VALUES ('exp-chomkatech-founder', 'df1', 'Flagship AI media restoration & utility platform', 0, ?)`
+          )
+          .bind(now)
+          .run()
+      }
+
+      let skills = []
+      try {
+        skills = JSON.parse(chomkaExp.skills_json || '[]')
+      } catch {
+        skills = []
+      }
+      if (!Array.isArray(skills)) skills = []
+      for (const s of ['TypeScript', 'Hono', 'Cloudflare Workers', 'Cloudflare D1', 'AI']) {
+        if (!skills.some((item) => String(item).toLowerCase() === s.toLowerCase())) {
+          skills.push(s)
+        }
+      }
+
+      const legacyDetail =
+        'Through **chomkaTECH™**, I explore ideas, design and engineer digital products, and build software around real problems and real users across web, cloud, and audio-creative tools.'
+      const nextDetail =
+        String(chomkaExp.detailed_description || '').trim() === legacyDetail
+          ? 'Through **chomkaTECH™**, I architect and engineer digital products—including **DF1**, a privacy-first AI media restoration and utility platform—alongside web, cloud, and audio-creative tools designed for real users.'
+          : chomkaExp.detailed_description
+
+      await db
+        .prepare('UPDATE experiences SET skills_json = ?, detailed_description = ?, updated_at = ? WHERE id = ?')
+        .bind(JSON.stringify(skills), nextDetail, now, 'exp-chomkatech-founder')
+        .run()
+    }
+  } catch {
+    // Experiences table may not exist in isolated portfolio unit tests
+  }
+
   await db
     .prepare(
       `INSERT INTO internal_config (key, value, updated_at)
-       VALUES ('portfolio_df1_refresh_v1', '1', ?)
+       VALUES ('portfolio_df1_refresh_v2', '1', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
     )
     .bind(now)
@@ -1574,6 +1720,10 @@ async function readPortfolioFromDb(env) {
       updatedAt: null,
       storage: 'fallback',
     }
+  }
+
+  if (!initializedDbs.has(env.DB)) {
+    await ensureDatabaseReady(env.DB)
   }
 
   let row
@@ -4415,6 +4565,11 @@ async function renderPortfolioSsrResponse(
     pathname: routePathname,
     service: matchedService,
     credential: matchedCredential,
+    publishedServicesCount: servicesPayload.services.length,
+    publishedCredentialsCount: credentialsPayload.credentials.length,
+    experiences: experiencesPayload.experiences,
+    services: servicesPayload.services,
+    credentials: credentialsPayload.credentials,
   })
   const seoMeta =
     variant === 'card'
@@ -4428,7 +4583,12 @@ async function renderPortfolioSsrResponse(
     reviewsPayload.reviews,
     experiencesPayload.experiences,
     servicesPayload.services,
-    credentialsPayload.credentials
+    credentialsPayload.credentials,
+    {
+      pathname: routePathname,
+      service: matchedService,
+      credential: matchedCredential,
+    }
   )
   const renderYear = String(new Date().getUTCFullYear())
 
@@ -4660,6 +4820,7 @@ async function renderPortfolioSsrResponse(
     'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
     'CDN-Cache-Control': 'no-store',
     'X-Robots-Tag':
+      seoMeta.robots ||
       'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -4894,6 +5055,41 @@ export default {
         })
       }
 
+      if (url.pathname === '/BingSiteAuth.xml') {
+        const { data } = await readPortfolioFromDb(env).catch(() => ({
+          data: DEFAULT_PORTFOLIO,
+        }))
+        const bingToken = extractVerificationToken(
+          env?.BING_SITE_VERIFICATION || data?.site?.seo?.bingSiteVerification || ''
+        )
+        const xmlBody = buildBingSiteAuthXml(bingToken)
+        if (xmlBody) {
+          const bytes = new TextEncoder().encode(xmlBody)
+          return new Response(request.method === 'HEAD' ? null : bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/xml; charset=utf-8',
+              'Content-Length': String(bytes.byteLength),
+              'Cache-Control': 'public, max-age=3600',
+            },
+          })
+        }
+      }
+
+      const indexNowKey =
+        typeof env?.INDEXNOW_KEY === 'string' ? env.INDEXNOW_KEY.trim() : ''
+      if (indexNowKey && url.pathname === `/${indexNowKey}.txt`) {
+        const bytes = new TextEncoder().encode(indexNowKey)
+        return new Response(request.method === 'HEAD' ? null : bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Length': String(bytes.byteLength),
+            'Cache-Control': 'public, max-age=3600',
+          },
+        })
+      }
+
       if (url.pathname === '/index.html' || url.pathname === '/home') {
         const { data } = await readPortfolioFromDb(env).catch(() => ({
           data: DEFAULT_PORTFOLIO,
@@ -5032,13 +5228,20 @@ export default {
             )
           }
 
-          return await renderPortfolioSsrResponse(
+          const ssrResponse = await renderPortfolioSsrResponse(
             request,
             env,
             url,
             previewVariant,
             normalizedPath
           )
+          if (request.method === 'HEAD') {
+            return new Response(null, {
+              status: ssrResponse.status,
+              headers: ssrResponse.headers,
+            })
+          }
+          return ssrResponse
         } catch (error) {
           console.error(
             JSON.stringify({

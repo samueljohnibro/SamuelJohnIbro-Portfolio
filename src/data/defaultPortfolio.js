@@ -134,7 +134,7 @@ export const DEFAULT_PORTFOLIO = {
     seo: {
       title: 'Samuel John-Ibro — Software Engineer, Cloud & AI Builder | Founder of chomkaTECH™',
       description:
-        'Official portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer, and Founder of chomkaTECH™. Creator of DF1, FixRoomAUN, silachomka, and edge-native cloud & AI platforms.',
+        'Portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer & Founder of chomkaTECH™. Creator of DF1, Fondant Fusion, FixRoomAUN, and silachomka.',
       canonicalUrl: '',
       keywords:
         'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, DF1, Faithful Media Restoration, Software Engineer, Full-Stack Developer, QA Engineer, Quality Engineering, AWS Certified Cloud Practitioner, Cloudflare Workers, Cloudflare D1, TypeScript, React, Hono, AI Engineering, Edge Computing, Flutter, Python, Supabase, FixRoomAUN, silachomka',
@@ -176,7 +176,7 @@ export const DEFAULT_PORTFOLIO = {
     heading: 'Building with purpose.',
     paragraphs: [
       'I approach software engineering with a focus on practical problem solving, rigorous system design, and building products that respect user trust and deliver measurable real-world value.',
-      'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
+      'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **Fondant Fusion** for custom bakery ordering and booking, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
       'My work spans TypeScript, React, Hono, Cloudflare Workers & D1, AWS cloud architecture, Python backend services, Flutter cross-platform development, multimodal AI integration, and security-minded QA engineering—taking products from foundational vision and architecture decisions through automated testing and live edge deployment.',
       'Through both my engineering engagements and the platforms I build, my goal is to craft software that is fast, accessible, transparent, and resilient enough to grow seamlessly from its core workflow into a complete ecosystem.',
     ],

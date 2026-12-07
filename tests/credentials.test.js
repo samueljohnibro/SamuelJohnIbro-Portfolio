@@ -324,10 +324,38 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(cleared.aiStatus.provider).toBe('openai')
   })
 
-  it('safely adds DF1 to legacy D1 portfolio_state while preserving custom projects idempotently', async () => {
+  it('safely adds DF1 to legacy D1 portfolio_state while preserving custom projects, credentials attachments, and experience links idempotently', async () => {
     const { env } = createTestEnv()
     const legacyState = {
       ...DEFAULT_PORTFOLIO,
+      site: {
+        ...DEFAULT_PORTFOLIO.site,
+        seo: {
+          ...DEFAULT_PORTFOLIO.site.seo,
+          description:
+            'Samuel Silachomka John-Ibro is a Software Engineer and founder of chomkaTECH™, focused on building practical software, cloud systems, AI-driven solutions, and quality engineering.',
+        },
+      },
+      hero: {
+        ...DEFAULT_PORTFOLIO.hero,
+        description:
+          "I'm Samuel Silachomka John-Ibro, a Software Engineer and AWS-certified developer focused on software development, cloud, AI, backend systems, and quality engineering. I'm also the founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.",
+      },
+      credentials: DEFAULT_PORTFOLIO.credentials.map((c) =>
+        c.id === 'cred-aws'
+          ? {
+              ...c,
+              description:
+                'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.',
+              attachment: {
+                src: '/media/test-aws/aws-cert.png',
+                type: 'image',
+                shape: 'auto',
+                label: 'View Certificate',
+              },
+            }
+          : c
+      ),
       projects: [
         {
           id: 'custom-client-app',
@@ -350,10 +378,27 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
       'CREATE TABLE IF NOT EXISTS internal_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)'
     ).run()
     await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS experiences (id TEXT PRIMARY KEY, skills_json TEXT NOT NULL DEFAULT '[]', detailed_description TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')"
+    ).run()
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS experience_projects (experience_id TEXT NOT NULL, project_id TEXT NOT NULL, role_note TEXT NOT NULL DEFAULT '', display_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (experience_id, project_id))"
+    ).run()
+    await env.DB.prepare(
       'INSERT INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
     )
       .bind(JSON.stringify(legacyState), '2026-01-01T00:00:00.000Z')
       .run()
+    await env.DB.prepare(
+      "INSERT INTO experiences (id, skills_json, detailed_description, updated_at) VALUES ('exp-chomkatech-founder', ?, ?, '2026-01-01T00:00:00.000Z')"
+    )
+      .bind(
+        JSON.stringify(['JavaScript', 'React']),
+        'Through **chomkaTECH™**, I explore ideas, design and engineer digital products, and build software around real problems and real users across web, cloud, and audio-creative tools.'
+      )
+      .run()
+    await env.DB.prepare(
+      "INSERT INTO experience_projects (experience_id, project_id, role_note, display_order, created_at) VALUES ('exp-chomkatech-founder', 'orbit', 'Core product', 0, '2026-01-01T00:00:00.000Z')"
+    ).run()
 
     const firstRan = await applyDf1PortfolioRefreshIfNeeded(env.DB)
     expect(firstRan).toBe(true)
@@ -364,6 +409,26 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     const parsedAfterFirst = JSON.parse(rowAfterFirst.data_json)
     expect(parsedAfterFirst.projects[0].id).toBe('df1')
     expect(parsedAfterFirst.projects.some((p) => p.id === 'custom-client-app')).toBe(true)
+    expect(parsedAfterFirst.site.seo.description).toContain('DF1')
+    expect(parsedAfterFirst.hero.description).toContain('DF1')
+
+    const awsCred = parsedAfterFirst.credentials.find((c) => c.id === 'cred-aws')
+    expect(awsCred.attachment?.src).toBe('/media/test-aws/aws-cert.png')
+    expect(awsCred.description).toBe(
+      DEFAULT_PORTFOLIO.credentials.find((c) => c.id === 'cred-aws').description
+    )
+
+    const expLink = await env.DB.prepare(
+      "SELECT project_id, display_order FROM experience_projects WHERE experience_id = 'exp-chomkatech-founder' AND project_id = 'df1'"
+    ).first()
+    expect(expLink?.project_id).toBe('df1')
+    expect(expLink?.display_order).toBe(0)
+
+    const expRow = await env.DB.prepare(
+      "SELECT skills_json, detailed_description FROM experiences WHERE id = 'exp-chomkatech-founder'"
+    ).first()
+    expect(JSON.parse(expRow.skills_json)).toContain('Cloudflare Workers')
+    expect(expRow.detailed_description).toContain('DF1')
 
     // Second run must be a no-op
     const secondRan = await applyDf1PortfolioRefreshIfNeeded(env.DB)
