@@ -1144,4 +1144,35 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     )
     expect(draftAfterSync.status).toBe(403)
   })
+
+  it('parses PDFs cleanly using pdfjs-dist legacy build and cleans up via loadingTask.destroy()', async () => {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    // Build minimal structurally valid 1-page PDF for PDF.js parser
+    const obj1 = '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
+    const obj2 = '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
+    const obj3 = '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 432] >>\nendobj\n'
+    const header = '%PDF-1.4\n'
+    const off1 = header.length
+    const off2 = off1 + obj1.length
+    const off3 = off2 + obj2.length
+    const xrefStart = off3 + obj3.length
+    const pad = (n) => String(n).padStart(10, '0')
+    const xref =
+      `xref\n0 4\n0000000000 65535 f \n${pad(off1)} 00000 n \n${pad(off2)} 00000 n \n${pad(off3)} 00000 n \n` +
+      `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
+    const validPdfBytes = new TextEncoder().encode(header + obj1 + obj2 + obj3 + xref)
+
+    const loadingTask = pdfjs.getDocument({
+      data: validPdfBytes,
+      disableWorkerRendering: true,
+    })
+    const doc = await loadingTask.promise
+    expect(doc.numPages).toBe(1)
+    const page = await doc.getPage(1)
+    const vp = page.getViewport({ scale: 1 })
+    expect(Math.round(vp.width)).toBe(612)
+    expect(Math.round(vp.height)).toBe(432)
+    expect(typeof loadingTask.destroy).toBe('function')
+    await loadingTask.destroy()
+  })
 })

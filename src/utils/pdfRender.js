@@ -1,14 +1,28 @@
-const PDF_WORKER_SRC = '/assets/pdf.worker.min.mjs'
+const PDF_WORKER_SRC = '/assets/pdf.worker.min.mjs?v=legacy6'
+const STANDARD_FONT_DATA_URL = '/assets/pdf-standard-fonts/'
 
 const pdfRenderCache = new Map()
 const inflightRenders = new Map()
 
 async function loadPdfJs() {
-  const pdfjs = await import('pdfjs-dist')
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   if (pdfjs.GlobalWorkerOptions) {
     pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
   }
   return pdfjs
+}
+
+function cloneUint8Array(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  return new Uint8Array(arr)
+}
+
+async function cleanupPdfTask(loadingTask, doc) {
+  if (typeof loadingTask?.destroy === 'function') {
+    await loadingTask.destroy().catch(() => {})
+  } else if (typeof doc?.cleanup === 'function') {
+    await doc.cleanup().catch(() => {})
+  }
 }
 
 function encodeCanvasToDataUrl(canvas, preferredMime = 'image/webp', quality = 0.9) {
@@ -37,14 +51,15 @@ export async function renderPdfBytesFirstPage(
   }
 
   const pdfjs = await loadPdfJs()
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const loadingTask = pdfjs.getDocument({
-    data: arr,
+    data: cloneUint8Array(bytes),
     disableWorkerRendering: true,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
   })
 
-  const doc = await loadingTask.promise
+  let doc = null
   try {
+    doc = await loadingTask.promise
     const firstPage = await doc.getPage(1)
     const baseViewport = firstPage.getViewport({ scale: 1 })
     const naturalWidth = Math.max(1, Math.round(baseViewport.width))
@@ -87,7 +102,7 @@ export async function renderPdfBytesFirstPage(
       naturalHeight,
     }
   } finally {
-    await doc.destroy().catch(() => {})
+    await cleanupPdfTask(loadingTask, doc)
   }
 }
 
@@ -125,66 +140,66 @@ export async function extractPdfTextAndThumbnail(
   bytes,
   { renderThumb = true, maxWidth = 900 } = {}
 ) {
+  let loadingTask = null
+  let doc = null
   try {
     const pdfjs = await loadPdfJs()
-    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-    const loadingTask = pdfjs.getDocument({
-      data: arr,
+    loadingTask = pdfjs.getDocument({
+      data: cloneUint8Array(bytes),
       disableWorkerRendering: true,
+      standardFontDataUrl: STANDARD_FONT_DATA_URL,
     })
-    const doc = await loadingTask.promise
-    try {
-      const pagesText = []
-      const maxPages = Math.min(doc.numPages || 1, 8)
-      for (let p = 1; p <= maxPages; p += 1) {
-        const page = await doc.getPage(p)
-        const content = await page.getTextContent()
-        const line = (content.items || [])
-          .map((i) => i.str || '')
-          .join(' ')
-          .trim()
-        if (line) pagesText.push(line)
-      }
+    doc = await loadingTask.promise
+    const pagesText = []
+    const maxPages = Math.min(doc.numPages || 1, 8)
+    for (let p = 1; p <= maxPages; p += 1) {
+      const page = await doc.getPage(p)
+      const content = await page.getTextContent()
+      const line = (content.items || [])
+        .map((i) => i.str || '')
+        .join(' ')
+        .trim()
+      if (line) pagesText.push(line)
+    }
 
-      let thumbnailBase64 = ''
-      if (renderThumb && typeof document !== 'undefined') {
-        try {
-          const firstPage = await doc.getPage(1)
-          const baseViewport = firstPage.getViewport({ scale: 1 })
-          const targetWidth = Math.min(
-            maxWidth,
-            Math.max(240, Math.round(baseViewport.width))
-          )
-          const renderScale = targetWidth / baseViewport.width
-          const renderViewport = firstPage.getViewport({ scale: renderScale })
-          const canvas = document.createElement('canvas')
-          canvas.width = Math.max(1, Math.round(renderViewport.width))
-          canvas.height = Math.max(1, Math.round(renderViewport.height))
-          const ctx = canvas.getContext('2d')
-          if (ctx) {
-            ctx.fillStyle = '#ffffff'
-            ctx.fillRect(0, 0, canvas.width, canvas.height)
-            await firstPage.render({
-              canvas,
-              canvasContext: ctx,
-              viewport: renderViewport,
-            }).promise
-            thumbnailBase64 = canvas.toDataURL('image/png')
-          }
-        } catch {
-          // Optional thumbnail failure is non-fatal
+    let thumbnailBase64 = ''
+    if (renderThumb && typeof document !== 'undefined') {
+      try {
+        const firstPage = await doc.getPage(1)
+        const baseViewport = firstPage.getViewport({ scale: 1 })
+        const targetWidth = Math.min(
+          maxWidth,
+          Math.max(240, Math.round(baseViewport.width))
+        )
+        const renderScale = targetWidth / baseViewport.width
+        const renderViewport = firstPage.getViewport({ scale: renderScale })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(renderViewport.width))
+        canvas.height = Math.max(1, Math.round(renderViewport.height))
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          await firstPage.render({
+            canvas,
+            canvasContext: ctx,
+            viewport: renderViewport,
+          }).promise
+          thumbnailBase64 = canvas.toDataURL('image/png')
         }
+      } catch {
+        // Optional thumbnail failure is non-fatal
       }
+    }
 
-      return {
-        pageCount: doc.numPages || 1,
-        extractedText: pagesText.join('\n\n'),
-        thumbnailBase64,
-      }
-    } finally {
-      await doc.destroy().catch(() => {})
+    return {
+      pageCount: doc.numPages || 1,
+      extractedText: pagesText.join('\n\n'),
+      thumbnailBase64,
     }
   } catch {
     return { pageCount: 0, extractedText: '', thumbnailBase64: '' }
+  } finally {
+    await cleanupPdfTask(loadingTask, doc)
   }
 }

@@ -6,7 +6,7 @@ import {
   isCredentialExpired,
 } from '../data/credentialsMeta.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
-import { getCachedPdfPreview } from '../utils/pdfRender.js'
+import { getCachedPdfPreview, renderPdfUrlFirstPage } from '../utils/pdfRender.js'
 import { detectTransparentBadge } from './credentialMedia.js'
 
 export function CredentialModal({
@@ -59,10 +59,7 @@ export function CredentialModal({
     if (!publicPdfSrc || typeof window === 'undefined') return undefined
     let active = true
 
-    import('../utils/pdfRender.js')
-      .then(({ renderPdfUrlFirstPage }) =>
-        renderPdfUrlFirstPage(publicPdfSrc, { maxWidth: 1200 })
-      )
+    renderPdfUrlFirstPage(publicPdfSrc, { maxWidth: 1200 })
       .then((rendered) => {
         if (!active) return
         setPdfPreviewState({

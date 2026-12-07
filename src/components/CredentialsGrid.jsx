@@ -5,7 +5,7 @@ import {
   isCredentialExpired,
 } from '../data/credentialsMeta.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
-import { getCachedPdfPreview } from '../utils/pdfRender.js'
+import { getCachedPdfPreview, renderPdfUrlFirstPage } from '../utils/pdfRender.js'
 import {
   VALID_CREDENTIAL_SHAPES,
   classifyImageAspect,
@@ -43,10 +43,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
     if (!isPdf || !attachSrc || typeof window === 'undefined') return undefined
     let active = true
 
-    import('../utils/pdfRender.js')
-      .then(({ renderPdfUrlFirstPage }) =>
-        renderPdfUrlFirstPage(attachSrc, { maxWidth: 480 })
-      )
+    renderPdfUrlFirstPage(attachSrc, { maxWidth: 480 })
       .then((rendered) => {
         if (!active) return
         const { ratio, autoShape } = classifyImageAspect(
