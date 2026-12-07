@@ -30,7 +30,8 @@ export function ProjectSitePreview({
 }) {
   const cleanUrl = String(url || '').trim()
   const hasPoster = Boolean(previewImage)
-  const framesSupported = doesDeviceSupportLiveFrames()
+  const [deviceBlockedFrames, setDeviceBlockedFrames] = useState(false)
+  const framesSupported = !deviceBlockedFrames
   const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
   const [probeState, setProbeState] = useState(null)
   const [frameState, setFrameState] = useState(null)
@@ -48,7 +49,7 @@ export function ProjectSitePreview({
 
   const embedAllowed = Boolean(framesSupported && cleanUrl && activeProbe?.embeddable)
   const embedBlocked = Boolean(
-    cleanUrl && (!framesSupported || (activeProbe && !activeProbe.embeddable))
+    cleanUrl && (deviceBlockedFrames || (activeProbe && !activeProbe.embeddable))
   )
   const hasFrameFailed = Boolean(cleanUrl && frameState?.url === cleanUrl && frameState.failed)
   const isFrameReady = Boolean(
@@ -88,6 +89,15 @@ export function ProjectSitePreview({
   useEffect(() => {
     if (!shouldLoadFrame || !cleanUrl || !framesSupported) return undefined
     let active = true
+
+    if (!doesDeviceSupportLiveFrames()) {
+      Promise.resolve().then(() => {
+        if (active) setDeviceBlockedFrames(true)
+      })
+      return () => {
+        active = false
+      }
+    }
 
     checkUrlEmbeddable(cleanUrl).then((res) => {
       if (!active) return

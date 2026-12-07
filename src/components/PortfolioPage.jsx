@@ -162,6 +162,13 @@ export function PortfolioPage({
   const previewReturnFocusRef = useRef(null)
   const navToggleRef = useRef(null)
   const handledDeepLinkSlugRef = useRef('')
+  const bootstrapPresenceRef = useRef({
+    portfolio: Boolean(initialData && initialData !== DEFAULT_PORTFOLIO),
+    reviews: Array.isArray(initialReviews),
+    experiences: Array.isArray(initialExperiences),
+    services: Array.isArray(initialServices),
+    credentials: Array.isArray(initialCredentials),
+  })
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -284,11 +291,31 @@ export function PortfolioPage({
       }
     }
 
-    loadLivePortfolio()
-    loadLiveReviews()
-    loadLiveExperiences()
-    loadLiveServices()
-    loadLiveCredentials()
+    const scheduleDeferred = (fn) => {
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        const idleId = window.requestIdleCallback(fn, { timeout: 1400 })
+        return () => window.cancelIdleCallback(idleId)
+      }
+      const timeoutId = window.setTimeout(fn, 650)
+      return () => window.clearTimeout(timeoutId)
+    }
+
+    const presence = bootstrapPresenceRef.current
+    const cancelDeferredTasks = []
+
+    const queueRefresh = (alreadyBootstrapped, loader) => {
+      if (alreadyBootstrapped) {
+        cancelDeferredTasks.push(scheduleDeferred(loader))
+      } else {
+        loader()
+      }
+    }
+
+    queueRefresh(presence.portfolio, loadLivePortfolio)
+    queueRefresh(presence.reviews, loadLiveReviews)
+    queueRefresh(presence.experiences, loadLiveExperiences)
+    queueRefresh(presence.services, loadLiveServices)
+    queueRefresh(presence.credentials, loadLiveCredentials)
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search)
@@ -373,6 +400,7 @@ export function PortfolioPage({
 
     return () => {
       active = false
+      cancelDeferredTasks.forEach((cancel) => cancel?.())
       channel?.close()
     }
   }, [])
@@ -876,7 +904,7 @@ export function PortfolioPage({
 
       <SpaceBackground />
 
-      <header className="navbar">
+      <header className="navbar" data-reveal="down" data-reveal-priority="10">
         <a
           href="#home"
           className="brand"
@@ -1161,16 +1189,18 @@ export function PortfolioPage({
             className="section training-section"
             aria-labelledby="training-heading"
           >
-            <p className="section-label">{portfolio.training.label}</p>
+            <p className="section-label" data-reveal="up" data-reveal-order="1">
+              {portfolio.training.label}
+            </p>
 
             <div className="training-heading">
-              <div>
+              <div data-reveal="up" data-reveal-order="2">
                 <h2 id="training-heading">{portfolio.training.heading}</h2>
                 <p>{renderRichText(portfolio.training.description)}</p>
               </div>
 
               {(portfolio.training.metaLabel || portfolio.training.metaValue) && (
-                <div className="training-meta">
+                <div className="training-meta" data-reveal="soft" data-reveal-order="3">
                   <span>{portfolio.training.metaLabel}</span>
                   <strong>{portfolio.training.metaValue}</strong>
                 </div>
@@ -1187,7 +1217,7 @@ export function PortfolioPage({
             {visibleTrainingDetails.length > 0 && (
               <div className="training-details">
                 {visibleTrainingDetails.map((detail) => (
-                  <article key={detail.id}>
+                  <article key={detail.id} data-reveal="up">
                     <p className="training-detail-label">{detail.label}</p>
                     <h3>{detail.title}</h3>
                     <p>{detail.description}</p>
@@ -1224,6 +1254,7 @@ export function PortfolioPage({
                 className="credentials-filter-bar"
                 role="region"
                 aria-label="Filter credentials"
+                data-reveal="soft"
               >
                 {smartCredentialFilters.shouldShowFilters && (
                   <div className="credentials-filter-chips">
@@ -1302,7 +1333,11 @@ export function PortfolioPage({
             )}
 
             {credentialsWindow.visibleItems.length === 0 ? (
-              <div className="experience-empty-card" style={{ marginTop: 28 }}>
+              <div
+                className="experience-empty-card"
+                style={{ marginTop: 28 }}
+                data-reveal="up"
+              >
                 <span className="experience-empty-kicker">CREDENTIALS SEARCH</span>
                 <h3>
                   No credentials match &ldquo;{credentialSearch.trim()}&rdquo;
@@ -1330,7 +1365,7 @@ export function PortfolioPage({
             )}
 
             {credentialsWindow.hasOverflow && (
-              <div className="credentials-expand-bar">
+              <div className="credentials-expand-bar" data-reveal="soft">
                 <span className="credentials-expand-status">
                   Showing {credentialsWindow.visibleItems.length} of{' '}
                   {credentialsWindow.totalCount} credentials
@@ -1362,7 +1397,7 @@ export function PortfolioPage({
             )}
 
             {portfolio.credentialsSection.summary && (
-              <p className="credentials-summary">
+              <p className="credentials-summary" data-reveal="soft">
                 {portfolio.credentialsSection.summary}
               </p>
             )}

@@ -236,6 +236,18 @@
   </head>
 
   <body>
+    <script>
+      (function () {
+        if (window.__PORTFOLIO_ADMIN_ROUTE__) return;
+        var docEl = document.documentElement;
+        docEl.classList.add('reveal-armed');
+        window.__SJI_REVEAL_FAILSAFE__ = window.setTimeout(function () {
+          if (!docEl.classList.contains('reveal-ready')) {
+            docEl.classList.remove('reveal-armed');
+          }
+        }, 2600);
+      })();
+    </script>
     <div id="root"></div>
 
     <script

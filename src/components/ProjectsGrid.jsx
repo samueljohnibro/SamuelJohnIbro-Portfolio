@@ -70,6 +70,7 @@ export function ProjectsGrid({
             key={project.id}
             id={`project-${project.id}`}
             className={`project-card${isLive ? ' is-live-project' : ' is-dev-project'}`}
+            data-reveal="up"
           >
             <div className="project-top">
               <p className="project-number">{project.number}</p>

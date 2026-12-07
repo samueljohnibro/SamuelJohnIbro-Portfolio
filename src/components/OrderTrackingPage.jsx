@@ -52,7 +52,7 @@ export function OrderTrackingPage({
     <div className="portfolio-app">
       <SpaceBackground />
       <main id="main-content" className="subpage-shell">
-        <nav className="subpage-breadcrumb" aria-label="Breadcrumb">
+        <nav className="subpage-breadcrumb" aria-label="Breadcrumb" data-reveal="soft">
           <a href="/" onClick={go('/')}>
             Portfolio
           </a>
@@ -65,16 +65,16 @@ export function OrderTrackingPage({
         </nav>
 
         {loading ? (
-          <div className="experience-empty-card">
+          <div className="experience-empty-card" data-reveal="up">
             <p>Loading private order status...</p>
           </div>
         ) : error ? (
-          <div className="commerce-alert commerce-alert-error" role="alert">
+          <div className="commerce-alert commerce-alert-error" role="alert" data-reveal="up">
             {error}
           </div>
         ) : order ? (
           <>
-            <header className="subpage-hero">
+            <header className="subpage-hero" data-reveal="up">
               <p className="section-label">PRIVATE ORDER TRACKING</p>
               <h1>Order {order.orderReference}</h1>
               <p className="subpage-intro">
@@ -91,7 +91,7 @@ export function OrderTrackingPage({
 
             <div className="service-detail-grid">
               <div>
-                <section className="detail-panel">
+                <section className="detail-panel" data-reveal="up">
                   <h2>Order Summary (Locked Price Snapshot)</h2>
                   <p style={{ color: 'var(--muted)', fontSize: '0.86rem', marginBottom: 14 }}>
                     Customer: {order.customerName} · Ordered{' '}
@@ -124,7 +124,7 @@ export function OrderTrackingPage({
                 </section>
 
                 {order.milestones?.length > 0 && (
-                  <section className="detail-panel">
+                  <section className="detail-panel" data-reveal="up">
                     <h3>Milestones</h3>
                     <ul className="order-timeline">
                       {order.milestones.map((m) => (
@@ -139,7 +139,7 @@ export function OrderTrackingPage({
                   </section>
                 )}
 
-                <section className="detail-panel">
+                <section className="detail-panel" data-reveal="up">
                   <h3>Status History</h3>
                   <ul className="order-timeline">
                     {order.history?.map((h) => (

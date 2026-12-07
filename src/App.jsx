@@ -7,6 +7,7 @@ import { PortfolioPage } from './components/PortfolioPage.jsx'
 import { ServiceDetailPage } from './components/ServiceDetailPage.jsx'
 import { ServicesCatalogPage } from './components/ServicesCatalogPage.jsx'
 import { DEFAULT_PORTFOLIO, normalizePortfolioData } from './data/defaultPortfolio.js'
+import { useViewportPriorityReveal } from './hooks/useViewportPriorityReveal.js'
 import { syncDocumentSeo } from './seo/syncDocumentSeo.js'
 
 const AdminApp = lazy(() => import('./admin/AdminApp.jsx'))
@@ -67,6 +68,12 @@ function App({
   const [credentials, setCredentials] = useState(() =>
     Array.isArray(initialCredentials) ? initialCredentials : []
   )
+  const appShellRef = useRef(null)
+
+  useViewportPriorityReveal(appShellRef, {
+    enabled: routeMode === 'portfolio',
+    routeKey: pathname,
+  })
 
   const navigate = useCallback((nextPath) => {
     if (typeof window === 'undefined') return
@@ -324,7 +331,13 @@ function App({
     )
   }
 
-  return <ConfirmDialogProvider>{pageContent}</ConfirmDialogProvider>
+  return (
+    <ConfirmDialogProvider>
+      <div ref={appShellRef} className="app-route-shell">
+        {pageContent}
+      </div>
+    </ConfirmDialogProvider>
+  )
 }
 
 export default App

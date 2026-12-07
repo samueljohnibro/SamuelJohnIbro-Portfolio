@@ -288,7 +288,7 @@ export function ProjectsShowcase({
           role="region"
           aria-label="Interactive project showcase deck"
         >
-          <div className="project-deck-toolbar">
+          <div className="project-deck-toolbar" data-reveal="soft">
             <div
               className="project-deck-tabs"
               role="tablist"
@@ -360,6 +360,7 @@ export function ProjectsShowcase({
 
           <div
             className={`project-deck-stage${total > 1 ? ' has-stack' : ''}`}
+            data-reveal="up"
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
           >

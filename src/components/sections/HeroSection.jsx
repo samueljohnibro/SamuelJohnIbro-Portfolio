@@ -275,8 +275,19 @@ export function HeroSection({
 
     observer.observe(heroElement)
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        clearTypewriterTimer()
+        setTypedCount(null)
+      } else if (isHeroVisible) {
+        restartTyping()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
     return () => {
       isHeroVisible = false
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
       observer.disconnect()
       clearTypewriterTimer()
     }
@@ -427,9 +438,13 @@ export function HeroSection({
     >
       <div className="hero-grid">
         <div className="hero-main">
-          {hero?.eyebrow && <p className="eyebrow">{hero.eyebrow}</p>}
+          {hero?.eyebrow && (
+            <p className="eyebrow" data-reveal="up" data-reveal-order="1">
+              {hero.eyebrow}
+            </p>
+          )}
 
-          <p className="hero-identity">
+          <p className="hero-identity" data-reveal="up" data-reveal-order="2">
             <span>{brandName}</span>
             {organizationName && (
               <>
@@ -441,7 +456,7 @@ export function HeroSection({
             )}
           </p>
 
-          <div className="hero-headline-stage">
+          <div className="hero-headline-stage" data-reveal="up" data-reveal-order="3">
             <div
               className="hero-measure"
               aria-hidden="true"
@@ -503,12 +518,12 @@ export function HeroSection({
           </div>
 
           {hero?.description && (
-            <p className="hero-description">
+            <p className="hero-description" data-reveal="up" data-reveal-order="4">
               {renderRichText(hero.description)}
             </p>
           )}
 
-          <div className="hero-actions">
+          <div className="hero-actions" data-reveal="up" data-reveal-order="5">
             {hero?.primaryCta?.label && (
               <a
                 href={hero.primaryCta.href || '#projects'}
@@ -540,6 +555,8 @@ export function HeroSection({
         <aside
           className="hero-telemetry-card"
           aria-label="Engineering profile summary"
+          data-reveal="up"
+          data-reveal-order="4"
         >
           <div className="hero-telemetry-top">
             <span className="hero-telemetry-badge">
@@ -604,7 +621,12 @@ export function HeroSection({
       </div>
 
       {capabilityItems.length > 0 && (
-        <div className="hero-stack-strip" aria-label="Core technical capabilities">
+        <div
+          className="hero-stack-strip"
+          aria-label="Core technical capabilities"
+          data-reveal="soft"
+          data-reveal-order="6"
+        >
           <span className="hero-stack-label" aria-hidden="true">CORE TOOLKIT</span>
           {/*
             hero-stack-marquee-window: flex:1 + min-width:0 + overflow:hidden
@@ -629,6 +651,7 @@ export function HeroSection({
                     <img
                       src={logoUrl}
                       alt=""
+                      decoding="async"
                       draggable="false"
                       onError={(e) => {
                         // Silently hide logos the CDN doesn't serve

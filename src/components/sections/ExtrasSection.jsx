@@ -39,7 +39,7 @@ export function ExtrasSection({
             Boolean(extra.liveUrl) && extra.showPreview !== false
 
           return (
-            <article key={extra.id} className="extra-card">
+            <article key={extra.id} className="extra-card" data-reveal="up">
               <div className="extra-top">
                 <p className="extra-number">
                   {String(index + 1).padStart(2, '0')}

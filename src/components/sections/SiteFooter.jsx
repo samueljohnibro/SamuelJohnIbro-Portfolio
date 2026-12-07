@@ -8,7 +8,7 @@ export function SiteFooter({ footerLeftText, footerRightText, brandName, navLink
 
   return (
     <>
-      <footer className="site-footer">
+      <footer className="site-footer" data-reveal="up">
         <div className="site-footer-top">
           <div className="site-footer-brand">
             <span className="brand-orbit-icon" aria-hidden="true" />
@@ -45,7 +45,7 @@ export function SiteFooter({ footerLeftText, footerRightText, brandName, navLink
         </div>
       </footer>
 
-      <div className="chomka-nation-bottom-band">
+      <div className="chomka-nation-bottom-band" data-reveal="soft">
         <ChomkaNationWordmark />
       </div>
     </>

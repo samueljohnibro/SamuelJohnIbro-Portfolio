@@ -920,7 +920,7 @@ export function TrainingCarousel({ mediaItems = [] }) {
     .join(' ')
 
   return (
-    <div ref={showcaseRef} className="training-showcase">
+    <div ref={showcaseRef} className="training-showcase" data-reveal="soft">
       <div
         className={`training-media${isDragging ? ' is-dragging' : ''}`}
         onMouseEnter={() => {

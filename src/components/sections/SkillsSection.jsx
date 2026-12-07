@@ -49,7 +49,7 @@ export function SkillsSection({ skillsSection, skills = [] }) {
         {skills.map((group, idx) => {
           const items = Array.isArray(group.items) ? group.items : []
           return (
-            <article key={group.id} className="skill-group-card">
+            <article key={group.id} className="skill-group-card" data-reveal="up">
               <div className="skill-group-head">
                 <div className="skill-group-title-wrap">
                   <span className="skill-group-index" aria-hidden="true">
@@ -77,6 +77,8 @@ export function SkillsSection({ skillsSection, skills = [] }) {
                             src={logoUrl}
                             alt=""
                             className="skill-chip-logo"
+                            loading="lazy"
+                            decoding="async"
                             draggable="false"
                             onError={(e) => {
                               e.currentTarget.style.display = 'none'

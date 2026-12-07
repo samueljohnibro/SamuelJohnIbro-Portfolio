@@ -46,7 +46,7 @@ export function ServicesCatalogPage({
     <div className="portfolio-app">
       <SpaceBackground />
       <main id="main-content" className="subpage-shell">
-        <nav className="subpage-breadcrumb" aria-label="Breadcrumb">
+        <nav className="subpage-breadcrumb" aria-label="Breadcrumb" data-reveal="soft">
           <a href="/" onClick={go('/')}>
             ← Back to Portfolio
           </a>
@@ -54,7 +54,7 @@ export function ServicesCatalogPage({
           <span>Services</span>
         </nav>
 
-        <header className="subpage-hero">
+        <header className="subpage-hero" data-reveal="up">
           <p className="section-label">SERVICES CATALOGUE</p>
           <h1>Engineering, Cloud &amp; QA Services</h1>
           <p className="subpage-intro">
@@ -65,7 +65,7 @@ export function ServicesCatalogPage({
           </p>
         </header>
 
-        <div className="catalog-toolbar" role="region" aria-label="Filter services">
+        <div className="catalog-toolbar" role="region" aria-label="Filter services" data-reveal="soft">
           <div className="catalog-chips">
             <button
               type="button"
@@ -100,7 +100,7 @@ export function ServicesCatalogPage({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="experience-empty-card">
+          <div className="experience-empty-card" data-reveal="up">
             <span className="experience-empty-kicker">NO MATCHING SERVICES</span>
             <h3>
               {services.length === 0

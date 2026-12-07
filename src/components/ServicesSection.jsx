@@ -35,7 +35,7 @@ export function ServiceCard({ service, onNavigate }) {
   }
 
   return (
-    <article className="service-card">
+    <article className="service-card" data-reveal="up">
       <div className="service-card-top">
         <span className="service-category-pill">
           {service.categoryName || journeyLabel}
@@ -135,11 +135,11 @@ export function ServicesSection({
       />
 
       {loading && services.length === 0 ? (
-        <div className="experience-empty-card">
+        <div className="experience-empty-card" data-reveal="up">
           <p>Loading services catalogue...</p>
         </div>
       ) : displayed.length === 0 ? (
-        <div className="experience-empty-card">
+        <div className="experience-empty-card" data-reveal="up">
           <span className="experience-empty-kicker">SERVICES CATALOGUE</span>
           <h3>Engagements &amp; consultations ready</h3>
           <p>
@@ -160,7 +160,7 @@ export function ServicesSection({
             ))}
           </div>
 
-          <div className="section-footer-cta">
+          <div className="section-footer-cta" data-reveal="up">
             <a
               href="/services"
               className="secondary-button"

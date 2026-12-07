@@ -162,7 +162,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-07-smart-previews-v14'
+const PUBLIC_CACHE_VERSION = '2026-12-07-smooth-reveal-v16'
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
 const FRAME_CHECK_ERROR_CACHE_TTL_MS = 30 * 1000
 const frameCheckCache = new Map()

@@ -122,7 +122,7 @@ export function ServiceDetailPage({
       <div className="portfolio-app">
         <SpaceBackground />
         <main className="subpage-shell">
-          <div className="experience-empty-card">
+          <div className="experience-empty-card" data-reveal="up">
             <span className="experience-empty-kicker">404 — NOT FOUND</span>
             <h1>Service not found</h1>
             <p>This service is unavailable or has not been published.</p>
@@ -369,7 +369,7 @@ export function ServiceDetailPage({
     <div className="portfolio-app">
       <SpaceBackground />
       <main id="main-content" className="subpage-shell">
-        <nav className="subpage-breadcrumb" aria-label="Breadcrumb">
+        <nav className="subpage-breadcrumb" aria-label="Breadcrumb" data-reveal="soft">
           <a href="/" onClick={go('/')}>
             Portfolio
           </a>
@@ -381,7 +381,7 @@ export function ServiceDetailPage({
           <span>{service.title}</span>
         </nav>
 
-        <header className="subpage-hero">
+        <header className="subpage-hero" data-reveal="up">
           <p className="section-label">
             {service.categoryName || 'SERVICE SPECIFICATION'}
           </p>
@@ -391,7 +391,7 @@ export function ServiceDetailPage({
 
         <div className="service-detail-grid">
           <div>
-            <section className="detail-panel">
+            <section className="detail-panel" data-reveal="up">
               <h2>Overview &amp; Scope</h2>
               <p style={{ color: '#d4d4d4', lineHeight: 1.75, whiteSpace: 'pre-line' }}>
                 {service.detailedDescription || service.shortDescription}
@@ -407,7 +407,7 @@ export function ServiceDetailPage({
             </section>
 
             {service.deliverables?.length > 0 && (
-              <section className="detail-panel">
+              <section className="detail-panel" data-reveal="up">
                 <h3>Deliverables</h3>
                 <ul className="detail-list">
                   {service.deliverables.map((d, i) => (
@@ -418,7 +418,7 @@ export function ServiceDetailPage({
             )}
 
             {service.benefits?.length > 0 && (
-              <section className="detail-panel">
+              <section className="detail-panel" data-reveal="up">
                 <h3>Key Outcomes &amp; Benefits</h3>
                 <ul className="detail-list">
                   {service.benefits.map((b, i) => (
@@ -429,7 +429,7 @@ export function ServiceDetailPage({
             )}
 
             {service.clientRequirements?.length > 0 && (
-              <section className="detail-panel">
+              <section className="detail-panel" data-reveal="up">
                 <h3>What I Need From You</h3>
                 <ul className="detail-list">
                   {service.clientRequirements.map((r, i) => (
@@ -440,7 +440,7 @@ export function ServiceDetailPage({
             )}
 
             {service.faqs?.length > 0 && (
-              <section className="detail-panel">
+              <section className="detail-panel" data-reveal="up">
                 <h3>Frequently Asked Questions</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   {service.faqs.map((faq, i) => (
@@ -460,7 +460,7 @@ export function ServiceDetailPage({
             {(linkedProjects.length > 0 ||
               linkedCreds.length > 0 ||
               service.relatedSkillNames?.length > 0) && (
-              <section className="detail-panel">
+              <section className="detail-panel" data-reveal="up">
                 <h3>Related Proof &amp; Capabilities</h3>
                 {service.relatedSkillNames?.length > 0 && (
                   <div className="catalog-chips" style={{ marginBottom: 14 }}>

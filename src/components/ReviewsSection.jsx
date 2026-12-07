@@ -91,18 +91,20 @@ export function ReviewsSection({
       className="section reviews-section"
       aria-labelledby="reviews-heading"
     >
-      <p className="section-label">
+      <p className="section-label" data-reveal="up" data-reveal-order="1">
         {sectionConfig?.label || '07 — REVIEWS'}
       </p>
-      <h2 id="reviews-heading">
+      <h2 id="reviews-heading" data-reveal="up" data-reveal-order="2">
         {sectionConfig?.heading || 'Words from collaborators.'}
       </h2>
 
       {sectionConfig?.intro && (
-        <p className="reviews-section-intro">{sectionConfig.intro}</p>
+        <p className="reviews-section-intro" data-reveal="up" data-reveal-order="3">
+          {sectionConfig.intro}
+        </p>
       )}
 
-      <div className="reviews-overview-card">
+      <div className="reviews-overview-card" data-reveal="up">
         <div className="reviews-score-block">
           <div className="reviews-score-number-row">
             <span className="reviews-score-big">
@@ -179,7 +181,7 @@ export function ReviewsSection({
         </div>
       </div>
 
-      <div className="reviews-toolbar">
+      <div className="reviews-toolbar" data-reveal="soft">
         <div
           className="reviews-filter-pills"
           role="tablist"
@@ -281,11 +283,11 @@ export function ReviewsSection({
       )}
 
       {loading ? (
-        <div className="reviews-empty-card">
+        <div className="reviews-empty-card" data-reveal="up">
           <p className="reviews-empty-title">Loading reviews...</p>
         </div>
       ) : filteredReviews.length === 0 ? (
-        <div className="reviews-empty-card">
+        <div className="reviews-empty-card" data-reveal="up">
           <div className="reviews-empty-stars" aria-hidden="true">
             ★★★★★
           </div>
@@ -341,6 +343,7 @@ export function ReviewsSection({
               <article
                 key={review.id}
                 className={`review-card${review.featured ? ' is-featured' : ''}`}
+                data-reveal="up"
               >
                 <div className="review-card-top">
                   <div className="review-card-badges">

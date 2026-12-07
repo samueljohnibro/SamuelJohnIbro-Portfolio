@@ -56,20 +56,30 @@ export function AboutSection({
       className="section about-section"
       aria-labelledby="about-heading"
     >
-      <p className="section-label">{about.label}</p>
+      <p className="section-label" data-reveal="up" data-reveal-order="1">
+        {about.label}
+      </p>
 
       <div className="about-content">
         <div className="about-text">
-          <h2 id="about-heading">{about.heading}</h2>
+          <h2 id="about-heading" data-reveal="up" data-reveal-order="2">
+            {about.heading}
+          </h2>
 
           {(about.paragraphs || []).map((paragraph, idx) => (
-            <p key={idx}>{renderRichText(paragraph)}</p>
+            <p key={idx} data-reveal="up">
+              {renderRichText(paragraph)}
+            </p>
           ))}
 
           {highlights.length > 0 && (
             <div className="about-highlights" aria-label="Verified profile highlights">
               {highlights.map((item) => (
-                <div key={item.label} className="about-highlight-card">
+                <div
+                  key={item.label}
+                  className="about-highlight-card"
+                  data-reveal="up"
+                >
                   <span className="about-highlight-label">{item.label}</span>
                   <strong className="about-highlight-value">{item.value}</strong>
                   {item.detail && (
@@ -82,7 +92,7 @@ export function AboutSection({
         </div>
 
         {about.image?.src && (
-          <div className="about-image">
+          <div className="about-image" data-reveal="soft">
             {about.image.src === '/assets/samuel-profile.png' &&
             !aboutWebpFailed ? (
               <picture>
@@ -98,8 +108,8 @@ export function AboutSection({
                   }
                   width={720}
                   height={779}
+                  loading="lazy"
                   decoding="async"
-                  fetchPriority="high"
                   onError={() => setAboutWebpFailed(true)}
                 />
               </picture>
@@ -120,8 +130,8 @@ export function AboutSection({
                     ? 779
                     : undefined
                 }
+                loading="lazy"
                 decoding="async"
-                fetchPriority="high"
               />
             )}
           </div>

@@ -90,9 +90,15 @@ export function ContactSection({ contact, actions = [], location = '' }) {
       className="section contact-section"
       aria-labelledby="contact-heading"
     >
-      <p className="section-label">{contact.label}</p>
-      <h2 id="contact-heading">{contact.heading}</h2>
-      <p className="contact-intro">{renderRichText(contact.description)}</p>
+      <p className="section-label" data-reveal="up" data-reveal-order="1">
+        {contact.label}
+      </p>
+      <h2 id="contact-heading" data-reveal="up" data-reveal-order="2">
+        {contact.heading}
+      </h2>
+      <p className="contact-intro" data-reveal="up" data-reveal-order="3">
+        {renderRichText(contact.description)}
+      </p>
 
       {actions.length > 0 && (
         <div className="contact-channels-grid">
@@ -106,6 +112,7 @@ export function ContactSection({ contact, actions = [], location = '' }) {
               <div
                 key={action.id}
                 className={`contact-channel-card${action.variant === 'primary' ? ' is-primary' : ''}`}
+                data-reveal="up"
               >
                 <div className="contact-channel-head">
                   <span className="contact-channel-kicker">
@@ -153,7 +160,7 @@ export function ContactSection({ contact, actions = [], location = '' }) {
       )}
 
       {location && (
-        <div className="contact-location-bar">
+        <div className="contact-location-bar" data-reveal="soft">
           <span className="contact-location-dot" aria-hidden="true" />
           <span>Based in {location}</span>
         </div>

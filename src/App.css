@@ -4614,10 +4614,20 @@ main {
   object-fit: contain;
   border: 0;
   background: transparent;
+  animation: credentialThumbFadeIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition:
     transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
     filter 0.24s ease,
     opacity 0.2s ease;
+}
+
+@keyframes credentialThumbFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .credential-attachment.is-auto-pending .credential-media-img {
@@ -8846,5 +8856,102 @@ button:focus:not(:focus-visible) {
 
   .site-dialog-btn {
     width: 100%;
+  }
+}
+
+/* =========================================================
+   Priority-First Viewport Reveal & Ordered Scroll Entrance
+   ========================================================= */
+
+@keyframes sjiRevealUp {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes sjiRevealDown {
+  from {
+    opacity: 0;
+    translate: 0 -10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes sjiRevealSoft {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes sjiRevealFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html.reveal-armed .portfolio-app [data-reveal]:not(.is-revealed) {
+  opacity: 0;
+  translate: 0 18px;
+  pointer-events: none;
+}
+
+html.reveal-armed .portfolio-app [data-reveal="down"]:not(.is-revealed) {
+  translate: 0 -10px;
+}
+
+html.reveal-armed .portfolio-app [data-reveal="soft"]:not(.is-revealed) {
+  translate: 0 10px;
+}
+
+html.reveal-armed .portfolio-app [data-reveal].is-revealed {
+  animation: sjiRevealUp 0.64s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms) both;
+}
+
+html.reveal-armed .portfolio-app [data-reveal="down"].is-revealed {
+  animation-name: sjiRevealDown;
+  animation-duration: 0.56s;
+}
+
+html.reveal-armed .portfolio-app [data-reveal="soft"].is-revealed {
+  animation-name: sjiRevealSoft;
+  animation-duration: 0.62s;
+}
+
+html.reveal-armed .portfolio-app [data-reveal].is-reveal-done {
+  animation: none;
+  opacity: 1;
+  translate: none;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.reveal-armed .portfolio-app [data-reveal]:not(.is-revealed) {
+    translate: none !important;
+  }
+
+  html.reveal-armed .portfolio-app [data-reveal].is-revealed {
+    translate: none !important;
+    animation-name: sjiRevealFade !important;
+    animation-duration: 0.52s !important;
+  }
+
+  html.reveal-armed .portfolio-app [data-reveal].is-reveal-done {
+    animation: none !important;
   }
 }

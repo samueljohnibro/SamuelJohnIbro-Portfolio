@@ -15,6 +15,8 @@ import {
 function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   const [measured, setMeasured] = useState(null)
   const [pdfRender, setPdfRender] = useState(null)
+  const [shouldRenderPdf, setShouldRenderPdf] = useState(null)
+  const cardRef = useRef(null)
   const imgRef = useRef(null)
 
   const attach = cred.attachment?.src ? cred.attachment : null
@@ -40,7 +42,38 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
       : null
 
   useEffect(() => {
-    if (!isPdf || !attachSrc || typeof window === 'undefined') return undefined
+    if (!isPdf || !attachSrc || cachedPdf || typeof window === 'undefined') {
+      return undefined
+    }
+    const el = cardRef.current
+    if (!el || typeof IntersectionObserver !== 'function') {
+      const id = window.setTimeout(() => {
+        setShouldRenderPdf({ src: attachSrc, ready: true })
+      }, 0)
+      return () => window.clearTimeout(id)
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldRenderPdf({ src: attachSrc, ready: true })
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '420px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [attachSrc, cachedPdf, isPdf])
+
+  const canRenderPdfNow = Boolean(
+    isPdf &&
+      attachSrc &&
+      (cachedPdf || (shouldRenderPdf?.src === attachSrc && shouldRenderPdf.ready))
+  )
+
+  useEffect(() => {
+    if (!canRenderPdfNow || typeof window === 'undefined') return undefined
     let active = true
 
     renderPdfUrlFirstPage(attachSrc, { maxWidth: 480 })
@@ -68,7 +101,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
     return () => {
       active = false
     }
-  }, [attachSrc, isPdf, onMediaLayout])
+  }, [attachSrc, canRenderPdfNow, onMediaLayout])
 
   const configuredShape =
     !isPdf && VALID_CREDENTIAL_SHAPES.has(attach?.shape) ? attach.shape : null
@@ -217,8 +250,10 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
 
   return (
     <article
+      ref={cardRef}
       id={cred.slug ? `credential-${cred.slug}` : undefined}
       className={cardClassName}
+      data-reveal="up"
     >
       {attach ? (
         <div className="credential-card-layout">

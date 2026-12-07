@@ -1,4 +1,8 @@
 import { useEffect, useRef } from 'react'
+import {
+  computeFrameDeltaSec,
+  prepareCanvasFrame,
+} from '../utils/spaceCanvasLifecycle.js'
 
 /* =========================================================
    Abstract Orbital & Gravitational Spacetime Architecture
@@ -69,6 +73,7 @@ export function SpaceBackground() {
     backdrop.dataset.canvasActive = 'true'
 
     let isDisposed = false
+    let isLoopRunning = false
     let frameHandle = null
     let usedTimeoutFallback = false
     let width = 0
@@ -230,16 +235,21 @@ export function SpaceBackground() {
       return { nextWidth, nextHeight, nextDpr }
     }
 
-    const resizeCanvas = () => {
+    const resizeCanvas = (force = false) => {
+      if (isDisposed || document.hidden) return
       const { nextWidth, nextHeight, nextDpr } = measureViewport()
       if (nextWidth <= 0 || nextHeight <= 0) return
 
+      const expectedWidth = Math.round(nextWidth * nextDpr)
+      const expectedHeight = Math.round(nextHeight * nextDpr)
+
       if (
+        !force &&
         nextWidth === width &&
         nextHeight === height &&
         nextDpr === dpr &&
-        canvas.width === Math.round(nextWidth * nextDpr) &&
-        canvas.height === Math.round(nextHeight * nextDpr)
+        canvas.width === expectedWidth &&
+        canvas.height === expectedHeight
       ) {
         return
       }
@@ -247,9 +257,13 @@ export function SpaceBackground() {
       width = nextWidth
       height = nextHeight
       dpr = nextDpr
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(height * dpr)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      if (canvas.width !== expectedWidth) {
+        canvas.width = expectedWidth
+      }
+      if (canvas.height !== expectedHeight) {
+        canvas.height = expectedHeight
+      }
+      prepareCanvasFrame(ctx, canvas, width, height, dpr)
     }
 
     const getOrbitPoint = (cx, cy, rx, ry, cosT, sinT, theta) => {
@@ -300,12 +314,22 @@ export function SpaceBackground() {
     }
 
     const drawScene = (elapsedSec, dtSec) => {
-      if (width <= 0 || height <= 0) {
-        resizeCanvas()
-        if (width <= 0 || height <= 0) return
+      const { nextWidth, nextHeight, nextDpr } = measureViewport()
+      if (
+        nextWidth > 0 &&
+        nextHeight > 0 &&
+        (nextWidth !== width ||
+          nextHeight !== height ||
+          nextDpr !== dpr ||
+          canvas.width !== Math.round(nextWidth * nextDpr) ||
+          canvas.height !== Math.round(nextHeight * nextDpr))
+      ) {
+        resizeCanvas(true)
       }
 
-      ctx.clearRect(0, 0, width, height)
+      if (!prepareCanvasFrame(ctx, canvas, width, height, dpr)) {
+        return
+      }
 
       // Frame-rate-independent exponential smoothing for pointer and scroll parallax.
       const pointerFollow = 1 - Math.exp(-7.5 * dtSec)
@@ -707,8 +731,17 @@ export function SpaceBackground() {
     let creditedClock = getMonotonicNow()
     let elapsedSec = 0
 
+    const stopLoop = () => {
+      isLoopRunning = false
+      cancelScheduledFrame()
+    }
+
     const tick = (rafTimestamp) => {
-      if (isDisposed) return
+      if (isDisposed || document.hidden || !isLoopRunning) {
+        isLoopRunning = false
+        frameHandle = null
+        return
+      }
 
       const clockNow = getMonotonicNow()
       const now =
@@ -718,28 +751,40 @@ export function SpaceBackground() {
           ? rafTimestamp
           : clockNow
 
-      // Smoothly handle both continuous clocks and privacy-quantized timers (e.g. 20ms-100ms RFP).
-      let dtSec = 1 / 60
-      if (now > creditedClock) {
-        const rawGap = (now - creditedClock) / 1000
-        if (rawGap <= 0.25) {
-          dtSec = rawGap
-        }
-        creditedClock = now
-      } else if (creditedClock - now < 160) {
-        creditedClock += 1000 / 60
-      } else {
-        dtSec = 0.004
-      }
-
+      const { dtSec, nextClockMs } = computeFrameDeltaSec(now, creditedClock)
+      creditedClock = nextClockMs
       elapsedSec += dtSec
+
       drawScene(elapsedSec, dtSec)
+      if (!isDisposed && !document.hidden && isLoopRunning) {
+        scheduleNextFrame(tick)
+      }
+    }
+
+    const startLoop = () => {
+      if (isDisposed || document.hidden || isLoopRunning) return
+      isLoopRunning = true
+      creditedClock = getMonotonicNow()
       scheduleNextFrame(tick)
     }
 
-    resizeCanvas()
-    drawScene(0, 1 / 60)
-    scheduleNextFrame(tick)
+    const recoverAndResume = () => {
+      if (isDisposed || document.hidden) return
+      resizeCanvas(true)
+      scrollY = window.scrollY || window.pageYOffset || 0
+      smoothScrollY = scrollY
+      pointer.strength = 0
+      pointer.targetStrength = 0
+      creditedClock = getMonotonicNow()
+      drawScene(elapsedSec, 1 / 60)
+      startLoop()
+    }
+
+    resizeCanvas(true)
+    if (!document.hidden) {
+      drawScene(0, 1 / 60)
+      startLoop()
+    }
 
     const handleScroll = () => {
       scrollY = window.scrollY || window.pageYOffset || 0
@@ -780,25 +825,49 @@ export function SpaceBackground() {
     }
 
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        creditedClock = getMonotonicNow()
+      if (document.hidden) {
+        handlePointerDeactivate()
+        stopLoop()
+      } else {
+        recoverAndResume()
       }
+    }
+
+    const handleWindowFocus = () => {
+      recoverAndResume()
+    }
+
+    const handlePageShow = () => {
+      recoverAndResume()
+    }
+
+    const handleContextLost = (event) => {
+      event.preventDefault()
+      stopLoop()
+    }
+
+    const handleContextRestored = () => {
+      recoverAndResume()
+    }
+
+    const handleViewportResize = () => {
+      resizeCanvas(false)
     }
 
     let resizeObserver = null
     if (typeof ResizeObserver === 'function') {
-      resizeObserver = new ResizeObserver(resizeCanvas)
+      resizeObserver = new ResizeObserver(handleViewportResize)
       resizeObserver.observe(backdrop)
     }
 
     const visualViewport = window.visualViewport
     if (visualViewport && typeof visualViewport.addEventListener === 'function') {
-      visualViewport.addEventListener('resize', resizeCanvas)
+      visualViewport.addEventListener('resize', handleViewportResize)
     }
 
     let dprMediaQuery = null
     const handleDprChange = () => {
-      resizeCanvas()
+      resizeCanvas(true)
       bindDprListener()
     }
     const bindDprListener = () => {
@@ -814,19 +883,23 @@ export function SpaceBackground() {
     }
     bindDprListener()
 
-    window.addEventListener('resize', resizeCanvas)
-    window.addEventListener('orientationchange', resizeCanvas)
+    window.addEventListener('resize', handleViewportResize)
+    window.addEventListener('orientationchange', handleViewportResize)
     window.addEventListener('scroll', handleScroll, { passive: true })
     window.addEventListener('pointermove', handlePointerActivity, { passive: true })
     window.addEventListener('pointerdown', handlePointerActivity, { passive: true })
     window.addEventListener('pointercancel', handlePointerDeactivate)
     window.addEventListener('blur', handlePointerDeactivate)
+    window.addEventListener('focus', handleWindowFocus)
+    window.addEventListener('pageshow', handlePageShow)
     document.addEventListener('mouseleave', handlePointerDeactivate)
     document.addEventListener('visibilitychange', handleVisibilityChange)
+    canvas.addEventListener('contextlost', handleContextLost)
+    canvas.addEventListener('contextrestored', handleContextRestored)
 
     return () => {
       isDisposed = true
-      cancelScheduledFrame()
+      stopLoop()
       if (pointer.touchFadeTimer !== null) {
         window.clearTimeout(pointer.touchFadeTimer)
       }
@@ -837,20 +910,24 @@ export function SpaceBackground() {
         visualViewport &&
         typeof visualViewport.removeEventListener === 'function'
       ) {
-        visualViewport.removeEventListener('resize', resizeCanvas)
+        visualViewport.removeEventListener('resize', handleViewportResize)
       }
       if (dprMediaQuery && typeof dprMediaQuery.removeEventListener === 'function') {
         dprMediaQuery.removeEventListener('change', handleDprChange)
       }
-      window.removeEventListener('resize', resizeCanvas)
-      window.removeEventListener('orientationchange', resizeCanvas)
+      window.removeEventListener('resize', handleViewportResize)
+      window.removeEventListener('orientationchange', handleViewportResize)
       window.removeEventListener('scroll', handleScroll)
       window.removeEventListener('pointermove', handlePointerActivity)
       window.removeEventListener('pointerdown', handlePointerActivity)
       window.removeEventListener('pointercancel', handlePointerDeactivate)
       window.removeEventListener('blur', handlePointerDeactivate)
+      window.removeEventListener('focus', handleWindowFocus)
+      window.removeEventListener('pageshow', handlePageShow)
       document.removeEventListener('mouseleave', handlePointerDeactivate)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
+      canvas.removeEventListener('contextlost', handleContextLost)
+      canvas.removeEventListener('contextrestored', handleContextRestored)
     }
   }, [])
 

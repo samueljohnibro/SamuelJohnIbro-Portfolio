@@ -46,11 +46,11 @@ export function ExperienceSection({
       />
 
       {loading && !hasAny ? (
-        <div className="experience-empty-card">
+        <div className="experience-empty-card" data-reveal="up">
           <p>Loading timeline...</p>
         </div>
       ) : !hasAny ? (
-        <div className="experience-empty-card">
+        <div className="experience-empty-card" data-reveal="up">
           <span className="experience-empty-kicker">EXPERIENCE TIMELINE</span>
           <h3>Chronological record ready</h3>
           <p>
@@ -63,7 +63,7 @@ export function ExperienceSection({
           {confirmed.length > 0 && (
             <div className="experience-timeline" role="list">
               {confirmed.map((exp) => (
-                <div key={exp.id} role="listitem">
+                <div key={exp.id} role="listitem" data-reveal="up">
                   <ExperienceTimelineItem
                     experience={exp}
                     isExpanded={expandedId === exp.id}
@@ -79,7 +79,7 @@ export function ExperienceSection({
 
           {showPlanned && (
             <div className="experience-roadmap-block">
-              <div className="experience-roadmap-head">
+              <div className="experience-roadmap-head" data-reveal="up">
                 <div>
                   <span className="experience-roadmap-kicker">
                     FUTURE DIRECTION
@@ -95,7 +95,7 @@ export function ExperienceSection({
 
               <div className="experience-timeline is-roadmap" role="list">
                 {planned.map((exp) => (
-                  <div key={exp.id} role="listitem">
+                  <div key={exp.id} role="listitem" data-reveal="up">
                     <ExperienceTimelineItem
                       experience={exp}
                       isExpanded={expandedId === exp.id}
