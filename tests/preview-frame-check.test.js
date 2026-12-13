@@ -73,6 +73,34 @@ describe('Server-side frame embeddability evaluator', () => {
 
     expect(
       evaluateFrameHeaders({
+        status: 200,
+        csp: "frame-ancestors 'self' https://sji.sjip.workers.dev",
+        targetUrl: 'https://df1.sjip.workers.dev/',
+        requesterOrigin: 'https://sji.sjip.workers.dev',
+      })
+    ).toEqual({ embeddable: true, reason: 'ok' })
+
+    expect(
+      evaluateFrameHeaders({
+        status: 200,
+        xFrameOptions: 'DENY',
+        csp: "frame-ancestors 'self' https://sji.sjip.workers.dev",
+        targetUrl: 'https://df1.sjip.workers.dev/',
+        requesterOrigin: 'https://sji.sjip.workers.dev',
+      })
+    ).toEqual({ embeddable: true, reason: 'ok' })
+
+    expect(
+      evaluateFrameHeaders({
+        status: 200,
+        csp: "frame-ancestors 'self' https://sji.sjip.workers.dev",
+        targetUrl: 'https://df1.sjip.workers.dev/',
+        requesterOrigin: 'https://evil.example.com',
+      })
+    ).toEqual({ embeddable: false, reason: 'csp_frame_ancestors_blocked' })
+
+    expect(
+      evaluateFrameHeaders({
         status: 502,
         targetUrl: 'https://down.example.com/',
         requesterOrigin: 'https://sji.sjip.workers.dev',
@@ -211,7 +239,7 @@ describe('Server-side frame embeddability evaluator', () => {
     expect(df1Res).toEqual({
       embeddable: false,
       status: 200,
-      reason: 'x_frame_options_deny',
+      reason: 'csp_frame_ancestors_none',
       checkedUrl: 'https://df1.sjip.workers.dev/',
     })
     expect(df1Binding.fetch).toHaveBeenCalledTimes(1)
@@ -272,7 +300,7 @@ describe('Portfolio preview endpoint & idempotent D1 preview image sync', () => 
     )
     const df1Json = await df1Res.json()
     expect(df1Json.embeddable).toBe(false)
-    expect(df1Json.reason).toBe('x_frame_options_deny')
+    expect(df1Json.reason).toBe('csp_frame_ancestors_none')
 
     const silRes = await worker.fetch(
       new Request(

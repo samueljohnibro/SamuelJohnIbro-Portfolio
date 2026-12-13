@@ -35,6 +35,7 @@ export function ProjectSitePreview({
   const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
   const [probeState, setProbeState] = useState(null)
   const [frameState, setFrameState] = useState(null)
+  const [isInteractive, setIsInteractive] = useState(false)
   const containerRef = useRef(null)
   const settleTimerRef = useRef(null)
   const settleRafRef = useRef(null)
@@ -53,15 +54,15 @@ export function ProjectSitePreview({
   )
   const hasFrameFailed = Boolean(cleanUrl && frameState?.url === cleanUrl && frameState.failed)
   const isFrameReady = Boolean(
-    !isPaused &&
-      embedAllowed &&
+    embedAllowed &&
       !hasFrameFailed &&
       frameState?.url === cleanUrl &&
       frameState.ready
   )
   const shouldMountIframe = Boolean(
-    !isPaused && shouldLoadFrame && embedAllowed && !hasFrameFailed
+    shouldLoadFrame && embedAllowed && !hasFrameFailed && (!isPaused || isFrameReady)
   )
+  const isCardInteractive = Boolean(isInteractive && isFrameReady && !isPaused)
 
   const hostname = getPreviewHostname(cleanUrl || previewImage || title)
 
@@ -117,7 +118,7 @@ export function ProjectSitePreview({
     if (!shouldMountIframe || isFrameReady || hasFrameFailed) return undefined
     const timeoutId = window.setTimeout(() => {
       setFrameState({ url: cleanUrl, ready: false, failed: true })
-    }, 12000)
+    }, 25000)
     return () => window.clearTimeout(timeoutId)
   }, [cleanUrl, hasFrameFailed, isFrameReady, shouldMountIframe])
 
@@ -147,6 +148,7 @@ export function ProjectSitePreview({
   }
 
   const handleExpand = (event) => {
+    setIsInteractive(false)
     onExpand(event.currentTarget)
   }
 
@@ -158,7 +160,10 @@ export function ProjectSitePreview({
   }
 
   return (
-    <div ref={containerRef} className="project-preview">
+    <div
+      ref={containerRef}
+      className={`project-preview${isCardInteractive ? ' is-interactive' : ''}`}
+    >
       <div className="project-preview-bar">
         <div className="project-preview-meta">
           <div className="project-preview-dots" aria-hidden="true">
@@ -166,34 +171,60 @@ export function ProjectSitePreview({
             <span />
             <span />
           </div>
+          {isFrameReady && (
+            <span
+              className="project-preview-live-dot"
+              title="Live interactive website loaded"
+              aria-hidden="true"
+            />
+          )}
           <span className="project-preview-url" title={cleanUrl || title}>
             {hostname}
           </span>
         </div>
 
-        <button
-          type="button"
-          className="project-preview-expand"
-          onClick={handleExpand}
-          aria-label={`Expand preview for ${title}`}
-        >
-          <span>Expand</span>
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 12 12"
-            fill="none"
-            aria-hidden="true"
+        <div className="project-preview-bar-actions">
+          {isFrameReady && (
+            <button
+              type="button"
+              className={`project-preview-interact${isCardInteractive ? ' is-active' : ''}`}
+              aria-pressed={isCardInteractive}
+              onClick={() => setIsInteractive((prev) => !prev)}
+              aria-label={
+                isCardInteractive
+                  ? `Exit interactive mode for ${title}`
+                  : `Interact directly with ${title} live preview`
+              }
+            >
+              <span className="project-preview-interact-dot" aria-hidden="true" />
+              <span>{isCardInteractive ? 'Exit Interact' : 'Interact'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="project-preview-expand"
+            onClick={handleExpand}
+            aria-label={`Expand preview for ${title}`}
           >
-            <path
-              d="M7.5 1.5H10.5V4.5M4.5 10.5H1.5V7.5M10.5 1.5L6.75 5.25M1.5 10.5L5.25 6.75"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+            <span>Expand</span>
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 12 12"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M7.5 1.5H10.5V4.5M4.5 10.5H1.5V7.5M10.5 1.5L6.75 5.25M1.5 10.5L5.25 6.75"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div className="project-preview-viewport">
@@ -203,7 +234,9 @@ export function ProjectSitePreview({
           </div>
         )}
 
-        <div className="project-preview-frame">
+        <div
+          className={`project-preview-frame${isCardInteractive ? ' is-interactive' : ''}`}
+        >
           {hasPoster && (
             <img
               src={previewImage}
@@ -219,9 +252,9 @@ export function ProjectSitePreview({
               src={cleanUrl}
               title={`${title} site preview`}
               loading="lazy"
-              scrolling="no"
-              tabIndex={-1}
-              aria-hidden="true"
+              scrolling={isCardInteractive ? 'yes' : 'no'}
+              tabIndex={isCardInteractive ? 0 : -1}
+              aria-hidden={!isCardInteractive}
               onLoad={handleIframeLoad}
               onError={handleIframeError}
               className={`project-preview-iframe${hasPoster ? ' is-overlay' : ''}${isFrameReady ? ' is-loaded' : ''}`}
@@ -229,14 +262,16 @@ export function ProjectSitePreview({
           )}
         </div>
 
-        <button
-          type="button"
-          className="project-preview-trigger"
-          onClick={handleExpand}
-          aria-label={`Open interactive preview of ${title}`}
-        >
-          <span className="project-preview-hint">{hintLabel}</span>
-        </button>
+        {!isCardInteractive && (
+          <button
+            type="button"
+            className="project-preview-trigger"
+            onClick={handleExpand}
+            aria-label={`Open interactive preview of ${title}`}
+          >
+            <span className="project-preview-hint">{hintLabel}</span>
+          </button>
+        )}
       </div>
     </div>
   )
@@ -513,7 +548,7 @@ export function ProjectPreviewModal({
     if (!canRenderInteractiveIframe || isFrameReady || hasFrameFailed) return undefined
     const timeoutId = window.setTimeout(() => {
       setFrameState({ url: targetUrl, ready: false, failed: true })
-    }, 14000)
+    }, 25000)
     return () => window.clearTimeout(timeoutId)
   }, [canRenderInteractiveIframe, hasFrameFailed, isFrameReady, targetUrl])
 
@@ -708,6 +743,15 @@ export function ProjectPreviewModal({
                     </div>
                   )}
                   <div className="project-modal-poster-actions">
+                    {embedAllowed && hasFrameFailed && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setFrameState(null)}
+                      >
+                        Retry Live Interactive Mode
+                      </button>
+                    )}
                     {project.liveUrl && (
                       <a
                         href={project.liveUrl}

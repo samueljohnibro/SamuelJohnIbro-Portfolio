@@ -88,24 +88,7 @@ export function evaluateFrameHeaders({
   const targetOrigin = normalizeOrigin(targetUrl)
   const reqOrigin = normalizeOrigin(requesterOrigin)
 
-  const xfo = String(xFrameOptions || '').trim().toUpperCase()
-  if (xfo) {
-    if (xfo.includes('DENY')) {
-      return { embeddable: false, reason: 'x_frame_options_deny' }
-    }
-    if (xfo.includes('SAMEORIGIN')) {
-      if (!targetOrigin || !reqOrigin || targetOrigin !== reqOrigin) {
-        return { embeddable: false, reason: 'x_frame_options_sameorigin' }
-      }
-    }
-    if (xfo.startsWith('ALLOW-FROM')) {
-      const allowed = xfo.replace(/^ALLOW-FROM\s+/i, '').trim()
-      if (normalizeOrigin(allowed) !== reqOrigin) {
-        return { embeddable: false, reason: 'x_frame_options_allow_from' }
-      }
-    }
-  }
-
+  // Per W3C CSP3 §8.1, when `frame-ancestors` is present it supersedes X-Frame-Options.
   const frameAncestors = parseFrameAncestorsDirective(csp)
   if (frameAncestors) {
     if (frameAncestors.length === 0 || frameAncestors.some((t) => t.toLowerCase() === "'none'")) {
@@ -122,6 +105,26 @@ export function evaluateFrameHeaders({
 
     if (!allowed) {
       return { embeddable: false, reason: 'csp_frame_ancestors_blocked' }
+    }
+
+    return { embeddable: true, reason: 'ok' }
+  }
+
+  const xfo = String(xFrameOptions || '').trim().toUpperCase()
+  if (xfo) {
+    if (xfo.includes('DENY')) {
+      return { embeddable: false, reason: 'x_frame_options_deny' }
+    }
+    if (xfo.includes('SAMEORIGIN')) {
+      if (!targetOrigin || !reqOrigin || targetOrigin !== reqOrigin) {
+        return { embeddable: false, reason: 'x_frame_options_sameorigin' }
+      }
+    }
+    if (xfo.startsWith('ALLOW-FROM')) {
+      const allowed = xfo.replace(/^ALLOW-FROM\s+/i, '').trim()
+      if (normalizeOrigin(allowed) !== reqOrigin) {
+        return { embeddable: false, reason: 'x_frame_options_allow_from' }
+      }
     }
   }
 
