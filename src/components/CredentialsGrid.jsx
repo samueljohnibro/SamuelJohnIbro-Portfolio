@@ -6,10 +6,12 @@ import {
 } from '../data/credentialsMeta.js'
 import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { getCachedPdfPreview, renderPdfUrlFirstPage } from '../utils/pdfRender.js'
+import { ProgressiveCredentialImage } from './ProgressiveCredentialImage.jsx'
 import {
   VALID_CREDENTIAL_SHAPES,
   classifyImageAspect,
   detectTransparentBadge,
+  resolveCredentialVisualSources,
 } from './credentialMedia.js'
 
 function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
@@ -17,15 +19,22 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   const [pdfRender, setPdfRender] = useState(null)
   const [shouldRenderPdf, setShouldRenderPdf] = useState(null)
   const cardRef = useRef(null)
-  const imgRef = useRef(null)
 
-  const attach = cred.attachment?.src ? cred.attachment : null
+  const {
+    attach,
+    isPdf,
+    highSrc,
+    lowSrc,
+    hasProgressiveImage,
+    needsPdfJsFallback,
+  } = resolveCredentialVisualSources(cred)
   const attachSrc = attach?.src || ''
-  const isPdf = attach?.type === 'pdf'
+  const visualIdentitySrc = highSrc || lowSrc || attachSrc
 
-  const cachedPdf = isPdf && attachSrc ? getCachedPdfPreview(attachSrc, 480) : null
+  const cachedPdf =
+    needsPdfJsFallback && attachSrc ? getCachedPdfPreview(attachSrc, 480) : null
   const resolvedPdf =
-    isPdf && attachSrc
+    needsPdfJsFallback && attachSrc
       ? pdfRender?.src === attachSrc
         ? pdfRender
         : cachedPdf
@@ -42,7 +51,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
       : null
 
   useEffect(() => {
-    if (!isPdf || !attachSrc || cachedPdf || typeof window === 'undefined') {
+    if (!needsPdfJsFallback || !attachSrc || cachedPdf || typeof window === 'undefined') {
       return undefined
     }
     const el = cardRef.current
@@ -64,10 +73,10 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [attachSrc, cachedPdf, isPdf])
+  }, [attachSrc, cachedPdf, needsPdfJsFallback])
 
   const canRenderPdfNow = Boolean(
-    isPdf &&
+    needsPdfJsFallback &&
       attachSrc &&
       (cachedPdf || (shouldRenderPdf?.src === attachSrc && shouldRenderPdf.ready))
   )
@@ -106,13 +115,19 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
   const configuredShape =
     !isPdf && VALID_CREDENTIAL_SHAPES.has(attach?.shape) ? attach.shape : null
   const activeMetrics =
-    !isPdf && attachSrc && measured?.src === attachSrc ? measured : null
-  const isAutoPending = !isPdf && !configuredShape && !activeMetrics
+    hasProgressiveImage && visualIdentitySrc && measured?.src === visualIdentitySrc
+      ? measured
+      : null
+  const isAutoPending = Boolean(
+    hasProgressiveImage && !isPdf && !configuredShape && !activeMetrics
+  )
 
   let effectiveShape = 'square'
   if (attach) {
-    if (isPdf) {
+    if (needsPdfJsFallback) {
       effectiveShape = resolvedPdf?.autoShape || (resolvedPdf?.failed ? 'pdf' : 'landscape')
+    } else if (isPdf) {
+      effectiveShape = activeMetrics?.autoShape || 'landscape'
     } else if (
       configuredShape &&
       configuredShape !== 'badge' &&
@@ -132,7 +147,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
         activeMetrics?.isTransparentBadge)
   )
   const surfaceClass =
-    isPdf && resolvedPdf?.failed
+    needsPdfJsFallback && resolvedPdf?.failed
       ? 'is-pdf'
       : isTransparentSurface
         ? 'is-transparent'
@@ -142,14 +157,14 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
     ? `credential-card has-attachment has-attachment-${effectiveShape} ${surfaceClass}`
     : 'credential-card'
 
-  const activeRatio = isPdf ? resolvedPdf?.ratio : activeMetrics?.ratio
+  const activeRatio = needsPdfJsFallback ? resolvedPdf?.ratio : activeMetrics?.ratio
   const attachmentStyle = activeRatio
     ? { '--attach-ratio': String(activeRatio) }
     : undefined
 
   const inspectImage = useCallback(
     (imgEl) => {
-      if (!attachSrc || !imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) {
+      if (!visualIdentitySrc || !imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) {
         return
       }
       const { naturalWidth, naturalHeight } = imgEl
@@ -157,37 +172,22 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
         naturalWidth,
         naturalHeight
       )
-      const isTransparentBadge = detectTransparentBadge(imgEl)
+      const isTransparentBadge = isPdf ? false : detectTransparentBadge(imgEl)
       setMeasured((prev) => {
         if (
-          prev?.src === attachSrc &&
+          prev?.src === visualIdentitySrc &&
           prev.ratio === ratio &&
           prev.autoShape === autoShape &&
           prev.isTransparentBadge === isTransparentBadge
         ) {
           return prev
         }
-        return { src: attachSrc, ratio, autoShape, isTransparentBadge }
+        return { src: visualIdentitySrc, ratio, autoShape, isTransparentBadge }
       })
       onMediaLayout?.()
     },
-    [attachSrc, onMediaLayout]
+    [isPdf, onMediaLayout, visualIdentitySrc]
   )
-
-  useEffect(() => {
-    if (isPdf || !attachSrc || typeof window === 'undefined') return undefined
-    const frameId = window.requestAnimationFrame(() => {
-      const imgEl = imgRef.current
-      if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-        inspectImage(imgEl)
-      }
-    })
-    return () => window.cancelAnimationFrame(frameId)
-  }, [attachSrc, inspectImage, isPdf])
-
-  const handleImageLoad = (event) => {
-    inspectImage(event.currentTarget)
-  }
 
   const displayTitle = cred.title || cred.publicTitle || cred.officialTitle
   const typeMeta = cred.credentialType ? getCredentialTypeMeta(cred.credentialType) : null
@@ -263,7 +263,7 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
             className={`credential-attachment is-${effectiveShape} ${surfaceClass}${isAutoPending ? ' is-auto-pending' : ''}`}
             style={attachmentStyle}
           >
-            {isPdf ? (
+            {needsPdfJsFallback ? (
               resolvedPdf?.dataUrl ? (
                 <button
                   type="button"
@@ -312,17 +312,23 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
                 type="button"
                 className="credential-media-btn"
                 onClick={(e) => onOpenCredential(cred, e.currentTarget)}
-                aria-label={`Inspect ${displayTitle} visual`}
+                aria-label={
+                  isPdf
+                    ? `Inspect ${displayTitle} certificate`
+                    : `Inspect ${displayTitle} visual`
+                }
               >
-                <img
-                  ref={imgRef}
-                  key={attach.src}
-                  src={attach.src}
-                  alt={`${displayTitle} badge or certificate`}
+                <ProgressiveCredentialImage
+                  key={visualIdentitySrc}
+                  lowSrc={lowSrc}
+                  highSrc={highSrc}
+                  alt={
+                    isPdf
+                      ? `${displayTitle} certificate`
+                      : `${displayTitle} badge or certificate`
+                  }
                   className="credential-media-img"
-                  loading="lazy"
-                  decoding="async"
-                  onLoad={handleImageLoad}
+                  onImageReady={inspectImage}
                 />
               </button>
             )}

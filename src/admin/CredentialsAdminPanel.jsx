@@ -8,6 +8,11 @@ import {
   isReadableExtractedText,
   sortCredentialsByValue,
 } from '../data/credentialsMeta.js'
+import {
+  bytesToBase64,
+  generateProgressiveImageTiers,
+  optimizeCertificatePdf,
+} from '../utils/mediaCompression.js'
 import { extractPdfTextAndThumbnail } from '../utils/pdfRender.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import { AiKeysPanel } from './AiKeysPanel.jsx'
@@ -15,29 +20,19 @@ import {
   readAdminPanelState,
   writeAdminPanelState,
 } from './adminLocationState.js'
-import { formatBytes, uploadMediaFile } from './mediaUpload.js'
+import {
+  formatBytes,
+  formatCompressionSummary,
+  uploadMediaFile,
+} from './mediaUpload.js'
 
 async function extractPdfMetadataFromBytes(bytes, renderThumb = true) {
   return extractPdfTextAndThumbnail(bytes, { renderThumb, maxWidth: 900 })
 }
 
-async function extractPdfClientMetadata(file) {
-  try {
-    const buf = await file.arrayBuffer()
-    return await extractPdfMetadataFromBytes(new Uint8Array(buf), true)
-  } catch {
-    return { pageCount: 0, extractedText: '', thumbnailBase64: '' }
-  }
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
-  }
-  return btoa(binary)
+async function blobToDataUrlClient(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  return `data:${blob.type || 'image/webp'};base64,${bytesToBase64(bytes)}`
 }
 
 export function CredentialsAdminPanel({
@@ -203,6 +198,23 @@ export function CredentialsAdminPanel({
     return sortCredentialsByValue(filtered)
   }, [credentials, statusFilter, search])
 
+  const unoptimizedCredentials = useMemo(
+    () =>
+      credentials.filter((c) => {
+        if (c.deletedAt) return false
+        if (c.document?.id && c.document.needsOptimization) return true
+        if (
+          c.previewImageUrl &&
+          !c.thumbnailUrl &&
+          !/\.svg(?:[?#]|$)/i.test(c.previewImageUrl)
+        ) {
+          return true
+        }
+        return false
+      }),
+    [credentials]
+  )
+
   const handlePdfFilesUpload = async (e) => {
     const files = Array.from(e.target.files || [])
     e.target.value = ''
@@ -211,23 +223,36 @@ export function CredentialsAdminPanel({
     setBusy(true)
     let imported = 0
     let dupes = 0
+    let totalOrigBytes = 0
+    let totalFinalBytes = 0
     try {
       for (let i = 0; i < files.length; i += 1) {
         const f = files[i]
-        setImportProgress(`Processing ${i + 1}/${files.length}: ${f.name}...`)
-        const [buf, meta] = await Promise.all([
-          f.arrayBuffer(),
-          extractPdfClientMetadata(f),
-        ])
+        setImportProgress(
+          `Compressing & generating progressive previews (${i + 1}/${files.length}): ${f.name}...`
+        )
+        const optimized = await optimizeCertificatePdf(f, {
+          filename: f.name,
+          compressPdf: true,
+          generatePreviews: true,
+          extractText: true,
+        })
+        totalOrigBytes += optimized.originalBytes
+        totalFinalBytes += optimized.compressedBytes
+
         const res = await fetch('/api/admin/credentials/import/pdf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             filename: f.name,
-            pdfBase64: arrayBufferToBase64(buf),
-            extractedText: meta.extractedText,
-            pageCount: meta.pageCount,
-            thumbnailBase64: meta.thumbnailBase64,
+            pdfBase64: bytesToBase64(optimized.pdfBytes),
+            originalSha256: optimized.originalSha256,
+            originalByteSize: optimized.originalBytes,
+            isCompressed: true,
+            extractedText: optimized.extractedText,
+            pageCount: optimized.pageCount,
+            previewImageBase64: optimized.previewImageBase64,
+            thumbnailBase64: optimized.thumbnailBase64,
           }),
         })
         const data = await res.json().catch(() => ({}))
@@ -239,8 +264,9 @@ export function CredentialsAdminPanel({
           imported += 1
         }
       }
+      const savings = formatCompressionSummary(totalOrigBytes, totalFinalBytes)
       onNotify?.(
-        `Batch complete: ${imported} draft credential(s) imported, ${dupes} duplicate(s) flagged & skipped from publishing.`,
+        `Batch complete: ${imported} draft credential(s) imported${savings ? ` (${savings})` : ''}, ${dupes} duplicate(s) flagged & skipped from publishing.`,
         'success'
       )
       await loadCredentials()
@@ -279,47 +305,108 @@ export function CredentialsAdminPanel({
   const handleConfirmZipImport = async () => {
     if (!zipFile) return
     setBusy(true)
-    setImportProgress(`Importing ZIP ${zipFile.name}...`)
+    setImportProgress(`Compressing PDFs inside ${zipFile.name}...`)
     try {
       const buf = await zipFile.arrayBuffer()
+      let uploadZipBytes = new Uint8Array(buf)
+      const optimizedByBase = new Map()
+      let totalOrigBytes = 0
+      let totalFinalBytes = 0
+
+      // Automatically compress every PDF inside the ZIP & build dual-tier WebP previews BEFORE upload
+      try {
+        const { unzipSync, zipSync } = await import('fflate')
+        const entries = unzipSync(new Uint8Array(buf))
+        const rebuiltEntries = {}
+        const pdfKeys = Object.keys(entries).filter((k) => /\.pdf$/i.test(k))
+        let processedPdfs = 0
+
+        for (const [entryPath, entryBytes] of Object.entries(entries)) {
+          const base = entryPath.replace(/\\/g, '/').split('/').pop() || ''
+          const lowerBase = base.toLowerCase()
+          const isPdfEntry =
+            /\.pdf$/i.test(base) &&
+            !entryPath.toLowerCase().includes('__macosx/') &&
+            !base.startsWith('._') &&
+            entryBytes instanceof Uint8Array &&
+            entryBytes.byteLength > 0
+
+          if (isPdfEntry) {
+            processedPdfs += 1
+            setImportProgress(
+              `Compressing PDF ${processedPdfs}/${pdfKeys.length}: ${base}...`
+            )
+            const opt = await optimizeCertificatePdf(entryBytes, {
+              filename: base,
+              compressPdf: true,
+              generatePreviews: true,
+              extractText: true,
+            })
+            totalOrigBytes += opt.originalBytes
+            totalFinalBytes += opt.compressedBytes
+            rebuiltEntries[entryPath] = opt.pdfBytes
+            if (!optimizedByBase.has(lowerBase)) {
+              optimizedByBase.set(lowerBase, opt)
+            }
+          } else {
+            rebuiltEntries[entryPath] = entryBytes
+          }
+        }
+        uploadZipBytes = zipSync(rebuiltEntries)
+      } catch {
+        // Fall back to original ZIP bytes if client unzip fails
+      }
+
+      setImportProgress(`Uploading compressed ZIP ${zipFile.name}...`)
       const res = await fetch(
         `/api/admin/credentials/import/zip?filename=${encodeURIComponent(zipFile.name)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/zip' },
-          body: buf,
+          body: uploadZipBytes,
         }
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'ZIP import failed.')
 
-      // Client-side pdf.js pass over imported ZIP entries for accurate titles, dates, & IDs
+      // Attach dual-tier WebP progressive previews + original hashes + extracted text to each imported credential
       const importedResults = (data.results || []).filter(
         (r) => r && r.status === 'imported' && r.documentId
       )
       if (importedResults.length > 0) {
         try {
-          setImportProgress(`Extracting PDF text & cleaning ${importedResults.length} certificate names...`)
-          const { unzipSync } = await import('fflate')
-          const entries = unzipSync(new Uint8Array(buf))
-          const byBase = new Map()
-          for (const [entryPath, entryBytes] of Object.entries(entries)) {
-            const base = entryPath.replace(/\\/g, '/').split('/').pop()
-            if (base && entryBytes instanceof Uint8Array && entryBytes.byteLength > 0) {
-              byBase.set(base.toLowerCase(), entryBytes)
-            }
-          }
           const documentTexts = {}
-          for (const item of importedResults) {
-            const pdfBytes = byBase.get(String(item.filename || '').toLowerCase())
-            if (pdfBytes) {
-              const meta = await extractPdfMetadataFromBytes(pdfBytes, false)
-              documentTexts[item.documentId] = {
-                extractedText: meta.extractedText || '',
-                pageCount: meta.pageCount || 1,
-              }
+          for (let idx = 0; idx < importedResults.length; idx += 1) {
+            const item = importedResults[idx]
+            const opt = optimizedByBase.get(String(item.filename || '').toLowerCase())
+            if (!opt) continue
+            setImportProgress(
+              `Saving progressive previews (${idx + 1}/${importedResults.length}): ${item.filename}...`
+            )
+            documentTexts[item.documentId] = {
+              extractedText: opt.extractedText || '',
+              pageCount: opt.pageCount || 1,
+            }
+            if (item.credentialId) {
+              await fetch(
+                `/api/admin/credentials/${encodeURIComponent(item.credentialId)}/optimize-media`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    previewImageBase64: opt.previewImageBase64,
+                    thumbnailBase64: opt.thumbnailBase64,
+                    extractedText: opt.extractedText,
+                    pageCount: opt.pageCount,
+                    originalSha256: opt.originalSha256,
+                    originalByteSize: opt.originalBytes,
+                    markCompressed: true,
+                  }),
+                }
+              ).catch(() => {})
             }
           }
+          setImportProgress('Applying smart titles, issuers & categories...')
           await fetch('/api/admin/credentials/smart-clean', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -330,8 +417,9 @@ export function CredentialsAdminPanel({
         }
       }
 
+      const savings = formatCompressionSummary(totalOrigBytes, totalFinalBytes)
       onNotify?.(
-        `ZIP imported: ${data.acceptedFiles} unique drafts cleaned, ${data.duplicateFiles} duplicates preserved, ${data.ignoredFiles} system files ignored.`,
+        `ZIP imported: ${data.acceptedFiles} unique compressed drafts${savings ? ` (${savings})` : ''}, ${data.duplicateFiles} duplicates preserved, ${data.ignoredFiles} system files ignored.`,
         'success'
       )
       setZipFile(null)
@@ -339,6 +427,105 @@ export function CredentialsAdminPanel({
       await loadCredentials()
     } catch (err) {
       onNotify?.(err.message, 'error')
+    } finally {
+      setImportProgress('')
+      setBusy(false)
+    }
+  }
+
+  const handleOptimizeAllCredentials = async () => {
+    const targets = unoptimizedCredentials
+    if (targets.length === 0) {
+      onNotify?.('All credentials are already compressed with instant & HD previews.', 'info')
+      return
+    }
+    setBusy(true)
+    let optimizedCount = 0
+    let totalOrigBytes = 0
+    let totalFinalBytes = 0
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const cred = targets[i]
+        const label = cred.publicTitle || cred.officialTitle || cred.id
+        setImportProgress(`Compressing ${i + 1}/${targets.length}: ${label}...`)
+        const payload = { markCompressed: true }
+
+        if (cred.document?.id && cred.document.adminPreviewUrl && cred.document.needsOptimization) {
+          try {
+            const pdfRes = await fetch(cred.document.adminPreviewUrl, { cache: 'no-store' })
+            if (pdfRes.ok) {
+              const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer())
+              const opt = await optimizeCertificatePdf(pdfBytes, {
+                filename: cred.document.originalFilename || `${cred.slug || 'cert'}.pdf`,
+                compressPdf: true,
+                generatePreviews: true,
+                extractText: !isReadableExtractedText(cred.document.extractedText || ''),
+              })
+              totalOrigBytes += opt.originalBytes
+              totalFinalBytes += opt.compressedBytes
+              if (opt.pdfCompressed) {
+                payload.pdfBase64 = bytesToBase64(opt.pdfBytes)
+              }
+              if (opt.previewImageBase64) payload.previewImageBase64 = opt.previewImageBase64
+              if (opt.thumbnailBase64) payload.thumbnailBase64 = opt.thumbnailBase64
+              if (opt.extractedText) payload.extractedText = opt.extractedText
+              if (opt.pageCount) payload.pageCount = opt.pageCount
+              payload.originalSha256 = cred.document.originalSha256 || opt.originalSha256
+              payload.originalByteSize = cred.document.originalByteSize || opt.originalBytes
+            }
+          } catch {
+            // Skip failed PDF fetch cleanly
+          }
+        }
+
+        if (
+          cred.previewImageUrl &&
+          !cred.thumbnailUrl &&
+          !/\.svg(?:[?#]|$)/i.test(cred.previewImageUrl)
+        ) {
+          try {
+            const imgRes = await fetch(cred.previewImageUrl, { cache: 'no-store' })
+            if (imgRes.ok) {
+              const imgBlob = await imgRes.blob()
+              const imgFile = new File([imgBlob], `${cred.slug || 'visual'}.png`, {
+                type: imgBlob.type || 'image/png',
+              })
+              const tiers = await generateProgressiveImageTiers(imgFile)
+              totalOrigBytes += tiers.originalBytes
+              totalFinalBytes += tiers.compressedBytes
+              if (tiers.compressed && tiers.previewFile) {
+                payload.cardPreviewImageBase64 = await blobToDataUrlClient(tiers.previewFile)
+              }
+              if (tiers.thumbnailFile) {
+                payload.cardThumbnailBase64 = await blobToDataUrlClient(tiers.thumbnailFile)
+              }
+            }
+          } catch {
+            // Skip failed image fetch cleanly
+          }
+        }
+
+        const optRes = await fetch(
+          `/api/admin/credentials/${encodeURIComponent(cred.id)}/optimize-media`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        )
+        if (optRes.ok) {
+          optimizedCount += 1
+        }
+      }
+      const savings = formatCompressionSummary(totalOrigBytes, totalFinalBytes)
+      onNotify?.(
+        `Compressed & generated progressive previews for ${optimizedCount} credential(s)${savings ? ` (${savings})` : ''}.`,
+        'success'
+      )
+      broadcastCredentialsUpdated()
+      await loadCredentials()
+    } catch (err) {
+      onNotify?.(err.message || 'Optimization failed.', 'error')
     } finally {
       setImportProgress('')
       setBusy(false)
@@ -493,17 +680,33 @@ function broadcastCredentialsUpdated() {
     if (!file || !editForm) return
     setVisualUploading(true)
     try {
-      const uploaded = await uploadMediaFile(file)
-      if (!uploaded?.url) {
+      const tiers = await generateProgressiveImageTiers(file)
+      const uploadedPreview = await uploadMediaFile(tiers.previewFile, undefined, {
+        autoCompress: false,
+      })
+      if (!uploadedPreview?.url) {
         throw new Error('Upload succeeded without a media URL.')
+      }
+      let uploadedThumbUrl = ''
+      if (tiers.thumbnailFile) {
+        try {
+          const uploadedThumb = await uploadMediaFile(tiers.thumbnailFile, undefined, {
+            autoCompress: false,
+          })
+          uploadedThumbUrl = uploadedThumb?.url || ''
+        } catch {
+          // Non-fatal: high-clarity compressed image is still saved
+        }
       }
       setEditForm((f) => ({
         ...f,
-        previewImageUrl: uploaded.url,
+        previewImageUrl: uploadedPreview.url,
+        thumbnailUrl: uploadedThumbUrl,
         legacyShape: f.legacyShape || 'auto',
       }))
+      const savings = formatCompressionSummary(tiers.originalBytes, tiers.compressedBytes)
       onNotify?.(
-        'Card visual uploaded! Click Save Draft (or Save) to apply it to the portfolio card.',
+        `Card visual compressed & uploaded${savings ? ` (${savings})` : ''}${uploadedThumbUrl ? ' with instant preview' : ''}! Click Save Draft to apply.`,
         'success'
       )
     } catch (err) {
@@ -524,31 +727,55 @@ function broadcastCredentialsUpdated() {
         throw new Error('Could not load source PDF to render thumbnail.')
       }
       const pdfBuf = await pdfRes.arrayBuffer()
-      const meta = await extractPdfMetadataFromBytes(new Uint8Array(pdfBuf), true)
-      if (!meta.thumbnailBase64) {
-        throw new Error('Could not render PDF page 1 into an image.')
+      const opt = await optimizeCertificatePdf(new Uint8Array(pdfBuf), {
+        filename: selectedCred.document.originalFilename || 'certificate.pdf',
+        compressPdf: false,
+        generatePreviews: true,
+        extractText: false,
+      })
+      if (!opt.previewImageBase64) {
+        throw new Error('Could not render PDF page 1 into a compressed image.')
       }
-      const imgRes = await fetch(meta.thumbnailBase64)
-      const blob = await imgRes.blob()
       const baseSlug = String(editForm.slug || editForm.officialTitle || 'certificate')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '')
         .slice(0, 48)
-      const imgFile = new File([blob], `${baseSlug || 'certificate'}-card.png`, {
-        type: 'image/png',
+      const previewBlob = await (await fetch(opt.previewImageBase64)).blob()
+      const previewExt = previewBlob.type === 'image/webp' ? 'webp' : 'jpg'
+      const previewFile = new File([previewBlob], `${baseSlug || 'certificate'}-card.${previewExt}`, {
+        type: previewBlob.type || 'image/webp',
       })
-      const uploaded = await uploadMediaFile(imgFile)
-      if (!uploaded?.url) {
+      const uploadedPreview = await uploadMediaFile(previewFile, undefined, {
+        autoCompress: false,
+      })
+      if (!uploadedPreview?.url) {
         throw new Error('Failed to upload rendered certificate image.')
+      }
+      let uploadedThumbUrl = ''
+      if (opt.thumbnailBase64) {
+        try {
+          const thumbBlob = await (await fetch(opt.thumbnailBase64)).blob()
+          const thumbExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg'
+          const thumbFile = new File([thumbBlob], `${baseSlug || 'certificate'}-thumb.${thumbExt}`, {
+            type: thumbBlob.type || 'image/webp',
+          })
+          const uploadedThumb = await uploadMediaFile(thumbFile, undefined, {
+            autoCompress: false,
+          })
+          uploadedThumbUrl = uploadedThumb?.url || ''
+        } catch {
+          // Non-fatal
+        }
       }
       setEditForm((f) => ({
         ...f,
-        previewImageUrl: uploaded.url,
+        previewImageUrl: uploadedPreview.url,
+        thumbnailUrl: uploadedThumbUrl,
         legacyShape: 'auto',
       }))
       onNotify?.(
-        'Rendered Page 1 of the PDF as a card image! Click Save Draft to update the portfolio.',
+        `Rendered compressed Page 1 (${formatBytes(uploadedPreview.byteSize)}) with instant progressive preview! Click Save Draft to update.`,
         'success'
       )
     } catch (err) {
@@ -761,6 +988,17 @@ function broadcastCredentialsUpdated() {
           >
             Smart Clean Titles &amp; Text
           </button>
+          {unoptimizedCredentials.length > 0 && (
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-btn-gold"
+              disabled={busy}
+              onClick={handleOptimizeAllCredentials}
+              title="Compress certificate PDFs & generate instant + HD progressive WebP previews"
+            >
+              Optimize Media ({unoptimizedCredentials.length})
+            </button>
+          )}
           <button
             type="button"
             className="admin-btn admin-btn-sm"
@@ -1083,9 +1321,19 @@ function broadcastCredentialsUpdated() {
                   <div className="admin-item-head" style={{ marginBottom: 8 }}>
                     <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
                       Source PDF: {selectedCred.document.originalFilename} (
-                      {formatBytes(selectedCred.document.byteSize)} ·{' '}
-                      {selectedCred.document.pageCount} pg ·{' '}
-                      {selectedCred.document.extractionStatus})
+                      {formatBytes(selectedCred.document.byteSize)}
+                      {selectedCred.document.originalByteSize > selectedCred.document.byteSize
+                        ? ` · ${formatCompressionSummary(
+                            selectedCred.document.originalByteSize,
+                            selectedCred.document.byteSize
+                          )}`
+                        : ''}{' '}
+                      · {selectedCred.document.pageCount} pg ·{' '}
+                      {selectedCred.document.extractionStatus}
+                      {selectedCred.document.thumbnailUrl && selectedCred.document.previewImageUrl
+                        ? ' · Instant + HD WebP ready'
+                        : ''}
+                      )
                     </span>
                     <button
                       type="button"
@@ -1488,7 +1736,11 @@ function broadcastCredentialsUpdated() {
                             className="admin-btn admin-btn-sm"
                             disabled={busy || visualUploading}
                             onClick={() =>
-                              setEditForm((f) => ({ ...f, previewImageUrl: '' }))
+                              setEditForm((f) => ({
+                                ...f,
+                                previewImageUrl: '',
+                                thumbnailUrl: '',
+                              }))
                             }
                           >
                             Remove Visual

@@ -737,9 +737,13 @@ export function buildJsonLdGraph(
     const rawAttach =
       cred.attachment?.src && cred.attachment.type !== 'pdf'
         ? toAbsoluteUrl(cred.attachment.src, origin)
-        : cred.previewImageUrl
-          ? toAbsoluteUrl(cred.previewImageUrl, origin)
-          : ''
+        : cred.attachment?.previewSrc
+          ? toAbsoluteUrl(cred.attachment.previewSrc, origin)
+          : cred.documentPreviewUrl
+            ? toAbsoluteUrl(cred.documentPreviewUrl, origin)
+            : cred.previewImageUrl
+              ? toAbsoluteUrl(cred.previewImageUrl, origin)
+              : ''
     const attachUrl = isCrawlablePublicAssetUrl(rawAttach) ? rawAttach : ''
     const hashUrl = cred.slug
       ? `${origin}/#credential-${cred.slug}`
@@ -1673,7 +1677,10 @@ export function buildSitemapXml(
     const imgSrc =
       cred?.attachment?.src && cred.attachment.type !== 'pdf'
         ? cred.attachment.src
-        : cred?.previewImageUrl || ''
+        : cred?.attachment?.previewSrc ||
+          cred?.documentPreviewUrl ||
+          cred?.previewImageUrl ||
+          ''
     if (imgSrc) {
       addImage(
         imgSrc,

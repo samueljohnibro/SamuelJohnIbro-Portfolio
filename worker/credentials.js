@@ -286,6 +286,11 @@ export async function ensureCredentialsSchema(db) {
         duplicate_of_document_id TEXT NOT NULL DEFAULT '',
         duplicate_reason TEXT NOT NULL DEFAULT 'none',
         batch_id TEXT NOT NULL DEFAULT '',
+        original_byte_size INTEGER NOT NULL DEFAULT 0,
+        original_sha256 TEXT NOT NULL DEFAULT '',
+        preview_image_url TEXT NOT NULL DEFAULT '',
+        thumbnail_url TEXT NOT NULL DEFAULT '',
+        is_compressed INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`
@@ -375,6 +380,28 @@ export async function ensureCredentialsSchema(db) {
       )`
     ),
   ])
+
+  const { results: docCols } = await db
+    .prepare('PRAGMA table_info(credential_documents)')
+    .all()
+    .catch(() => ({ results: [] }))
+  const existingDocCols = new Set((docCols || []).map((c) => c.name))
+  const docMigrations = [
+    ['original_byte_size', 'INTEGER NOT NULL DEFAULT 0'],
+    ['original_sha256', "TEXT NOT NULL DEFAULT ''"],
+    ['preview_image_url', "TEXT NOT NULL DEFAULT ''"],
+    ['thumbnail_url', "TEXT NOT NULL DEFAULT ''"],
+    ['is_compressed', 'INTEGER NOT NULL DEFAULT 0'],
+  ]
+  for (const [col, def] of docMigrations) {
+    if (!existingDocCols.has(col)) {
+      await db.prepare(`ALTER TABLE credential_documents ADD COLUMN ${col} ${def}`).run()
+    }
+  }
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_cred_docs_orig_sha256 ON credential_documents (original_sha256)')
+    .run()
+    .catch(() => {})
 }
 
 function inferLegacyCredentialType(label = '') {
@@ -474,18 +501,153 @@ function extractInternalMediaId(rawUrl = '') {
   return match?.[1] || ''
 }
 
+function parseDataImagePayload(rawDataUrl = '', fallbackBaseName = 'preview') {
+  const raw = String(rawDataUrl || '').trim()
+  if (!raw) return null
+
+  const dataUrlMatch = raw.match(/^data:(image\/(?:webp|png|jpeg|jpg));base64,(.+)$/i)
+  let mimeType = 'image/png'
+  let b64 = raw
+  if (dataUrlMatch) {
+    mimeType = dataUrlMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataUrlMatch[1].toLowerCase()
+    b64 = dataUrlMatch[2]
+  } else if (raw.startsWith('data:')) {
+    return null
+  }
+
+  let bytes
+  try {
+    const bin = atob(b64)
+    bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+  } catch {
+    return null
+  }
+  if (bytes.byteLength === 0) return null
+
+  const ext = mimeType === 'image/webp' ? 'webp' : mimeType === 'image/jpeg' ? 'jpg' : 'png'
+  const cleanBase =
+    String(fallbackBaseName || 'preview')
+      .replace(/\.[a-z0-9]{1,6}$/i, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'preview'
+
+  return {
+    mimeType,
+    ext,
+    bytes,
+    filename: `${cleanBase}.${ext}`,
+  }
+}
+
+async function storeDataImagePayload(
+  db,
+  rawDataUrl,
+  { baseName = 'preview', visibility = 'private', ownerScope = 'credential', metadata = {} } = {}
+) {
+  const parsed = parseDataImagePayload(rawDataUrl, baseName)
+  if (!parsed) return null
+  return storeMediaBufferInDb(db, {
+    filename: parsed.filename,
+    mimeType: parsed.mimeType,
+    bytes: parsed.bytes,
+    visibility,
+    ownerScope,
+    metadata,
+  })
+}
+
+async function deleteMediaIfUnused(
+  db,
+  mediaId,
+  { purgeMediaEdgeCache, origin = '', env = null, ctx = null } = {}
+) {
+  const cleanId = String(mediaId || '').trim()
+  if (!db || !cleanId) return false
+  const likePattern = `/media/${cleanId}/%`
+  const [docRef, credRef] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id FROM credential_documents
+         WHERE media_id = ? OR preview_image_url LIKE ? OR thumbnail_url LIKE ?
+         LIMIT 1`
+      )
+      .bind(cleanId, likePattern, likePattern)
+      .first()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT id FROM credentials
+         WHERE preview_image_url LIKE ? OR thumbnail_url LIKE ?
+         LIMIT 1`
+      )
+      .bind(likePattern, likePattern)
+      .first()
+      .catch(() => null),
+  ])
+  if (docRef || credRef) return false
+
+  await db.prepare('DELETE FROM media_chunks WHERE media_id = ?').bind(cleanId).run().catch(() => {})
+  await db.prepare('DELETE FROM media_files WHERE id = ?').bind(cleanId).run().catch(() => {})
+  purgeMediaEdgeCache?.(origin, cleanId, env, ctx)
+  return true
+}
+
 async function ensurePublicPreviewImageIfPublished(
   db,
-  { previewImageUrl = '', publicationStatus = 'draft', privateDocMediaId = '' } = {}
+  {
+    previewImageUrl = '',
+    thumbnailUrl = '',
+    docPreviewImageUrl = '',
+    docThumbnailUrl = '',
+    docMediaId = '',
+    docVisibility = 'private',
+    publicationStatus = 'draft',
+    privateDocMediaId = '',
+    purgeMediaEdgeCache = null,
+    origin = '',
+    env = null,
+    ctx = null,
+  } = {}
 ) {
-  if (!db || publicationStatus !== 'published') return
-  const mediaId = extractInternalMediaId(previewImageUrl)
-  if (!mediaId || (privateDocMediaId && mediaId === privateDocMediaId)) return
-  await db
-    .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ? AND mime_type LIKE 'image/%'")
-    .bind(mediaId)
-    .run()
-    .catch(() => {})
+  if (!db) return
+
+  const resolvedDocMediaId = docMediaId || privateDocMediaId || ''
+  const isPublished = publicationStatus === 'published'
+
+  if (isPublished) {
+    for (const imgUrl of [previewImageUrl, thumbnailUrl]) {
+      const mediaId = extractInternalMediaId(imgUrl)
+      if (!mediaId || (resolvedDocMediaId && mediaId === resolvedDocMediaId)) continue
+      await db
+        .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ? AND mime_type LIKE 'image/%'")
+        .bind(mediaId)
+        .run()
+        .catch(() => {})
+    }
+  }
+
+  const docIsPublic = isPublished && docVisibility !== 'private'
+  const docMediaIds = [
+    resolvedDocMediaId,
+    extractInternalMediaId(docPreviewImageUrl),
+    extractInternalMediaId(docThumbnailUrl),
+  ].filter(Boolean)
+
+  if (docMediaIds.length > 0) {
+    const targetVis = docIsPublic ? 'public' : 'private'
+    for (const id of [...new Set(docMediaIds)]) {
+      await db
+        .prepare('UPDATE media_files SET visibility = ? WHERE id = ?')
+        .bind(targetVis, id)
+        .run()
+        .catch(() => {})
+    }
+    if (!docIsPublic && purgeMediaEdgeCache) {
+      purgeMediaEdgeCache(origin, docMediaIds, env, ctx)
+    }
+  }
 }
 
 /**
@@ -587,7 +749,8 @@ export async function syncPublishedCredentialDocumentsPublic(db) {
 
   const { results: rows } = await db
     .prepare(
-      `SELECT c.id AS cred_id, d.media_id AS media_id
+      `SELECT c.id AS cred_id, d.media_id AS media_id,
+              d.preview_image_url AS doc_preview_url, d.thumbnail_url AS doc_thumb_url
        FROM credentials c
        INNER JOIN credential_documents d ON d.id = c.document_id
        WHERE c.publication_status = 'published'
@@ -608,10 +771,17 @@ export async function syncPublishedCredentialDocumentsPublic(db) {
       )
       .bind(now, row.cred_id)
       .run()
-    await db
-      .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
-      .bind(row.media_id)
-      .run()
+    const mediaIdsToPublish = [
+      row.media_id,
+      extractInternalMediaId(row.doc_preview_url),
+      extractInternalMediaId(row.doc_thumb_url),
+    ].filter(Boolean)
+    for (const id of [...new Set(mediaIdsToPublish)]) {
+      await db
+        .prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
+        .bind(id)
+        .run()
+    }
   }
 
   await db
@@ -705,6 +875,14 @@ function serializeCredential(
     doc?.media_id && docVisibility !== 'private'
       ? `/media/${doc.media_id}/${encodeURIComponent(doc.original_filename)}`
       : ''
+  const publicDocPreviewUrl =
+    doc?.preview_image_url && docVisibility !== 'private'
+      ? doc.preview_image_url
+      : ''
+  const publicDocThumbnailUrl =
+    doc?.thumbnail_url && docVisibility !== 'private'
+      ? doc.thumbnail_url
+      : ''
 
   let resolvedAiValueScore = null
   if (
@@ -765,6 +943,8 @@ function serializeCredential(
     relatedProjectIds: parseJsonArraySafe(row.related_project_ids_json),
     previewImageUrl: row.preview_image_url || '',
     thumbnailUrl: row.thumbnail_url || '',
+    documentPreviewUrl: publicDocPreviewUrl,
+    documentThumbnailUrl: publicDocThumbnailUrl,
     legacyShape: VALID_CREDENTIAL_SHAPES.has(row.legacy_shape) ? row.legacy_shape : 'auto',
     documentVisibility: docVisibility,
     hasDocument: Boolean(doc?.media_id),
@@ -774,6 +954,7 @@ function serializeCredential(
       row.preview_image_url
         ? {
             src: row.preview_image_url,
+            thumbnailSrc: row.thumbnail_url || '',
             type: 'image',
             shape: row.legacy_shape || 'auto',
             label: row.legacy_attach_label || 'View Certificate',
@@ -781,6 +962,8 @@ function serializeCredential(
         : publicDocUrl
           ? {
               src: publicDocUrl,
+              previewSrc: publicDocPreviewUrl || '',
+              thumbnailSrc: publicDocThumbnailUrl || '',
               type: 'pdf',
               shape: 'auto',
               label:
@@ -823,7 +1006,17 @@ function serializeCredential(
           originalFilename: doc.original_filename,
           mimeType: doc.mime_type,
           byteSize: Number(doc.byte_size || 0),
+          originalByteSize: Number(doc.original_byte_size || doc.byte_size || 0),
           sha256: doc.sha256,
+          originalSha256: doc.original_sha256 || doc.sha256 || '',
+          previewImageUrl: doc.preview_image_url || '',
+          thumbnailUrl: doc.thumbnail_url || '',
+          isCompressed: Boolean(doc.is_compressed),
+          needsOptimization: Boolean(
+            !doc.preview_image_url ||
+              !doc.thumbnail_url ||
+              (!doc.is_compressed && Number(doc.byte_size || 0) > 65 * 1024)
+          ),
           pageCount: Number(doc.page_count || 0),
           extractedText: doc.extracted_text || '',
           extractionMethod: doc.extraction_method || 'none',
@@ -956,7 +1149,11 @@ export async function readPublicCredentials(db, filters = {}) {
          ORDER BY display_order ASC, is_featured DESC, published_at DESC, created_at DESC`
       )
       .all(),
-    db.prepare('SELECT id, media_id, original_filename FROM credential_documents').all(),
+    db
+      .prepare(
+        'SELECT id, media_id, original_filename, preview_image_url, thumbnail_url FROM credential_documents'
+      )
+      .all(),
     readProfileBAiValueScoreMap(db),
   ])
 
@@ -1021,7 +1218,9 @@ export async function readPublicCredentialBySlug(db, slug) {
   if (!row) return null
   const doc = row.document_id
     ? await db
-        .prepare('SELECT id, media_id, original_filename FROM credential_documents WHERE id = ?')
+        .prepare(
+          'SELECT id, media_id, original_filename, preview_image_url, thumbnail_url FROM credential_documents WHERE id = ?'
+        )
         .bind(row.document_id)
         .first()
     : null
@@ -1060,11 +1259,19 @@ async function recordCredentialRevision(db, credentialId, snapshot, summary, act
     .run()
 }
 
-async function findDocumentDuplicate(db, { sha256, officialTitle = '', issuingOrg = '', credentialId = '' }) {
-  if (sha256) {
+async function findDocumentDuplicate(
+  db,
+  { sha256, originalSha256 = '', officialTitle = '', issuingOrg = '', credentialId = '' }
+) {
+  const hashCandidates = [...new Set([sha256, originalSha256].filter(Boolean))]
+  for (const hash of hashCandidates) {
     const exactDoc = await db
-      .prepare('SELECT id, original_filename FROM credential_documents WHERE sha256 = ? AND is_duplicate = 0 LIMIT 1')
-      .bind(sha256)
+      .prepare(
+        `SELECT id, original_filename FROM credential_documents
+         WHERE (sha256 = ? OR original_sha256 = ?) AND is_duplicate = 0
+         LIMIT 1`
+      )
+      .bind(hash, hash)
       .first()
     if (exactDoc) {
       return {
@@ -1234,12 +1441,22 @@ async function ingestSinglePdfBuffer(
     extractedText = '',
     pageCount = 0,
     previewImageUrl = '',
+    docPreviewImageUrl = '',
+    docThumbnailUrl = '',
+    originalSha256 = '',
+    originalByteSize = 0,
+    isCompressed = false,
     batchId = '',
   }
 ) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const sha256 = await sha256BytesHex(arr)
-  const dup = await findDocumentDuplicate(db, { sha256 })
+  const cleanOrigSha = cleanSingleLine(originalSha256, 80) || sha256
+  const cleanOrigSize =
+    Number.isFinite(Number(originalByteSize)) && Number(originalByteSize) > 0
+      ? Math.round(Number(originalByteSize))
+      : arr.byteLength
+  const dup = await findDocumentDuplicate(db, { sha256, originalSha256: cleanOrigSha })
 
   const storedMedia = await storeMediaBufferInDb(db, {
     filename,
@@ -1247,7 +1464,7 @@ async function ingestSinglePdfBuffer(
     bytes: arr,
     visibility: 'private',
     ownerScope: 'credential',
-    metadata: { sha256, batchId },
+    metadata: { sha256, originalSha256: cleanOrigSha, originalByteSize: cleanOrigSize, batchId },
   })
 
   const fallbackExtract = !extractedText ? extractBasicPdfText(arr) : null
@@ -1269,8 +1486,9 @@ async function ingestSinglePdfBuffer(
         id, media_id, original_filename, mime_type, byte_size, sha256,
         page_count, extracted_text, extraction_method, extraction_status,
         extraction_error, is_duplicate, duplicate_of_document_id, duplicate_reason,
-        batch_id, created_at, updated_at
-      ) VALUES (?, ?, ?, 'application/pdf', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+        batch_id, original_byte_size, original_sha256, preview_image_url, thumbnail_url, is_compressed,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, 'application/pdf', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       docId,
@@ -1286,6 +1504,11 @@ async function ingestSinglePdfBuffer(
       dup.duplicateOfDocumentId,
       dup.reason,
       batchId,
+      cleanOrigSize,
+      cleanOrigSha,
+      cleanSingleLine(docPreviewImageUrl, 300),
+      cleanSingleLine(docThumbnailUrl, 300),
+      isCompressed ? 1 : 0,
       now,
       now
     )
@@ -1362,7 +1585,7 @@ export async function handleAdminCredentialRoutes(
   url,
   ctx,
   session,
-  { purgePublicEdgeCache }
+  { purgePublicEdgeCache, purgeMediaEdgeCache = null }
 ) {
   const path = url.pathname
   if (!path.startsWith('/api/admin/credentials')) return null
@@ -1857,21 +2080,34 @@ export async function handleAdminCredentialRoutes(
       return jsonResponse({ error: pdfCheck.reason }, 400)
     }
 
-    let previewImageUrl = ''
-    if (typeof body?.thumbnailBase64 === 'string' && body.thumbnailBase64.trim()) {
+    const baseName = filename.replace(/\.pdf$/i, '')
+    let docPreviewImageUrl = ''
+    let docThumbnailUrl = ''
+    if (typeof body?.previewImageBase64 === 'string' && body.previewImageBase64.trim()) {
       try {
-        const cleanB64 = body.thumbnailBase64.replace(/^data:image\/png;base64,/i, '')
-        const bin = atob(cleanB64)
-        const imgBytes = new Uint8Array(bin.length)
-        for (let i = 0; i < bin.length; i += 1) imgBytes[i] = bin.charCodeAt(i)
-        const storedThumb = await storeMediaBufferInDb(env.DB, {
-          filename: `${filename.replace(/\.pdf$/i, '')}-preview.png`,
-          mimeType: 'image/png',
-          bytes: imgBytes,
+        const storedPreview = await storeDataImagePayload(env.DB, body.previewImageBase64, {
+          baseName: `${baseName}-preview`,
           visibility: 'private',
           ownerScope: 'credential',
+          metadata: { role: 'pdf_preview_hd' },
         })
-        previewImageUrl = storedThumb.url
+        if (storedPreview?.url) docPreviewImageUrl = storedPreview.url
+      } catch {
+        // Ignore non-fatal preview error
+      }
+    }
+    if (typeof body?.thumbnailBase64 === 'string' && body.thumbnailBase64.trim()) {
+      try {
+        const storedThumb = await storeDataImagePayload(env.DB, body.thumbnailBase64, {
+          baseName: `${baseName}-thumb`,
+          visibility: 'private',
+          ownerScope: 'credential',
+          metadata: { role: 'pdf_preview_low' },
+        })
+        if (storedThumb?.url) {
+          docThumbnailUrl = storedThumb.url
+          if (!docPreviewImageUrl) docPreviewImageUrl = storedThumb.url
+        }
       } catch {
         // Ignore non-fatal thumbnail error
       }
@@ -1882,7 +2118,11 @@ export async function handleAdminCredentialRoutes(
       bytes,
       extractedText: typeof body?.extractedText === 'string' ? body.extractedText : '',
       pageCount: Number(body?.pageCount || 0),
-      previewImageUrl,
+      docPreviewImageUrl,
+      docThumbnailUrl,
+      originalSha256: typeof body?.originalSha256 === 'string' ? body.originalSha256 : '',
+      originalByteSize: Number(body?.originalByteSize || 0),
+      isCompressed: Boolean(body?.isCompressed || (docPreviewImageUrl && docThumbnailUrl)),
       batchId: cleanSingleLine(body?.batchId, 64),
     })
 
@@ -2002,23 +2242,27 @@ export async function handleAdminCredentialRoutes(
       .run()
 
     if (data.publicationStatus === 'published') {
+      const docRow = linkedDocId
+        ? await env.DB.prepare(
+            'SELECT media_id, preview_image_url, thumbnail_url FROM credential_documents WHERE id = ?'
+          )
+            .bind(linkedDocId)
+            .first()
+            .catch(() => null)
+        : null
       await ensurePublicPreviewImageIfPublished(env.DB, {
         previewImageUrl: data.previewImageUrl,
+        thumbnailUrl: data.thumbnailUrl,
+        docPreviewImageUrl: docRow?.preview_image_url || '',
+        docThumbnailUrl: docRow?.thumbnail_url || '',
+        docMediaId: docRow?.media_id || '',
+        docVisibility: finalDocVisibility,
         publicationStatus: 'published',
+        purgeMediaEdgeCache,
+        origin: url.origin,
+        env,
+        ctx,
       })
-      if (linkedDocId && finalDocVisibility !== 'private') {
-        const docRow = await env.DB.prepare(
-          'SELECT media_id FROM credential_documents WHERE id = ?'
-        )
-          .bind(linkedDocId)
-          .first()
-          .catch(() => null)
-        if (docRow?.media_id) {
-          await env.DB.prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
-            .bind(docRow.media_id)
-            .run()
-        }
-      }
     }
 
     await recomputeCredentialSmartOrder(env.DB)
@@ -2204,6 +2448,231 @@ export async function handleAdminCredentialRoutes(
     })
   }
 
+  // Optimize / compress an existing credential's PDF and/or dual-tier progressive previews
+  const optimizeMatch = path.match(/^\/api\/admin\/credentials\/([a-zA-Z0-9-]+)\/optimize-media$/)
+  if (optimizeMatch && request.method === 'POST') {
+    const denied = requirePermission(session, 'credentials:write')
+    if (denied) return denied
+
+    const credId = optimizeMatch[1]
+    const existing = await readSingleAdminCredential(env.DB, credId)
+    if (!existing) return jsonResponse({ error: 'Credential not found.' }, 404)
+
+    const parsed = await readJsonBody(request, 35 * 1024 * 1024)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const body = parsed.data || {}
+    const now = new Date().toISOString()
+
+    const isPublished = existing.publicationStatus === 'published'
+    const docVis =
+      isPublished && existing.documentVisibility !== 'private' ? 'public' : 'private'
+    const cardVis = isPublished ? 'public' : 'private'
+    const oldMediaIdsToCleanup = []
+
+    const slugBase =
+      cleanSingleLine(existing.slug || existing.officialTitle || 'credential', 60) || 'credential'
+
+    // 1. Update PDF document (optional compressed PDF replacement + dual-tier WebP previews)
+    if (existing.document?.id) {
+      const doc = existing.document
+      let nextMediaId = doc.mediaId
+      let nextByteSize = doc.byteSize
+      let nextSha256 = doc.sha256
+      const origByteSize =
+        Number.isFinite(Number(body.originalByteSize)) && Number(body.originalByteSize) > 0
+          ? Math.round(Number(body.originalByteSize))
+          : Number(doc.originalByteSize || doc.byteSize || 0)
+      const origSha256 =
+        cleanSingleLine(body.originalSha256, 80) || doc.originalSha256 || doc.sha256 || ''
+      let nextDocPreviewUrl = doc.previewImageUrl || ''
+      let nextDocThumbUrl = doc.thumbnailUrl || ''
+      let nextExtractedText = doc.extractedText || ''
+      let nextPageCount = doc.pageCount || 1
+      let didUpdateDoc = false
+
+      if (typeof body.pdfBase64 === 'string' && body.pdfBase64.trim()) {
+        let pdfBytes
+        try {
+          const bin = atob(body.pdfBase64.replace(/^data:application\/pdf;base64,/i, ''))
+          pdfBytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i += 1) pdfBytes[i] = bin.charCodeAt(i)
+        } catch {
+          return jsonResponse({ error: 'Invalid base64 PDF encoding.' }, 400)
+        }
+        const pdfCheck = validateFileMagicBytes(pdfBytes, 'application/pdf')
+        if (!pdfCheck.ok) {
+          return jsonResponse({ error: pdfCheck.reason }, 400)
+        }
+        if (pdfBytes.byteLength < doc.byteSize || body.forceReplacePdf === true) {
+          const storedPdf = await storeMediaBufferInDb(env.DB, {
+            filename: doc.originalFilename || `${slugBase}.pdf`,
+            mimeType: 'application/pdf',
+            bytes: pdfBytes,
+            visibility: docVis,
+            ownerScope: 'credential',
+            metadata: {
+              originalSha256: origSha256,
+              originalByteSize: origByteSize,
+              compressedFromMediaId: doc.mediaId,
+            },
+          })
+          if (doc.mediaId && doc.mediaId !== storedPdf.id) {
+            oldMediaIdsToCleanup.push(doc.mediaId)
+          }
+          nextMediaId = storedPdf.id
+          nextByteSize = storedPdf.byteSize
+          nextSha256 = storedPdf.sha256
+          didUpdateDoc = true
+        }
+      }
+
+      if (typeof body.previewImageBase64 === 'string' && body.previewImageBase64.trim()) {
+        const storedPrev = await storeDataImagePayload(env.DB, body.previewImageBase64, {
+          baseName: `${slugBase}-preview`,
+          visibility: docVis,
+          ownerScope: 'credential',
+          metadata: { role: 'pdf_preview_hd', documentId: doc.id },
+        })
+        if (storedPrev?.url) {
+          const oldPrevId = extractInternalMediaId(nextDocPreviewUrl)
+          if (oldPrevId && oldPrevId !== storedPrev.id) oldMediaIdsToCleanup.push(oldPrevId)
+          nextDocPreviewUrl = storedPrev.url
+          didUpdateDoc = true
+        }
+      }
+
+      if (typeof body.thumbnailBase64 === 'string' && body.thumbnailBase64.trim()) {
+        const storedThumb = await storeDataImagePayload(env.DB, body.thumbnailBase64, {
+          baseName: `${slugBase}-thumb`,
+          visibility: docVis,
+          ownerScope: 'credential',
+          metadata: { role: 'pdf_preview_low', documentId: doc.id },
+        })
+        if (storedThumb?.url) {
+          const oldThumbId = extractInternalMediaId(nextDocThumbUrl)
+          if (oldThumbId && oldThumbId !== storedThumb.id) oldMediaIdsToCleanup.push(oldThumbId)
+          nextDocThumbUrl = storedThumb.url
+          didUpdateDoc = true
+        }
+      }
+
+      if (
+        typeof body.extractedText === 'string' &&
+        isReadableExtractedText(body.extractedText) &&
+        !isReadableExtractedText(nextExtractedText)
+      ) {
+        nextExtractedText = cleanMultiline(body.extractedText, 30000)
+        didUpdateDoc = true
+      }
+      if (Number.isFinite(Number(body.pageCount)) && Number(body.pageCount) > 0) {
+        nextPageCount = Math.round(Number(body.pageCount))
+        didUpdateDoc = true
+      }
+
+      if (didUpdateDoc || body.markCompressed !== false) {
+        await env.DB.prepare(
+          `UPDATE credential_documents
+           SET media_id = ?,
+               byte_size = ?,
+               sha256 = ?,
+               original_byte_size = ?,
+               original_sha256 = ?,
+               preview_image_url = ?,
+               thumbnail_url = ?,
+               extracted_text = ?,
+               extraction_method = CASE WHEN ? != '' THEN 'pdf_text' ELSE extraction_method END,
+               extraction_status = CASE WHEN ? != '' THEN 'extracted' ELSE extraction_status END,
+               page_count = ?,
+               is_compressed = 1,
+               updated_at = ?
+           WHERE id = ?`
+        )
+          .bind(
+            nextMediaId,
+            nextByteSize,
+            nextSha256,
+            origByteSize,
+            origSha256,
+            nextDocPreviewUrl,
+            nextDocThumbUrl,
+            nextExtractedText,
+            nextExtractedText,
+            nextExtractedText,
+            nextPageCount,
+            now,
+            doc.id
+          )
+          .run()
+      }
+    }
+
+    // 2. Update custom card visual (optional compressed high-res WebP + ultra-small thumbnail)
+    let nextCardPreviewUrl = existing.previewImageUrl || ''
+    let nextCardThumbUrl = existing.thumbnailUrl || ''
+    let didUpdateCardVisual = false
+
+    if (typeof body.cardPreviewImageBase64 === 'string' && body.cardPreviewImageBase64.trim()) {
+      const storedCardPrev = await storeDataImagePayload(env.DB, body.cardPreviewImageBase64, {
+        baseName: `${slugBase}-visual`,
+        visibility: cardVis,
+        ownerScope: 'credential',
+        metadata: { role: 'card_visual_hd', credentialId: credId },
+      })
+      if (storedCardPrev?.url) {
+        const oldId = extractInternalMediaId(nextCardPreviewUrl)
+        if (oldId && oldId !== storedCardPrev.id) oldMediaIdsToCleanup.push(oldId)
+        nextCardPreviewUrl = storedCardPrev.url
+        didUpdateCardVisual = true
+      }
+    }
+    if (typeof body.cardThumbnailBase64 === 'string' && body.cardThumbnailBase64.trim()) {
+      const storedCardThumb = await storeDataImagePayload(env.DB, body.cardThumbnailBase64, {
+        baseName: `${slugBase}-visual-thumb`,
+        visibility: cardVis,
+        ownerScope: 'credential',
+        metadata: { role: 'card_visual_low', credentialId: credId },
+      })
+      if (storedCardThumb?.url) {
+        const oldId = extractInternalMediaId(nextCardThumbUrl)
+        if (oldId && oldId !== storedCardThumb.id) oldMediaIdsToCleanup.push(oldId)
+        nextCardThumbUrl = storedCardThumb.url
+        didUpdateCardVisual = true
+      }
+    }
+
+    if (didUpdateCardVisual) {
+      await env.DB.prepare(
+        `UPDATE credentials SET preview_image_url = ?, thumbnail_url = ?, updated_at = ? WHERE id = ?`
+      )
+        .bind(nextCardPreviewUrl, nextCardThumbUrl, now, credId)
+        .run()
+    }
+
+    // Clean up replaced unused media chunks & purge edge caches
+    for (const oldId of [...new Set(oldMediaIdsToCleanup)]) {
+      await deleteMediaIfUnused(env.DB, oldId, {
+        purgeMediaEdgeCache,
+        origin: url.origin,
+        env,
+        ctx,
+      })
+    }
+
+    const updated = await readSingleAdminCredential(env.DB, credId)
+    await recordAuditLog(env.DB, {
+      session,
+      request,
+      action: 'credential.optimize_media',
+      entityType: 'credential',
+      entityId: credId,
+      summary: `Compressed & generated progressive visuals for "${updated.officialTitle}"`,
+    })
+    if (isPublished) {
+      purgePublicEdgeCache(url.origin, env, ctx)
+    }
+    return jsonResponse({ ok: true, credential: updated })
+  }
+
   // Publish / Archive / Restore
   const actionMatch = path.match(
     /^\/api\/admin\/credentials\/([a-zA-Z0-9-]+)\/(publish|archive|restore)$/
@@ -2234,15 +2703,18 @@ export async function handleAdminCredentialRoutes(
       )
         .bind(nextDocVisibility, now, now, credId)
         .run()
-      if (existing.document?.mediaId && nextDocVisibility !== 'private') {
-        await env.DB.prepare("UPDATE media_files SET visibility = 'public' WHERE id = ?")
-          .bind(existing.document.mediaId)
-          .run()
-      }
       await ensurePublicPreviewImageIfPublished(env.DB, {
         previewImageUrl: existing.previewImageUrl,
+        thumbnailUrl: existing.thumbnailUrl,
+        docPreviewImageUrl: existing.document?.previewImageUrl || '',
+        docThumbnailUrl: existing.document?.thumbnailUrl || '',
+        docMediaId: existing.document?.mediaId || '',
+        docVisibility: nextDocVisibility,
         publicationStatus: 'published',
-        privateDocMediaId: existing.document?.mediaId || '',
+        purgeMediaEdgeCache,
+        origin: url.origin,
+        env,
+        ctx,
       })
     } else if (action === 'archive') {
       await env.DB.prepare(
@@ -2497,13 +2969,19 @@ export async function handleAdminCredentialRoutes(
       )
       .run()
 
-    if (data.publicationStatus === 'published') {
-      await ensurePublicPreviewImageIfPublished(env.DB, {
-        previewImageUrl: data.previewImageUrl,
-        publicationStatus: 'published',
-        privateDocMediaId: existing.document?.mediaId || '',
-      })
-    }
+    await ensurePublicPreviewImageIfPublished(env.DB, {
+      previewImageUrl: data.previewImageUrl,
+      thumbnailUrl: data.thumbnailUrl,
+      docPreviewImageUrl: existing.document?.previewImageUrl || '',
+      docThumbnailUrl: existing.document?.thumbnailUrl || '',
+      docMediaId: existing.document?.mediaId || '',
+      docVisibility: finalDocVisibility,
+      publicationStatus: data.publicationStatus,
+      purgeMediaEdgeCache,
+      origin: url.origin,
+      env,
+      ctx,
+    })
 
     // Update linked document extracted text if explicitly edited
     if (typeof parsed.data?.extractedText === 'string' && existing.document?.id) {
@@ -2516,12 +2994,22 @@ export async function handleAdminCredentialRoutes(
         .run()
     }
 
-    // Update media_files visibility to match credential documentVisibility
-    if (existing.document?.mediaId) {
+    // Also allow explicit public document visibility on drafts if explicitly configured via PATCH
+    if (existing.document?.mediaId && data.publicationStatus !== 'published') {
       const mediaVis = finalDocVisibility === 'private' ? 'private' : 'public'
-      await env.DB.prepare('UPDATE media_files SET visibility = ? WHERE id = ?')
-        .bind(mediaVis, existing.document.mediaId)
-        .run()
+      const docIds = [
+        existing.document.mediaId,
+        extractInternalMediaId(existing.document.previewImageUrl),
+        extractInternalMediaId(existing.document.thumbnailUrl),
+      ].filter(Boolean)
+      for (const id of [...new Set(docIds)]) {
+        await env.DB.prepare('UPDATE media_files SET visibility = ? WHERE id = ?')
+          .bind(mediaVis, id)
+          .run()
+      }
+      if (mediaVis === 'private' && purgeMediaEdgeCache) {
+        purgeMediaEdgeCache(url.origin, docIds, env, ctx)
+      }
     }
 
     await recomputeCredentialSmartOrder(env.DB)

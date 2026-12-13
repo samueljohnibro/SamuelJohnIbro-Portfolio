@@ -28,7 +28,16 @@ import {
   getVisibleCredentialsWindow,
   mergeCredentialsWithLegacyAttachments,
 } from '../src/data/credentialFilters.js'
-import { classifyImageAspect } from '../src/components/credentialMedia.js'
+import {
+  classifyImageAspect,
+  resolveCredentialVisualSources,
+} from '../src/components/credentialMedia.js'
+import {
+  buildCompressedPdfFromJpegPages,
+  computePdfRenderWidth,
+  computeTargetDimensions,
+  replaceFilenameExtension,
+} from '../src/utils/mediaCompression.js'
 import {
   createTestEnv,
   loginTestAdmin,
@@ -1751,5 +1760,380 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(finalPub.credentials[2].title).toBe('AWS Certified Solutions Architect – Associate')
     expect(finalPub.credentials[3].title).toBe('AWS Certified Cloud Practitioner')
     expect(finalPub.credentials.map((c) => c.displayOrder)).not.toContain(99)
+  })
+
+  it('builds spec-compliant compressed JPEG PDFs, preserves original SHA-256 deduplication, and exposes dual-tier progressive previews cleanly', async () => {
+    // 1. Minimal valid 1x1 baseline JPEG bytes for PDF assembly test
+    const tinyJpegBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+      0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43,
+      0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09,
+      0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
+      0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20,
+      0x24, 0x2e, 0x27, 0x20, 0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29,
+      0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27, 0x39, 0x3d, 0x38, 0x32,
+      0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01,
+      0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x14, 0x00, 0x01,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x08, 0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+      0x7f, 0x00, 0xff, 0xd9,
+    ])
+    const builtPdf = buildCompressedPdfFromJpegPages([
+      {
+        jpegBytes: tinyJpegBytes,
+        imgWidth: 1,
+        imgHeight: 1,
+        pageWidthPt: 1000,
+        pageHeightPt: 707,
+      },
+    ])
+    expect(new TextDecoder().decode(builtPdf.subarray(0, 8))).toBe('%PDF-1.4')
+
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = pdfjs.getDocument({ data: new Uint8Array(builtPdf), disableWorkerRendering: true })
+    const doc = await task.promise
+    expect(doc.numPages).toBe(1)
+    const p1 = await doc.getPage(1)
+    const vp = p1.getViewport({ scale: 1 })
+    expect(Math.round(vp.width)).toBe(1000)
+    expect(Math.round(vp.height)).toBe(707)
+    await task.destroy()
+
+    // Pure geometry helpers
+    expect(computeTargetDimensions(800, 600, 1600)).toEqual({ width: 800, height: 600, scale: 1 })
+    expect(computeTargetDimensions(3200, 2400, 1600)).toEqual({ width: 1600, height: 1200, scale: 0.5 })
+    expect(computePdfRenderWidth(792, 612, 1440).width).toBe(1440)
+    expect(computePdfRenderWidth(1000, 707, 1440).width).toBe(1000)
+    expect(replaceFilenameExtension('cert.png', 'webp')).toBe('cert.webp')
+
+    // 2. End-to-end Worker API: dual-tier WebP previews, privacy, originalSha256 dedupe & /optimize-media
+    const makeFakeWebpDataUrl = (tag) => {
+      const payload = new TextEncoder().encode(`RIFF\x24\x00\x00\x00WEBP${tag}`)
+      return `data:image/webp;base64,${Buffer.from(payload).toString('base64')}`
+    }
+
+    const { env, adminPassword } = createTestEnv()
+    const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+    const rawLargePdf = makeValidPdfBytes(
+      'AWS Solutions Architect Certificate ' + 'X'.repeat(4000)
+    )
+    const compressedPdf = makeValidPdfBytes('AWS Solutions Architect Certificate')
+    const origSha = Buffer.from(
+      await crypto.subtle.digest('SHA-256', rawLargePdf)
+    ).toString('hex')
+
+    const importRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/import/pdf', {
+        method: 'POST',
+        cookie,
+        body: {
+          filename: 'aws-architect.pdf',
+          pdfBase64: Buffer.from(compressedPdf).toString('base64'),
+          originalSha256: origSha,
+          originalByteSize: rawLargePdf.byteLength,
+          isCompressed: true,
+          previewImageBase64: makeFakeWebpDataUrl('HD-PREVIEW-IMAGE-DATA'),
+          thumbnailBase64: makeFakeWebpDataUrl('LOW-THUMB'),
+          extractedText: 'AWS Certified Solutions Architect',
+          pageCount: 1,
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(importRes.status).toBe(201)
+    const imported = await importRes.json()
+    expect(imported.status).toBe('imported')
+
+    // Re-uploading the UNCOMPRESSED original file MUST still be flagged as an exact duplicate via original_sha256!
+    const dupRes = await worker.fetch(
+      makeAdminRequest('/api/admin/credentials/import/pdf', {
+        method: 'POST',
+        cookie,
+        body: {
+          filename: 'aws-architect-copy.pdf',
+          pdfBase64: Buffer.from(rawLargePdf).toString('base64'),
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(dupRes.status).toBe(201)
+    const dupJson = await dupRes.json()
+    expect(dupJson.status).toBe('duplicate')
+    expect(dupJson.duplicateReason).toBe('exact_sha256')
+
+    // While still a draft: PDF, HD preview, AND tiny thumbnail MUST all be strictly 403 private!
+    const adminCred = (
+      await (
+        await worker.fetch(
+          makeAdminRequest(`/api/admin/credentials/${imported.credentialId}`, { cookie }),
+          env,
+          ctx
+        )
+      ).json()
+    ).credential
+    expect(adminCred.document.isCompressed).toBe(true)
+    expect(adminCred.document.originalByteSize).toBe(rawLargePdf.byteLength)
+    expect(adminCred.document.previewImageUrl).toMatch(/^\/media\//)
+    expect(adminCred.document.thumbnailUrl).toMatch(/^\/media\//)
+
+    for (const privUrl of [
+      `/media/${adminCred.document.mediaId}/${encodeURIComponent(adminCred.document.originalFilename)}`,
+      adminCred.document.previewImageUrl,
+      adminCred.document.thumbnailUrl,
+    ]) {
+      const blocked = await worker.fetch(
+        new Request(`https://sji.sjip.workers.dev${privUrl}`),
+        env,
+        ctx
+      )
+      expect(blocked.status).toBe(403)
+    }
+
+    // Publish -> PDF, HD preview, and tiny thumbnail all become public (200) and exposed for progressive loading!
+    const pubRes = await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${imported.credentialId}/publish`, {
+        method: 'POST',
+        cookie,
+      }),
+      env,
+      ctx
+    )
+    expect(pubRes.status).toBe(200)
+
+    const pubList = await (
+      await worker.fetch(new Request('https://sji.sjip.workers.dev/api/credentials'), env, ctx)
+    ).json()
+    const pubItem = pubList.credentials.find((c) => c.id === imported.credentialId)
+    expect(pubItem.attachment.type).toBe('pdf')
+    expect(pubItem.attachment.allowDownload).toBe(false)
+    expect(pubItem.attachment.previewSrc).toBe(adminCred.document.previewImageUrl)
+    expect(pubItem.attachment.thumbnailSrc).toBe(adminCred.document.thumbnailUrl)
+
+    const resolved = resolveCredentialVisualSources(pubItem)
+    expect(resolved.hasProgressiveImage).toBe(true)
+    expect(resolved.needsPdfJsFallback).toBe(false)
+    expect(resolved.lowSrc).toBe(adminCred.document.thumbnailUrl)
+    expect(resolved.highSrc).toBe(adminCred.document.previewImageUrl)
+
+    for (const pubUrl of [
+      pubItem.attachment.src,
+      pubItem.attachment.previewSrc,
+      pubItem.attachment.thumbnailSrc,
+    ]) {
+      const okRes = await worker.fetch(
+        new Request(`https://sji.sjip.workers.dev${pubUrl}`),
+        env,
+        ctx
+      )
+      expect(okRes.status).toBe(200)
+      expect(okRes.headers.get('CDN-Cache-Control')).toContain('immutable')
+    }
+
+    // 3. /optimize-media endpoint compresses an existing unoptimized published PDF & replaces old chunks cleanly
+    const legacyRawPdf = makeValidPdfBytes('Legacy Large Cert ' + 'Z'.repeat(8000))
+    const legacyUpload = await (
+      await worker.fetch(
+        makeAdminRequest('/api/admin/credentials/import/pdf', {
+          method: 'POST',
+          cookie,
+          body: {
+            filename: 'legacy-cert.pdf',
+            pdfBase64: Buffer.from(legacyRawPdf).toString('base64'),
+          },
+        }),
+        env,
+        ctx
+      )
+    ).json()
+    await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${legacyUpload.credentialId}/publish`, {
+        method: 'POST',
+        cookie,
+      }),
+      env,
+      ctx
+    )
+    const beforeOpt = (
+      await (
+        await worker.fetch(
+          makeAdminRequest(`/api/admin/credentials/${legacyUpload.credentialId}`, { cookie }),
+          env,
+          ctx
+        )
+      ).json()
+    ).credential
+    const oldMediaId = beforeOpt.document.mediaId
+    expect(beforeOpt.document.needsOptimization).toBe(true)
+
+    const smallerPdf = makeValidPdfBytes('Legacy Small Cert')
+    const optRes = await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${legacyUpload.credentialId}/optimize-media`, {
+        method: 'POST',
+        cookie,
+        body: {
+          pdfBase64: Buffer.from(smallerPdf).toString('base64'),
+          previewImageBase64: makeFakeWebpDataUrl('OPT-HD'),
+          thumbnailBase64: makeFakeWebpDataUrl('OPT-LOW'),
+          cardPreviewImageBase64: '',
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(optRes.status).toBe(200)
+    const afterOpt = (await optRes.json()).credential
+    expect(afterOpt.document.byteSize).toBe(smallerPdf.byteLength)
+    expect(afterOpt.document.originalByteSize).toBe(legacyRawPdf.byteLength)
+    expect(afterOpt.document.mediaId).not.toBe(oldMediaId)
+    expect(afterOpt.document.isCompressed).toBe(true)
+    expect(afterOpt.document.needsOptimization).toBe(false)
+    expect(afterOpt.documentPreviewUrl).toMatch(/^\/media\//)
+    expect(afterOpt.documentThumbnailUrl).toMatch(/^\/media\//)
+
+    // Old unused uncompressed media chunks were cleaned up (404) while new previews are public (200)
+    const oldMediaRes = await worker.fetch(
+      new Request(`https://sji.sjip.workers.dev/media/${oldMediaId}/legacy-cert.pdf`),
+      env,
+      ctx
+    )
+    expect(oldMediaRes.status).toBe(404)
+    const newThumbRes = await worker.fetch(
+      new Request(`https://sji.sjip.workers.dev${afterOpt.documentThumbnailUrl}`),
+      env,
+      ctx
+    )
+    expect(newThumbRes.status).toBe(200)
+
+    // Flipping documentVisibility back to 'private' locks PDF + previews back down to 403
+    await worker.fetch(
+      makeAdminRequest(`/api/admin/credentials/${legacyUpload.credentialId}`, {
+        method: 'PATCH',
+        cookie,
+        body: { documentVisibility: 'private' },
+      }),
+      env,
+      ctx
+    )
+    const lockedThumbRes = await worker.fetch(
+      new Request(`https://sji.sjip.workers.dev${afterOpt.documentThumbnailUrl}`),
+      env,
+      ctx
+    )
+    expect(lockedThumbRes.status).toBe(403)
+  })
+
+  it('edge-caches immutable public /media/ assets, never caches private media, and purges on lock/delete', async () => {
+    const cacheStore = new Map()
+    const deletedKeys = []
+    const originalCaches = globalThis.caches
+    globalThis.caches = {
+      default: {
+        async match(req) {
+          const hit = cacheStore.get(req.url)
+          return hit ? hit.clone() : undefined
+        },
+        async put(req, res) {
+          cacheStore.set(req.url, res.clone())
+        },
+        async delete(req) {
+          deletedKeys.push(req.url)
+          return cacheStore.delete(req.url)
+        },
+      },
+    }
+
+    try {
+      const { env, adminPassword } = createTestEnv()
+      const { cookie } = await loginTestAdmin(worker, env, { password: adminPassword })
+
+      const pdfBytes = makeValidPdfBytes('Edge Cache Test Cert')
+      const makeWebp = (label) =>
+        `data:image/webp;base64,${Buffer.from(`RIFF\x24\x00\x00\x00WEBP${label}`).toString('base64')}`
+
+      const up = await (
+        await worker.fetch(
+          makeAdminRequest('/api/admin/credentials/import/pdf', {
+            method: 'POST',
+            cookie,
+            body: {
+              filename: 'edge-cache-test.pdf',
+              pdfBase64: Buffer.from(pdfBytes).toString('base64'),
+              previewImageBase64: makeWebp('HD-EDGE'),
+              thumbnailBase64: makeWebp('LOW-EDGE'),
+            },
+          }),
+          env,
+          ctx
+        )
+      ).json()
+
+      const draft = (
+        await (
+          await worker.fetch(
+            makeAdminRequest(`/api/admin/credentials/${up.credentialId}`, { cookie }),
+            env,
+            ctx
+          )
+        ).json()
+      ).credential
+
+      // Draft media is private -> 403 and NEVER stored in edge cache
+      const privRes = await worker.fetch(
+        new Request(`https://sji.sjip.workers.dev${draft.document.thumbnailUrl}`),
+        env,
+        ctx
+      )
+      expect(privRes.status).toBe(403)
+      expect(cacheStore.size).toBe(0)
+
+      // Publish -> public thumbnail GET populates edge cache
+      await worker.fetch(
+        makeAdminRequest(`/api/admin/credentials/${up.credentialId}/publish`, {
+          method: 'POST',
+          cookie,
+        }),
+        env,
+        ctx
+      )
+
+      const pendingPromises = []
+      const waitCtx = { waitUntil: (p) => pendingPromises.push(p) }
+      const pubUrl = `https://sji.sjip.workers.dev${draft.document.thumbnailUrl}`
+
+      const firstRes = await worker.fetch(new Request(pubUrl), env, waitCtx)
+      await Promise.all(pendingPromises)
+      expect(firstRes.status).toBe(200)
+      expect(cacheStore.size).toBe(1)
+
+      // Second GET is served directly from edge cache (even if DB chunks weren't queried)
+      const secondRes = await worker.fetch(new Request(pubUrl), env, waitCtx)
+      expect(secondRes.status).toBe(200)
+      expect(secondRes.headers.get('ETag')).toBe(firstRes.headers.get('ETag'))
+
+      // Switching documentVisibility back to 'private' purges edge cache and returns 403
+      pendingPromises.length = 0
+      await worker.fetch(
+        makeAdminRequest(`/api/admin/credentials/${up.credentialId}`, {
+          method: 'PATCH',
+          cookie,
+          body: { documentVisibility: 'private' },
+        }),
+        env,
+        waitCtx
+      )
+      await Promise.all(pendingPromises)
+      expect(deletedKeys.length).toBeGreaterThan(0)
+      expect(cacheStore.size).toBe(0)
+
+      const afterLockRes = await worker.fetch(new Request(pubUrl), env, waitCtx)
+      expect(afterLockRes.status).toBe(403)
+    } finally {
+      globalThis.caches = originalCaches
+    }
   })
 })

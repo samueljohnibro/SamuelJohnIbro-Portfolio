@@ -4691,6 +4691,14 @@ main {
     opacity 0.2s ease;
 }
 
+.credential-media-img.is-progressive-preview {
+  will-change: filter, opacity;
+}
+
+.credential-modal-image.is-progressive-preview {
+  transition: filter 0.22s ease, opacity 0.22s ease;
+}
+
 @keyframes credentialThumbFadeIn {
   from {
     opacity: 0;

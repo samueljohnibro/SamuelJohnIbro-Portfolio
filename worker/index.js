@@ -162,7 +162,9 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-13-live-interactive-v17'
+const PUBLIC_CACHE_VERSION = '2026-12-13-progressive-cred-media-v18'
+const MEDIA_EDGE_CACHE_VERSION = 'v1'
+const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
 const FRAME_CHECK_ERROR_CACHE_TTL_MS = 30 * 1000
 const frameCheckCache = new Map()
@@ -171,6 +173,50 @@ function buildPublicCacheKey(origin, cachePath) {
   const u = new URL(cachePath, origin)
   u.searchParams.set('__v', PUBLIC_CACHE_VERSION)
   return new Request(u.href, { method: 'GET' })
+}
+
+function buildMediaEdgeCacheKey(origin, mediaId) {
+  const u = new URL(`/__media-edge/${encodeURIComponent(mediaId)}`, origin)
+  u.searchParams.set('__v', MEDIA_EDGE_CACHE_VERSION)
+  return new Request(u.href, { method: 'GET' })
+}
+
+function collectCacheOrigins(requestOrigin, env) {
+  const origins = new Set()
+  if (requestOrigin) origins.add(requestOrigin)
+  for (const candidate of [env?.CANONICAL_ORIGIN, env?.SITE_URL]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      try {
+        origins.add(new URL(candidate.trim()).origin)
+      } catch {
+        // Ignore malformed configured origin
+      }
+    }
+  }
+  return origins
+}
+
+function purgeMediaEdgeCache(requestOrigin, mediaIds, env, ctx) {
+  const edgeCache =
+    typeof caches !== 'undefined' && caches?.default ? caches.default : null
+  if (!edgeCache) return
+  const list = Array.isArray(mediaIds) ? mediaIds : [mediaIds]
+  const cleanIds = [...new Set(list.map((id) => String(id || '').trim()).filter(Boolean))]
+  if (cleanIds.length === 0) return
+
+  const origins = collectCacheOrigins(requestOrigin, env)
+  const deletions = []
+  for (const origin of origins) {
+    for (const id of cleanIds) {
+      deletions.push(
+        edgeCache.delete(buildMediaEdgeCacheKey(origin, id)).catch(() => false)
+      )
+    }
+  }
+  const promise = Promise.allSettled(deletions)
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(promise)
+  }
 }
 
 function purgePublicEdgeCache(requestOrigin, env, ctx) {
@@ -1954,9 +2000,49 @@ function parseByteRange(rangeHeader, totalBytes) {
   }
 }
 
-async function handleServeMedia(request, env, mediaId) {
+async function handleServeMedia(request, env, mediaId, ctx = null) {
   if (!env.DB) {
     return new Response('Storage unavailable', { status: 503 })
+  }
+
+  const reqUrl = new URL(request.url)
+  const rangeHeader = request.headers.get('Range')
+  const hasToken = reqUrl.searchParams.has('token')
+  const edgeCache =
+    typeof caches !== 'undefined' && caches?.default ? caches.default : null
+  const canUseEdgeCache = Boolean(edgeCache && !hasToken && !rangeHeader)
+  const edgeCacheKey = canUseEdgeCache
+    ? buildMediaEdgeCacheKey(reqUrl.origin, mediaId)
+    : null
+
+  // Fast path: serve immutable public media straight from Cloudflare Edge Cache without D1 round-trips
+  if (edgeCacheKey) {
+    try {
+      const cached = await edgeCache.match(edgeCacheKey)
+      if (cached) {
+        const cachedEtag = cached.headers.get('ETag')
+        if (cachedEtag && request.headers.get('If-None-Match') === cachedEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: cachedEtag,
+              'Cache-Control':
+                cached.headers.get('Cache-Control') ||
+                'public, max-age=31536000, immutable',
+            },
+          })
+        }
+        if (request.method === 'HEAD') {
+          return new Response(null, {
+            status: cached.status,
+            headers: cached.headers,
+          })
+        }
+        return cached
+      }
+    } catch {
+      // Ignore edge cache read failures and fall back to D1
+    }
   }
 
   const mediaQuery = `SELECT id, filename, mime_type, byte_size, chunk_count, chunk_size, status, visibility
@@ -1976,7 +2062,6 @@ async function handleServeMedia(request, env, mediaId) {
 
   // Enforce server-side privacy for protected documents (never cache or serve publicly)
   if (file.visibility === 'private') {
-    const reqUrl = new URL(request.url)
     const token = reqUrl.searchParams.get('token') || ''
     const secret = await getSessionSecret(env)
     const tokenValid = token && secret ? await verifyPrivateMediaToken(token, mediaId, secret) : false
@@ -2018,11 +2103,14 @@ async function handleServeMedia(request, env, mediaId) {
     'X-Content-Type-Options': 'nosniff',
   }
 
+  if (file.visibility !== 'private') {
+    headers['CDN-Cache-Control'] = 'public, max-age=31536000, immutable'
+  }
+
   if (file.mime_type === 'image/svg+xml') {
     headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
   }
 
-  const rangeHeader = request.headers.get('Range')
   const parsedRange = parseByteRange(rangeHeader, totalBytes)
 
   if (parsedRange?.invalid) {
@@ -2048,6 +2136,52 @@ async function handleServeMedia(request, env, mediaId) {
       status: parsedRange ? 206 : 200,
       headers,
     })
+  }
+
+  // Single-query buffered fetch + Edge Cache populate for public non-range files up to 10 MB
+  if (
+    file.visibility !== 'private' &&
+    !parsedRange &&
+    totalBytes > 0 &&
+    totalBytes <= MAX_EDGE_CACHEABLE_MEDIA_BYTES
+  ) {
+    const { results: chunks } = await env.DB.prepare(
+      'SELECT data FROM media_chunks WHERE media_id = ? ORDER BY chunk_index ASC'
+    )
+      .bind(mediaId)
+      .all()
+
+    if (!chunks || chunks.length === 0) {
+      return new Response('Media chunks missing', { status: 404 })
+    }
+
+    const parts = chunks.map((c) =>
+      c.data instanceof Uint8Array ? c.data : new Uint8Array(c.data)
+    )
+    const mergedLen = parts.reduce((sum, p) => sum + p.byteLength, 0)
+    const merged = new Uint8Array(mergedLen)
+    let offset = 0
+    for (const part of parts) {
+      merged.set(part, offset)
+      offset += part.byteLength
+    }
+
+    headers['Content-Length'] = String(merged.byteLength)
+    const response = new Response(merged, {
+      status: 200,
+      headers,
+    })
+
+    if (edgeCacheKey) {
+      const putPromise = edgeCache.put(edgeCacheKey, response.clone()).catch(() => {})
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(putPromise)
+      } else {
+        await putPromise
+      }
+    }
+
+    return response
   }
 
   const firstChunk = totalBytes === 0 ? 0 : Math.floor(startByte / chunkSize)
@@ -3976,6 +4110,7 @@ async function handleApi(request, env, url, ctx) {
     await env.DB.prepare('DELETE FROM media_files WHERE id = ?')
       .bind(mediaId)
       .run()
+    purgeMediaEdgeCache(url.origin, mediaId, env, ctx)
     return jsonResponse({ ok: true })
   }
 
@@ -4461,7 +4596,7 @@ async function handleApi(request, env, url, ctx) {
     url,
     ctx,
     session,
-    { purgePublicEdgeCache }
+    { purgePublicEdgeCache, purgeMediaEdgeCache }
   )
   if (adminCredentialResponse) return adminCredentialResponse
 
@@ -5113,7 +5248,7 @@ export default {
     ) {
       const segment = url.pathname.slice('/media/'.length).split('/')[0]
       if (segment && /^[a-zA-Z0-9-]+$/.test(segment)) {
-        return handleServeMedia(request, env, segment)
+        return handleServeMedia(request, env, segment, ctx)
       }
       return new Response('Media not found', { status: 404 })
     }

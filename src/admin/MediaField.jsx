@@ -2,7 +2,11 @@ import { useCallback, useRef, useState } from 'react'
 import { FaviconCandidateImg } from '../components/ProjectLogo.jsx'
 import { REPO_MEDIA_ASSETS } from '../data/defaultPortfolio.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
-import { formatBytes, uploadMediaFile } from './mediaUpload.js'
+import {
+  formatBytes,
+  formatCompressionSummary,
+  uploadMediaFile,
+} from './mediaUpload.js'
 
 export function MediaField({
   label,
@@ -53,7 +57,10 @@ export function MediaField({
         detectedType = 'video'
       }
       onChange(uploaded.url, detectedType)
-      onNotify?.(`Uploaded "${uploaded.filename}"`, 'success')
+      const savingsNote = uploaded.compressed
+        ? ` (${formatCompressionSummary(uploaded.originalByteSize, uploaded.byteSize)})`
+        : ''
+      onNotify?.(`Uploaded "${uploaded.filename}"${savingsNote}`, 'success')
     } catch (error) {
       onNotify?.(error.message || 'Upload failed.', 'error')
     } finally {

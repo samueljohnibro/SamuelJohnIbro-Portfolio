@@ -35,7 +35,11 @@ import { ResourcesAdminPanel } from './ResourcesAdminPanel.jsx'
 import { ReviewsAdminPanel } from './ReviewsAdminPanel.jsx'
 import { ServicesAdminPanel } from './ServicesAdminPanel.jsx'
 import { SystemAdminPanel } from './SystemAdminPanel.jsx'
-import { formatBytes, uploadMediaFile } from './mediaUpload.js'
+import {
+  formatBytes,
+  formatCompressionSummary,
+  uploadMediaFile,
+} from './mediaUpload.js'
 import { evaluatePasswordStrength, generatePasswordHash } from './passwordCrypto.js'
 import { useConfirmDialog } from '../components/confirmDialogContext.js'
 import {
@@ -773,13 +777,18 @@ export default function AdminApp() {
 
     setVaultUploading(true)
     try {
+      let totalOrig = 0
+      let totalFinal = 0
       for (const file of files) {
         setVaultProgress(0)
         const uploaded = await uploadMediaFile(file, setVaultProgress)
         setUploadedMedia((prev) => [uploaded, ...prev])
+        totalOrig += Number(uploaded.originalByteSize || file.size || 0)
+        totalFinal += Number(uploaded.byteSize || 0)
       }
+      const savings = formatCompressionSummary(totalOrig, totalFinal)
       notify(
-        `Uploaded ${files.length} ${files.length === 1 ? 'file' : 'files'}.`,
+        `Uploaded ${files.length} ${files.length === 1 ? 'file' : 'files'}${savings ? ` (${savings})` : ''}.`,
         'success'
       )
     } catch (error) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   formatCredentialDate,
@@ -7,7 +7,11 @@ import {
 } from '../data/credentialsMeta.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
 import { getCachedPdfPreview, renderPdfUrlFirstPage } from '../utils/pdfRender.js'
-import { detectTransparentBadge } from './credentialMedia.js'
+import { ProgressiveCredentialImage } from './ProgressiveCredentialImage.jsx'
+import {
+  detectTransparentBadge,
+  resolveCredentialVisualSources,
+} from './credentialMedia.js'
 
 export function CredentialModal({
   credential,
@@ -17,7 +21,6 @@ export function CredentialModal({
 }) {
   const modalRef = useRef(null)
   const closeButtonRef = useRef(null)
-  const imgRef = useRef(null)
   const [detectedBadgeSrc, setDetectedBadgeSrc] = useState('')
   const [pdfPreviewState, setPdfPreviewState] = useState(null)
 
@@ -28,35 +31,54 @@ export function CredentialModal({
     onClose,
   })
 
-  const attachment = credential?.attachment?.src ? credential.attachment : null
-  const isImageAttach = Boolean(attachment && attachment.type !== 'pdf')
+  const {
+    attach: attachment,
+    isPdf,
+    highSrc: heroHighSrc,
+    lowSrc: heroLowSrc,
+    hasProgressiveImage: hasHeroProgressiveImage,
+  } = resolveCredentialVisualSources(credential)
+  const isImageAttach = Boolean(attachment && !isPdf)
   const attachSrc = attachment?.src || ''
   const publicPdfSrc =
-    attachment?.type === 'pdf'
+    isPdf
       ? attachment.src
       : credential?.publicDocumentUrl || ''
+  const docPreviewHighSrc = String(
+    (isPdf ? attachment?.previewSrc : '') || credential?.documentPreviewUrl || ''
+  ).trim()
+  const docPreviewLowSrc = String(
+    (isPdf ? attachment?.thumbnailSrc : '') || credential?.documentThumbnailUrl || ''
+  ).trim()
+  const hasPreRenderedPdfPreview = Boolean(docPreviewHighSrc || docPreviewLowSrc)
+  const needsPdfJsRender = Boolean(publicPdfSrc && !hasPreRenderedPdfPreview)
   const allowPdfDownload =
-    attachment?.type === 'pdf'
+    isPdf
       ? attachment.allowDownload !== false
       : Boolean(credential?.publicDocumentAllowDownload)
 
-  useEffect(() => {
-    if (!isImageAttach || !attachSrc || attachment?.shape === 'badge') {
-      return undefined
-    }
-    const frameId = window.requestAnimationFrame(() => {
-      const imgEl = imgRef.current
-      if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-        if (detectTransparentBadge(imgEl)) {
-          setDetectedBadgeSrc(attachSrc)
-        }
+  const attachShape = attachment?.shape || ''
+  const handleHeroImageReady = useCallback(
+    (imgEl) => {
+      if (
+        !isImageAttach ||
+        !attachSrc ||
+        attachShape === 'badge' ||
+        (attachShape && attachShape !== 'auto')
+      ) {
+        return
       }
-    })
-    return () => window.cancelAnimationFrame(frameId)
-  }, [attachSrc, attachment?.shape, isImageAttach])
+      if (imgEl && detectTransparentBadge(imgEl)) {
+        setDetectedBadgeSrc(attachSrc)
+      }
+    },
+    [attachShape, attachSrc, isImageAttach]
+  )
 
   useEffect(() => {
-    if (!publicPdfSrc || typeof window === 'undefined') return undefined
+    if (!needsPdfJsRender || !publicPdfSrc || typeof window === 'undefined') {
+      return undefined
+    }
     let active = true
 
     renderPdfUrlFirstPage(publicPdfSrc, { maxWidth: 1200 })
@@ -80,7 +102,7 @@ export function CredentialModal({
     return () => {
       active = false
     }
-  }, [publicPdfSrc])
+  }, [needsPdfJsRender, publicPdfSrc])
 
   if (!credential) {
     return null
@@ -214,20 +236,14 @@ export function CredentialModal({
 
         <div className="project-modal-body credential-modal-body">
           <div className="credential-modal-scroll">
-            {isImageAttach && (
+            {isImageAttach && hasHeroProgressiveImage && (
               <div className="credential-modal-hero">
-                <img
-                  ref={imgRef}
-                  src={attachSrc}
+                <ProgressiveCredentialImage
+                  lowSrc={heroLowSrc}
+                  highSrc={heroHighSrc}
+                  priority
                   alt={`${displayTitle} certificate or badge`}
-                  onLoad={(e) => {
-                    if (
-                      (!attachment.shape || attachment.shape === 'auto') &&
-                      detectTransparentBadge(e.currentTarget)
-                    ) {
-                      setDetectedBadgeSrc(attachSrc)
-                    }
-                  }}
+                  onImageReady={handleHeroImageReady}
                   className={`credential-modal-image${isFramelessBadge ? ' is-badge' : ''}`}
                 />
               </div>
@@ -235,7 +251,15 @@ export function CredentialModal({
 
             {publicPdfSrc && !isImageAttach && (
               <div className="credential-modal-hero">
-                {resolvedPdfDataUrl ? (
+                {hasPreRenderedPdfPreview ? (
+                  <ProgressiveCredentialImage
+                    lowSrc={docPreviewLowSrc}
+                    highSrc={docPreviewHighSrc}
+                    priority
+                    alt={`${displayTitle} certificate`}
+                    className="credential-modal-image"
+                  />
+                ) : resolvedPdfDataUrl ? (
                   <img
                     src={resolvedPdfDataUrl}
                     alt={`${displayTitle} certificate`}
@@ -392,14 +416,24 @@ export function CredentialModal({
                 </div>
               )}
 
-              {publicPdfSrc && isImageAttach && resolvedPdfDataUrl && (
+              {publicPdfSrc && isImageAttach && (hasPreRenderedPdfPreview || resolvedPdfDataUrl) && (
                 <section className="credential-modal-section">
                   <h4>Certificate Document</h4>
-                  <img
-                    src={resolvedPdfDataUrl}
-                    alt={`${displayTitle} certificate document`}
-                    className="credential-modal-image"
-                  />
+                  {hasPreRenderedPdfPreview ? (
+                    <ProgressiveCredentialImage
+                      lowSrc={docPreviewLowSrc}
+                      highSrc={docPreviewHighSrc}
+                      priority
+                      alt={`${displayTitle} certificate document`}
+                      className="credential-modal-image"
+                    />
+                  ) : (
+                    <img
+                      src={resolvedPdfDataUrl}
+                      alt={`${displayTitle} certificate document`}
+                      className="credential-modal-image"
+                    />
+                  )}
                 </section>
               )}
             </div>

@@ -1,10 +1,10 @@
-const PDF_WORKER_SRC = '/assets/pdf.worker.min.mjs?v=legacy6'
-const STANDARD_FONT_DATA_URL = '/assets/pdf-standard-fonts/'
+export const PDF_WORKER_SRC = '/assets/pdf.worker.min.mjs?v=legacy6'
+export const STANDARD_FONT_DATA_URL = '/assets/pdf-standard-fonts/'
 
 const pdfRenderCache = new Map()
 const inflightRenders = new Map()
 
-async function loadPdfJs() {
+export async function loadPdfJs() {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   if (pdfjs.GlobalWorkerOptions) {
     pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
@@ -12,12 +12,12 @@ async function loadPdfJs() {
   return pdfjs
 }
 
-function cloneUint8Array(bytes) {
+export function cloneUint8Array(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   return new Uint8Array(arr)
 }
 
-async function cleanupPdfTask(loadingTask, doc) {
+export async function cleanupPdfTask(loadingTask, doc) {
   if (typeof loadingTask?.destroy === 'function') {
     await loadingTask.destroy().catch(() => {})
   } else if (typeof doc?.cleanup === 'function') {

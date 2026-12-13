@@ -1,3 +1,5 @@
+import { compressUploadedFile } from '../utils/mediaCompression.js'
+
 const CHUNK_SIZE_BYTES = 256 * 1024
 
 function inferMimeType(filename = '') {
@@ -18,17 +20,47 @@ function inferMimeType(filename = '') {
   return map[ext] || 'application/octet-stream'
 }
 
-export async function uploadMediaFile(file, onProgress) {
+export async function uploadMediaFile(
+  file,
+  onProgress,
+  { autoCompress = true, compressOptions = {} } = {}
+) {
   if (!file) throw new Error('No file selected.')
 
-  const mimeType = file.type || inferMimeType(file.name)
+  let targetFile = file
+  let compressionInfo = {
+    compressed: false,
+    originalByteSize: Number(file.size || 0),
+    savedBytes: 0,
+    savedPercent: 0,
+  }
+
+  if (autoCompress) {
+    try {
+      const comp = await compressUploadedFile(file, compressOptions)
+      if (comp?.file) {
+        targetFile = comp.file
+        compressionInfo = {
+          compressed: Boolean(comp.compressed),
+          originalByteSize: Number(comp.originalBytes || file.size || 0),
+          savedBytes: Number(comp.savedBytes || 0),
+          savedPercent: Number(comp.savedPercent || 0),
+        }
+      }
+    } catch {
+      // Non-fatal: fall back to uploading original file if compression fails
+      targetFile = file
+    }
+  }
+
+  const mimeType = targetFile.type || inferMimeType(targetFile.name)
   const initRes = await fetch('/api/admin/media/init', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      filename: file.name,
+      filename: targetFile.name,
       mimeType,
-      byteSize: file.size,
+      byteSize: targetFile.size,
     }),
   })
   const initData = await initRes.json()
@@ -41,8 +73,8 @@ export async function uploadMediaFile(file, onProgress) {
 
   for (let idx = 0; idx < totalChunks; idx += 1) {
     const start = idx * chunkSize
-    const end = Math.min(file.size, start + chunkSize)
-    const sliceBuffer = await file.slice(start, end).arrayBuffer()
+    const end = Math.min(targetFile.size, start + chunkSize)
+    const sliceBuffer = await targetFile.slice(start, end).arrayBuffer()
 
     const putRes = await fetch(
       `/api/admin/media/${encodeURIComponent(initData.id)}/chunk/${idx}`,
@@ -69,7 +101,10 @@ export async function uploadMediaFile(file, onProgress) {
   if (!doneRes.ok) {
     throw new Error(doneData?.error || 'Could not finalize upload.')
   }
-  return doneData.file
+  return {
+    ...doneData.file,
+    ...compressionInfo,
+  }
 }
 
 export function formatBytes(bytes) {
@@ -77,4 +112,13 @@ export function formatBytes(bytes) {
   if (num < 1024) return `${num} B`
   if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`
   return `${(num / (1024 * 1024)).toFixed(2)} MB`
+}
+
+export function formatCompressionSummary(originalBytes, finalBytes) {
+  const orig = Number(originalBytes || 0)
+  const finalSize = Number(finalBytes || 0)
+  if (!orig || finalSize >= orig) return ''
+  const pct = Math.round(((orig - finalSize) / orig) * 100)
+  if (pct <= 0) return ''
+  return `compressed ${formatBytes(orig)} → ${formatBytes(finalSize)} (-${pct}%)`
 }
