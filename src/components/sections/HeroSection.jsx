@@ -172,7 +172,6 @@ export function HeroSection({
 
   const typewriterTimerRef = useRef(null)
   const restartTypingRef = useRef(null)
-  const hasPlayedInitialRevealRef = useRef(false)
   const heroSectionRef = useRef(null)
   const heroMeasureRef = useRef(null)
 
@@ -183,14 +182,11 @@ export function HeroSection({
     }
   }, [])
 
+  // Unstoppable typewriter loop: always runs (never disabled by prefers-reduced-motion,
+  // scroll position, or tab visibility) and continuously re-types after the read pause.
   const restartTyping = useCallback(() => {
     clearTypewriterTimer()
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      setTypedCount(null)
+    if (typeof window === 'undefined' || !heroText) {
       return
     }
     setTypedCount(0)
@@ -223,75 +219,50 @@ export function HeroSection({
   }, [restartTyping])
 
   useEffect(() => {
-    if (restartSignal > 0) {
+    if (typeof window === 'undefined' || !heroText) {
+      return undefined
+    }
+
+    // Start typing immediately on mount (SSR renders full H1; client begins typing right away).
+    const startId = window.setTimeout(() => {
+      restartTypingRef.current?.()
+    }, 0)
+
+    // Self-heal if a browser suspended timers during OS sleep or bfcache restore.
+    const ensureRunning = () => {
+      if (!document.hidden && !typewriterTimerRef.current) {
+        restartTypingRef.current?.()
+      }
+    }
+
+    const handlePageShow = (event) => {
+      if (event?.persisted || !typewriterTimerRef.current) {
+        restartTypingRef.current?.()
+      }
+    }
+
+    document.addEventListener('visibilitychange', ensureRunning)
+    window.addEventListener('pageshow', handlePageShow)
+    window.addEventListener('focus', ensureRunning)
+
+    return () => {
+      window.clearTimeout(startId)
+      document.removeEventListener('visibilitychange', ensureRunning)
+      window.removeEventListener('pageshow', handlePageShow)
+      window.removeEventListener('focus', ensureRunning)
+      clearTypewriterTimer()
+    }
+  }, [clearTypewriterTimer, heroText])
+
+  useEffect(() => {
+    if (restartSignal > 0 && typeof window !== 'undefined') {
       const id = window.setTimeout(() => {
-        restartTyping()
+        restartTypingRef.current?.()
       }, 0)
       return () => window.clearTimeout(id)
     }
     return undefined
-  }, [restartSignal, restartTyping])
-
-  useEffect(() => {
-    const heroElement = heroSectionRef.current
-    if (!heroElement || typeof window === 'undefined' || !heroText) {
-      return undefined
-    }
-
-    if (
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return undefined
-    }
-
-    let isHeroVisible = false
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0]
-        if (!entry) return
-
-        if (entry.isIntersecting) {
-          if (isHeroVisible) return
-          isHeroVisible = true
-          if (!hasPlayedInitialRevealRef.current) {
-            hasPlayedInitialRevealRef.current = true
-            clearTypewriterTimer()
-            typewriterTimerRef.current = window.setTimeout(() => {
-              restartTypingRef.current?.()
-            }, TYPEWRITER_RESTART_DELAY)
-          } else {
-            restartTyping()
-          }
-        } else {
-          isHeroVisible = false
-          clearTypewriterTimer()
-          setTypedCount(null)
-        }
-      },
-      { threshold: 0.05 }
-    )
-
-    observer.observe(heroElement)
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        clearTypewriterTimer()
-        setTypedCount(null)
-      } else if (isHeroVisible) {
-        restartTyping()
-      }
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-
-    return () => {
-      isHeroVisible = false
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-      observer.disconnect()
-      clearTypewriterTimer()
-    }
-  }, [clearTypewriterTimer, heroText, restartTyping])
+  }, [restartSignal])
 
   const headlineSplit = useMemo(
     () => resolveHeadlineParts(heroText, hero?.accentPhrase),

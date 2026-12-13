@@ -162,7 +162,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-13-progressive-cred-media-v18'
+const PUBLIC_CACHE_VERSION = '2026-12-13-hero-typewriter-always-on-v20'
 const MEDIA_EDGE_CACHE_VERSION = 'v1'
 const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000

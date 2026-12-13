@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   computeFrameDeltaSec,
@@ -117,5 +119,22 @@ describe('Priority-first viewport & ordered scroll reveal scheduler', () => {
       352,
       360,
     ])
+  })
+})
+
+describe('HeroSection unstoppable typewriter animation guard', () => {
+  it('never disables or stops the hero typing loop via reduced-motion, scroll-exit, or tab-hidden guards', () => {
+    const heroSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/sections/HeroSection.jsx'),
+      'utf8'
+    )
+    const codeOnly = heroSource
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+    expect(codeOnly).not.toMatch(/prefers-reduced-motion/i)
+    expect(codeOnly).not.toMatch(/new\s+IntersectionObserver/)
+    expect(codeOnly).not.toMatch(/if\s*\(\s*document\.hidden\s*\)\s*\{[\s\S]{0,120}clearTypewriterTimer/)
+    expect(codeOnly).toMatch(/restartTypingRef\.current\?\.\(\)/)
+    expect(codeOnly).toMatch(/TYPEWRITER_RESTART_DELAY/)
   })
 })
