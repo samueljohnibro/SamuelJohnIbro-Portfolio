@@ -22,6 +22,7 @@ import { syncDocumentSeo } from '../seo/syncDocumentSeo.js'
 import '../styles/commerce.css'
 import { renderRichText } from '../utils/richText.jsx'
 import { CredentialModal } from './CredentialModal.jsx'
+import { CredentialsFilterStrip } from './CredentialsFilterStrip.jsx'
 import { CredentialsGrid } from './CredentialsGrid.jsx'
 import { ProjectPreviewModal } from './ProjectPreview.jsx'
 import { ProjectsGrid } from './ProjectsGrid.jsx'
@@ -1257,58 +1258,14 @@ export function PortfolioPage({
                 data-reveal="soft"
               >
                 {smartCredentialFilters.shouldShowFilters && (
-                  <div className="credentials-filter-chips">
-                    <button
-                      type="button"
-                      className={`catalog-chip-btn${activeCredentialFilterKey === 'all' ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setCredentialFilterKey('all')
-                        setCredentialsExpanded(false)
-                      }}
-                    >
-                      All ({smartCredentialFilters.allCount})
-                    </button>
-
-                    {smartCredentialFilters.typeFilters.map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        className={`catalog-chip-btn${activeCredentialFilterKey === opt.key ? ' is-active' : ''}`}
-                        onClick={() => {
-                          setCredentialFilterKey((prev) =>
-                            prev === opt.key ? 'all' : opt.key
-                          )
-                          setCredentialsExpanded(false)
-                        }}
-                      >
-                        {opt.label} ({opt.count})
-                      </button>
-                    ))}
-
-                    {smartCredentialFilters.typeFilters.length > 0 &&
-                      smartCredentialFilters.categoryFilters.length > 0 && (
-                        <span
-                          className="credentials-filter-divider"
-                          aria-hidden="true"
-                        />
-                      )}
-
-                    {smartCredentialFilters.categoryFilters.map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        className={`catalog-chip-btn${activeCredentialFilterKey === opt.key ? ' is-active' : ''}`}
-                        onClick={() => {
-                          setCredentialFilterKey((prev) =>
-                            prev === opt.key ? 'all' : opt.key
-                          )
-                          setCredentialsExpanded(false)
-                        }}
-                      >
-                        {opt.label} ({opt.count})
-                      </button>
-                    ))}
-                  </div>
+                  <CredentialsFilterStrip
+                    filters={smartCredentialFilters}
+                    activeFilterKey={activeCredentialFilterKey}
+                    onSelectFilter={(nextKey) => {
+                      setCredentialFilterKey(nextKey)
+                      setCredentialsExpanded(false)
+                    }}
+                  />
                 )}
 
                 {totalPublishedCredentials > DEFAULT_COLLAPSED_CREDENTIALS_LIMIT && (
