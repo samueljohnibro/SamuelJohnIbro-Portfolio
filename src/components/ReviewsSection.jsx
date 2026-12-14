@@ -1,10 +1,9 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   formatRemainingSeconds,
   formatReviewDate,
 } from '../data/reviewsMeta.js'
 import { useManageableReviews } from '../hooks/useManageableReviews.js'
-import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { ReviewAuthorAvatar } from './ReviewAuthorAvatar.jsx'
 import { StarDisplay } from './StarRating.jsx'
 import { useConfirmDialog } from './confirmDialogContext.js'
@@ -27,7 +26,6 @@ export function ReviewsSection({
   const [sortBy, setSortBy] = useState('featured')
   const [ratingFilter, setRatingFilter] = useState(null)
   const { confirmDialog } = useConfirmDialog()
-  const gridRef = useRef(null)
   const manageableById = useManageableReviews(reviews)
 
   const totalCount = Number(summary?.totalCount || 0)
@@ -69,14 +67,6 @@ export function ReviewsSection({
     })
     return sorted
   }, [reviews, activeFilter, ratingFilter, sortBy])
-
-  useMasonryGrid({
-    gridRef,
-    cardSelector: ':scope > .review-card',
-    gapCssVar: '--reviews-gap',
-    defaultGap: 18,
-    items: filteredReviews,
-  })
 
   const activeFilterProject =
     activeFilter !== 'all' && activeFilter !== 'overall'
@@ -328,7 +318,7 @@ export function ReviewsSection({
           </div>
         </div>
       ) : (
-        <div ref={gridRef} className="reviews-grid">
+        <div className="reviews-grid">
           {filteredReviews.map((review) => {
             const isOverall =
               review.targetType === 'overall' || review.targetId === 'overall'

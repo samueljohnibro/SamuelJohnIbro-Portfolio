@@ -1,19 +1,7 @@
-import { useRef } from 'react'
-import { useMasonryGrid } from '../../hooks/useMasonryGrid.js'
 import { SectionHeader } from '../ui/SectionHeader.jsx'
 import { getSkillLogoUrl } from '../../data/skillLogos.js'
 
 export function SkillsSection({ skillsSection, skills = [] }) {
-  const skillsGridRef = useRef(null)
-
-  useMasonryGrid({
-    gridRef: skillsGridRef,
-    cardSelector: ':scope > .skill-group-card',
-    gapCssVar: '--skills-gap',
-    defaultGap: 18,
-    items: skills,
-  })
-
   if (skillsSection?.visible === false) {
     return null
   }
@@ -45,7 +33,7 @@ export function SkillsSection({ skillsSection, skills = [] }) {
         }
       />
 
-      <div ref={skillsGridRef} className="skills-grid">
+      <div className="skills-grid">
         {skills.map((group, idx) => {
           const items = Array.isArray(group.items) ? group.items : []
           return (

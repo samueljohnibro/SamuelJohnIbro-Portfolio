@@ -1668,28 +1668,18 @@ main {
 
   grid-template-columns: repeat(2, minmax(0, 1fr));
 
-  align-items: start;
+  align-items: stretch;
 
   gap: var(--projects-gap);
 
   margin-top: 60px;
 }
 
-@media (min-width: 901px) {
-  .projects-grid.is-masonry {
-    display: block;
-    position: relative;
-  }
-
-  .projects-grid.is-masonry .project-card {
-    position: absolute;
-  }
-}
-
 .project-card {
   position: relative;
   overflow: hidden;
   min-height: 430px;
+  height: 100%;
 
   padding: 30px;
 
@@ -2032,6 +2022,20 @@ main {
   background: rgba(139, 27, 54, 0.4);
   box-shadow: 0 0 20px rgba(158, 42, 71, 0.34);
   color: #ffffff;
+}
+
+.project-card > .fixroom-live-link,
+.project-card > .project-development-note {
+  margin-bottom: 16px;
+}
+
+.project-card > .fixroom-live-link:last-child,
+.project-card > .project-development-note:last-child {
+  margin-bottom: 0;
+}
+
+.project-card > .project-review-bar {
+  margin-top: auto;
 }
 
 .fixroom-live-arrow {
@@ -3823,27 +3827,17 @@ main {
 
   grid-template-columns: repeat(2, minmax(0, 1fr));
 
-  align-items: start;
+  align-items: stretch;
 
   gap: var(--skills-gap);
 
   margin-top: 52px;
 }
 
-@media (min-width: 901px) {
-  .skills-grid.is-masonry {
-    display: block;
-    position: relative;
-  }
-
-  .skills-grid.is-masonry .skill-group-card {
-    position: absolute;
-  }
-}
-
 .skill-group-card {
   position: relative;
   overflow: hidden;
+  height: 100%;
   padding: 28px 26px;
   display: flex;
   flex-direction: column;
@@ -4337,7 +4331,7 @@ main {
 
   grid-template-columns: repeat(3, minmax(0, 1fr));
 
-  align-items: start;
+  align-items: stretch;
 
   gap: 18px;
 
@@ -4352,6 +4346,7 @@ main {
   position: relative;
   overflow: hidden;
   min-width: 0;
+  height: 100%;
   padding: 24px;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -4427,13 +4422,13 @@ main {
 }
 
 .credentials-grid {
-  --credentials-gap: 16px;
+  --credentials-gap: 18px;
 
   display: grid;
 
   grid-template-columns: repeat(2, minmax(0, 1fr));
 
-  align-items: start;
+  align-items: stretch;
 
   gap: var(--credentials-gap);
 
@@ -4643,22 +4638,11 @@ main {
   gap: 8px;
 }
 
-@media (min-width: 901px) {
-  .credentials-grid.is-masonry {
-    display: block;
-    position: relative;
-  }
-
-  .credentials-grid.is-masonry .credential-card {
-    position: absolute;
-  }
-}
-
 .credential-card {
   position: relative;
   overflow: hidden;
   min-width: 0;
-  align-self: start;
+  height: 100%;
 
   padding: 26px 28px;
   display: flex;
@@ -4706,18 +4690,25 @@ main {
 
 .credential-card-layout {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   gap: 20px;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
 }
 
 .credential-card-copy {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
   text-align: left;
   overflow-wrap: break-word;
+}
+
+.credential-card-layout > .credential-card-copy {
+  flex: 1 1 0;
 }
 
 .credential-label {
@@ -5101,7 +5092,7 @@ main {
 .extras-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 20px;
+  gap: 18px;
   margin-top: 55px;
 }
 
@@ -6033,26 +6024,16 @@ main {
   --reviews-gap: 18px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  align-items: stretch;
   gap: var(--reviews-gap);
   margin-top: 28px;
-}
-
-@media (min-width: 901px) {
-  .reviews-grid.is-masonry {
-    display: block;
-    position: relative;
-  }
-
-  .reviews-grid.is-masonry .review-card {
-    position: absolute;
-  }
 }
 
 .review-card {
   position: relative;
   z-index: 1;
   overflow: visible;
+  height: 100%;
   padding: 28px;
   display: flex;
   flex-direction: column;
@@ -7810,6 +7791,7 @@ main {
 .contact-channels-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: stretch;
   gap: 18px;
   margin-top: 40px;
 }
@@ -7817,6 +7799,7 @@ main {
 .contact-channel-card {
   position: relative;
   overflow: hidden;
+  height: 100%;
   padding: 24px;
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -8690,7 +8673,7 @@ button:focus:not(:focus-visible) {
   }
 
   .training-details {
-    gap: 16px;
+    gap: 18px;
   }
 
   .credential-card {

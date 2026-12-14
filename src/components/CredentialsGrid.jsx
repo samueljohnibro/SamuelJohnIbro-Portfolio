@@ -4,7 +4,6 @@ import {
   getCredentialTypeMeta,
   isCredentialExpired,
 } from '../data/credentialsMeta.js'
-import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { getCachedPdfPreview, renderPdfUrlFirstPage } from '../utils/pdfRender.js'
 import { ProgressiveCredentialImage } from './ProgressiveCredentialImage.jsx'
 import {
@@ -14,7 +13,7 @@ import {
   resolveCredentialVisualSources,
 } from './credentialMedia.js'
 
-function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
+function CredentialCard({ cred, onOpenCredential }) {
   const [measured, setMeasured] = useState(null)
   const [pdfRender, setPdfRender] = useState(null)
   const [shouldRenderPdf, setShouldRenderPdf] = useState(null)
@@ -99,18 +98,16 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
           autoShape,
           failed: false,
         })
-        onMediaLayout?.()
       })
       .catch(() => {
         if (!active) return
         setPdfRender({ src: attachSrc, dataUrl: '', failed: true })
-        onMediaLayout?.()
       })
 
     return () => {
       active = false
     }
-  }, [attachSrc, canRenderPdfNow, onMediaLayout])
+  }, [attachSrc, canRenderPdfNow])
 
   const configuredShape =
     !isPdf && VALID_CREDENTIAL_SHAPES.has(attach?.shape) ? attach.shape : null
@@ -184,9 +181,8 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
         }
         return { src: visualIdentitySrc, ratio, autoShape, isTransparentBadge }
       })
-      onMediaLayout?.()
     },
-    [isPdf, onMediaLayout, visualIdentitySrc]
+    [isPdf, visualIdentitySrc]
   )
 
   const displayTitle = cred.title || cred.publicTitle || cred.officialTitle
@@ -276,7 +272,6 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
                     alt={`${displayTitle} certificate`}
                     className="credential-media-img"
                     decoding="async"
-                    onLoad={() => onMediaLayout?.()}
                   />
                 </button>
               ) : resolvedPdf?.failed ? (
@@ -342,24 +337,13 @@ function CredentialCard({ cred, onOpenCredential, onMediaLayout }) {
 }
 
 export function CredentialsGrid({ credentials, onOpenCredential }) {
-  const gridRef = useRef(null)
-
-  const measureAndPosition = useMasonryGrid({
-    gridRef,
-    cardSelector: ':scope > .credential-card',
-    gapCssVar: '--credentials-gap',
-    defaultGap: 16,
-    items: credentials,
-  })
-
   return (
-    <div ref={gridRef} className="credentials-grid">
+    <div className="credentials-grid">
       {credentials.map((cred) => (
         <CredentialCard
           key={cred.id}
           cred={cred}
           onOpenCredential={onOpenCredential}
-          onMediaLayout={measureAndPosition}
         />
       ))}
     </div>

@@ -1,7 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { isProjectLive } from '../data/defaultPortfolio.js'
 import { getProjectReviewMeta } from '../data/reviewsMeta.js'
-import { useMasonryGrid } from '../hooks/useMasonryGrid.js'
 import { ProjectLogo } from './ProjectLogo.jsx'
 import { ProjectSitePreview } from './ProjectPreview.jsx'
 import {
@@ -26,7 +25,6 @@ export function ProjectsGrid({
   experiencesByProject = {},
   onSelectExperience,
 }) {
-  const gridRef = useRef(null)
   const [shareModalProject, setShareModalProject] = useState(null)
 
   const reviewsGroupedByProject = useMemo(() => {
@@ -39,16 +37,8 @@ export function ProjectsGrid({
     return map
   }, [reviews])
 
-  useMasonryGrid({
-    gridRef,
-    cardSelector: ':scope > .project-card',
-    gapCssVar: '--projects-gap',
-    defaultGap: 18,
-    items: projects,
-  })
-
   return (
-    <div ref={gridRef} className="projects-grid">
+    <div className="projects-grid">
       {projects.map((project) => {
         const liveUrl = project.liveUrl || project.url || null
         const previewImage = project.previewImage || ''

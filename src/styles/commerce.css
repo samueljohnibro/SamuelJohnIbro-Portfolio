@@ -118,7 +118,8 @@
 .services-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
+  align-items: stretch;
+  gap: 18px;
   margin-top: 42px;
 }
 
@@ -126,6 +127,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  height: 100%;
   gap: 16px;
   padding: 28px;
   border-radius: 16px;
@@ -554,7 +556,8 @@
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
-  margin-top: 14px;
+  margin-top: auto;
+  padding-top: 14px;
 }
 
 .credential-detail-link {
