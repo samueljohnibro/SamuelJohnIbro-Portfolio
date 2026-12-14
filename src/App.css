@@ -1257,9 +1257,10 @@ main {
 .hero-stack-track {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
+  padding-right: 24px;
   width: max-content;
-  animation: hero-marquee 32s linear infinite;
+  animation: hero-marquee 36s linear infinite;
   will-change: transform;
 }
 
@@ -1275,23 +1276,23 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 
 .hero-stack-logo-item img {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
-  /* Desaturate so all logos sit uniformly in the dark palette */
-  filter: grayscale(0.35) brightness(0.8) saturate(0.65);
+  /* Keep every logo vivid and clearly visible on the dark surface */
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.08));
   transition: filter 0.25s ease, transform 0.2s ease;
   pointer-events: none;
   user-select: none;
 }
 
 .hero-stack-logo-item:hover img {
-  filter: grayscale(0) brightness(1.15) saturate(1.1);
+  filter: brightness(1.16) saturate(1.12) drop-shadow(0 0 10px rgba(255, 255, 255, 0.24));
   transform: scale(1.22);
 }
 
@@ -3972,8 +3973,8 @@ main {
   height: 16px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: grayscale(0.3) brightness(0.82) saturate(0.75);
-  transition: filter 0.2s ease;
+  filter: none;
+  transition: filter 0.2s ease, transform 0.2s ease;
   pointer-events: none;
   user-select: none;
 }
@@ -3985,7 +3986,7 @@ main {
 }
 
 .skill-group-card:hover .skill-chip-logo {
-  filter: grayscale(0) brightness(1) saturate(1);
+  filter: brightness(1.12) saturate(1.08);
 }
 
 /* =========================================================

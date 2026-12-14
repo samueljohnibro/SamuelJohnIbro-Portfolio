@@ -8,7 +8,10 @@ import {
 } from 'react'
 import { DEFAULT_PORTFOLIO, resolveHeadlineParts } from '../../data/defaultPortfolio.js'
 import { renderRichText } from '../../utils/richText.jsx'
-import { getSkillLogoUrl, shuffleArray } from '../../data/skillLogos.js'
+import {
+  collectUniqueToolkitLogos,
+  shuffleWithSeed,
+} from '../../data/skillLogos.js'
 import { isHeroHeadlineInView } from '../../utils/viewportReveal.js'
 
 const TYPEWRITER_SPEED = 55
@@ -420,31 +423,52 @@ export function HeroSection({
       ? sliceLineHeadlineParts(activeHeroText, 0, typedLen, beforeEnd, accentEnd)
       : null
 
-  // Collect all visible skill names (unlimited).
-  const rawCapabilityItems = useMemo(() => {
-    const items = []
+  // Collect all visible skill names for screen readers (case-insensitively deduplicated).
+  const capabilityNames = useMemo(() => {
+    const names = []
+    const seen = new Set()
     for (const group of skills || []) {
       if (!group || group.visible === false) continue
       for (const skill of group.items || []) {
-        if (skill && !items.includes(skill)) {
-          items.push(skill)
+        const clean = typeof skill === 'string' ? skill.trim() : ''
+        const key = clean.toLowerCase()
+        if (clean && !seen.has(key)) {
+          seen.add(key)
+          names.push(clean)
         }
       }
     }
-    return items
+    return names
   }, [skills])
 
-  // Keep a randomly-shuffled stable copy.
-  // useState initializer runs only once (before skills loads from the API),
-  // so we keep a ref-guarded effect that shuffles exactly once when items arrive.
-  const [capabilityItems, setCapabilityItems] = useState([])
-  const didShuffleRef = useRef(false)
+  // Collect strictly unique visual logos (deduplicated by logo slug & URL so
+  // different skills sharing the same icon — e.g. Cloudflare & Cloudflare D1,
+  // SQL & PostgreSQL — never repeat a logo in the Core Toolkit strip).
+  const uniqueToolkitLogos = useMemo(
+    () => collectUniqueToolkitLogos(skills),
+    [skills]
+  )
+
+  // Defer random shuffle seed until after hydration so SSR HTML matches cleanly,
+  // while staying stable across typewriter ticks and reacting to live skill updates.
+  const [toolkitShuffleSeed, setToolkitShuffleSeed] = useState(null)
   useEffect(() => {
-    if (rawCapabilityItems.length > 0 && !didShuffleRef.current) {
-      didShuffleRef.current = true
-      setCapabilityItems(shuffleArray([...rawCapabilityItems]))
-    }
-  }, [rawCapabilityItems])
+    if (typeof window === 'undefined') return undefined
+    const timerId = window.setTimeout(() => {
+      setToolkitShuffleSeed(
+        (prev) => prev ?? (Math.floor(Math.random() * 0x7fffffff) || 1)
+      )
+    }, 0)
+    return () => window.clearTimeout(timerId)
+  }, [])
+
+  const toolkitLogos = useMemo(
+    () =>
+      toolkitShuffleSeed === null
+        ? uniqueToolkitLogos
+        : shuffleWithSeed(uniqueToolkitLogos, toolkitShuffleSeed),
+    [uniqueToolkitLogos, toolkitShuffleSeed]
+  )
 
   const primaryCredential = useMemo(
     () => (credentials || []).find((c) => c && c.visible !== false) || null,
@@ -654,7 +678,7 @@ export function HeroSection({
         </aside>
       </div>
 
-      {capabilityItems.length > 0 && (
+      {toolkitLogos.length > 0 && (
         <div
           className="hero-stack-strip"
           aria-label="Core technical capabilities"
@@ -672,18 +696,14 @@ export function HeroSection({
           <div className="hero-stack-marquee-window" aria-hidden="true">
             {/* 4× copies → seamless loop even with few items on wide viewports */}
             <div className="hero-stack-track">
-              {[
-                ...capabilityItems,
-                ...capabilityItems,
-                ...capabilityItems,
-                ...capabilityItems,
-              ].map((item, idx) => {
-                const logoUrl = getSkillLogoUrl(item)
-                if (!logoUrl) return null
-                return (
-                  <span key={`${item}-${idx}`} className="hero-stack-logo-item">
+              {[0, 1, 2, 3].flatMap((copyIdx) =>
+                toolkitLogos.map((logo) => (
+                  <span
+                    key={`${logo.slug}-${copyIdx}`}
+                    className="hero-stack-logo-item"
+                  >
                     <img
-                      src={logoUrl}
+                      src={logo.url}
                       alt=""
                       decoding="async"
                       draggable="false"
@@ -693,13 +713,13 @@ export function HeroSection({
                       }}
                     />
                   </span>
-                )
-              })}
+                ))
+              )}
             </div>
           </div>
           {/* Screen-reader-only list of technologies */}
           <ul className="sr-only">
-            {capabilityItems.map((item) => (
+            {capabilityNames.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
