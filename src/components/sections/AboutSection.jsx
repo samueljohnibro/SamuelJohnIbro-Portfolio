@@ -31,7 +31,7 @@ export function AboutSection({
     organizationName && {
       label: 'COMPANY',
       value: organizationName,
-      detail: 'Product & digital engineering',
+      detail: 'Software & digital products',
     },
     degreeCred && {
       label: degreeCred.label || 'EDUCATION',

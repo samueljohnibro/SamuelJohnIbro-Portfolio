@@ -52,10 +52,10 @@ export function ExperienceSection({
       ) : !hasAny ? (
         <div className="experience-empty-card" data-reveal="up">
           <span className="experience-empty-kicker">EXPERIENCE TIMELINE</span>
-          <h3>Chronological record ready</h3>
+          <h3>Experience timeline</h3>
           <p>
-            Verified professional roles, freelance work, technical training, and
-            upcoming milestones published from Portfolio Studio appear here.
+            Software engineering roles, client projects, cloud training, and
+            upcoming milestones appear here.
           </p>
         </div>
       ) : (

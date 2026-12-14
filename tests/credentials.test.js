@@ -1,6 +1,9 @@
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import worker, { applyDf1PortfolioRefreshIfNeeded } from '../worker/index.js'
+import worker, {
+  applyConciseSeoCopyRefreshIfNeeded,
+  applyDf1PortfolioRefreshIfNeeded,
+} from '../worker/index.js'
 import { DEFAULT_PORTFOLIO } from '../src/data/defaultPortfolio.js'
 import {
   DEFAULT_GEMINI_MODEL,
@@ -528,6 +531,239 @@ describe('Certificates Archive Ingestion, Deduplication, AI Guardrails & Privacy
     expect(
       parsed.projects.find((p) => p.id === 'project-mwnmzy74-zrw3k')?.tagline
     ).toBe('Custom celebration cakes. Seamless from enquiry to delivery.')
+  })
+
+  it('upgrades verbose production D1 copy to concise SEO write-ups while preserving custom edits, attachments, and idempotency', async () => {
+    const { env } = createTestEnv()
+    const priorProductionState = {
+      ...DEFAULT_PORTFOLIO,
+      site: {
+        ...DEFAULT_PORTFOLIO.site,
+        seo: {
+          ...DEFAULT_PORTFOLIO.site.seo,
+          title:
+            'Samuel John-Ibro — Software Engineer, Cloud & AI Builder | Founder of chomkaTECH™',
+          description:
+            'Portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer & Founder of chomkaTECH™. Creator of DF1, Fondant Fusion, FixRoomAUN, and silachomka.',
+          keywords:
+            'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, DF1, Faithful Media Restoration, Software Engineer, Full-Stack Developer, QA Engineer, Quality Engineering, AWS Certified Cloud Practitioner, Cloudflare Workers, Cloudflare D1, TypeScript, React, Hono, AI Engineering, Edge Computing, Flutter, Python, Supabase, FixRoomAUN, silachomka',
+          googleSiteVerification: 'google-site-verification: google5b2c29c38d7a2fd8.html',
+        },
+      },
+      hero: {
+        ...DEFAULT_PORTFOLIO.hero,
+        eyebrow: 'SOFTWARE ENGINEER • FOUNDER • CLOUD & AI BUILDER • QA ENGINEER',
+        description:
+          "I'm Samuel John-Ibro (Samuel Silachomka John-Ibro), a Software Engineer and AWS-certified developer focused on full-stack web & mobile engineering, Cloudflare edge & AWS cloud architecture, practical AI systems—including **DF1**, my faithful media restoration platform—backend engineering, and quality assurance. I'm also the founder of **chomkaTECH™**, a software and technology company building dependable digital products designed for real users.",
+      },
+      about: {
+        ...DEFAULT_PORTFOLIO.about,
+        paragraphs: [
+          'I approach software engineering with a focus on practical problem solving, rigorous system design, and building products that respect user trust and deliver measurable real-world value.',
+          'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **Fondant Fusion** for custom bakery ordering and booking, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
+          'My work spans TypeScript, React, Hono, Cloudflare Workers & D1, AWS cloud architecture, Python backend services, Flutter cross-platform development, multimodal AI integration, and security-minded QA engineering—taking products from foundational vision and architecture decisions through automated testing and live edge deployment.',
+          'Through both my engineering engagements and the platforms I build, my goal is to craft software that is fast, accessible, transparent, and resilient enough to grow seamlessly from its core workflow into a complete ecosystem.',
+        ],
+      },
+      experienceSection: {
+        ...DEFAULT_PORTFOLIO.experienceSection,
+        intro:
+          'Verified software engineering, product founding at chomkaTECH™, cloud computing instruction, and collaborative builds—alongside upcoming milestones.',
+      },
+      servicesSection: {
+        ...DEFAULT_PORTFOLIO.servicesSection,
+        heading: 'Services & engagements.',
+        intro:
+          'End-to-end full-stack engineering, Cloudflare & AWS cloud architecture, AI integration, QA automation, and technical advisory—configure packages, request custom quotations, book consultations, or track active orders.',
+      },
+      projects: [
+        {
+          ...DEFAULT_PORTFOLIO.projects.find((p) => p.id === 'df1'),
+          description:
+            'A privacy-first, AI-assisted media restoration and utility platform for images, audio, and video—delivering faithful enhancement, interactive before/after comparison, and effortless format tools on the Cloudflare edge.',
+        },
+        {
+          id: 'project-mwnmzy74-zrw3k',
+          status: 'LIVE',
+          isLive: true,
+          date: '2026-11-19',
+          title: 'Fondant Fusion',
+          tagline: 'Custom celebration cakes. Seamless from enquiry to delivery.',
+          description:
+            'An online storefront and booking platform that makes it easy for customers to order custom celebration cakes and for the bakery to manage requests from first enquiry to final delivery.',
+          tags: ['JavaScript', 'React'],
+          liveUrl: 'https://fondant-fusion.sjip.workers.dev/',
+          visible: true,
+        },
+        {
+          id: 'custom-user-project',
+          status: 'LIVE',
+          isLive: true,
+          date: '2026-10-01',
+          title: 'Custom Project',
+          tagline: 'My custom tagline.',
+          description: 'My custom Admin Studio write-up must never be overwritten.',
+          tags: ['Custom'],
+          liveUrl: 'https://custom.example.com/',
+          visible: true,
+        },
+      ],
+      skillsSection: {
+        ...DEFAULT_PORTFOLIO.skillsSection,
+        heading: 'Technical toolkit.',
+      },
+      skills: DEFAULT_PORTFOLIO.skills.map((g) =>
+        g.id === 'skill-quality'
+          ? {
+              ...g,
+              title: 'AI, Media & Quality Engineering',
+              description:
+                'Multimodal AI workflows, DSP media processing, automated testing, and security QA.',
+            }
+          : g
+      ),
+      training: {
+        ...DEFAULT_PORTFOLIO.training,
+        description:
+          'AWS Cloud Computing Training delivered for the staff of Management Edge LTD, bringing practical cloud concepts and AWS-focused knowledge into a professional learning environment.',
+      },
+      credentialsSection: {
+        ...DEFAULT_PORTFOLIO.credentialsSection,
+        summary:
+          'Continuously expanding engineering depth across software architecture, cloud infrastructure, cybersecurity, and practical product delivery.',
+      },
+      credentials: DEFAULT_PORTFOLIO.credentials.map((c) =>
+        c.id === 'cred-aws'
+          ? {
+              ...c,
+              description:
+                'Industry-recognized AWS certification validating core cloud architecture, serverless compute, IAM security, networking, and cost governance.',
+              attachment: {
+                src: '/media/aws-live-badge/aws.png',
+                type: 'image',
+                shape: 'auto',
+                label: 'View Certificate',
+              },
+            }
+          : c
+      ),
+      extrasSection: {
+        ...DEFAULT_PORTFOLIO.extrasSection,
+        intro:
+          'Outside of software engineering and cloud systems, I produce music, sound design, and audio-visual creative work as **silachomka**, exploring beats, Afro trap, and Afro highlife within chomkaMUSIC™ and Chomka Nation.',
+      },
+      reviewsSection: {
+        ...DEFAULT_PORTFOLIO.reviewsSection,
+        heading: 'Words from collaborators.',
+        intro:
+          'Ratings and reviews from clients, teammates, training participants, and product users—with tagged profile links so you can verify who wrote each review.',
+      },
+      contact: {
+        ...DEFAULT_PORTFOLIO.contact,
+        heading: "Let's build something meaningful.",
+        description:
+          "I'm open to software engineering, full-stack & edge systems, AI product engineering, cloud architecture, and QA roles or collaborations where I can ship reliable, high-impact software.",
+      },
+    }
+
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS portfolio_state (id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS internal_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ).run()
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS experiences (id TEXT PRIMARY KEY, short_description TEXT NOT NULL DEFAULT '', detailed_description TEXT NOT NULL DEFAULT '', responsibilities_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL DEFAULT '')"
+    ).run()
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS credentials (id TEXT PRIMARY KEY, short_description TEXT NOT NULL DEFAULT '', full_description TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')"
+    ).run()
+
+    await env.DB.prepare(
+      'INSERT INTO portfolio_state (id, data_json, updated_at) VALUES (1, ?, ?)'
+    )
+      .bind(JSON.stringify(priorProductionState), '2026-12-10T00:00:00.000Z')
+      .run()
+    await env.DB.prepare(
+      "INSERT INTO experiences (id, short_description, detailed_description, responsibilities_json, updated_at) VALUES ('exp-chomkatech-founder', ?, ?, ?, '2026-12-10T00:00:00.000Z')"
+    )
+      .bind(
+        'Founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.',
+        'Through **chomkaTECH™**, I architect and engineer digital products—including **DF1**, a privacy-first AI media restoration and utility platform—alongside web, cloud, and audio-creative tools designed for real users.',
+        JSON.stringify([
+          'Concept-to-production software design, development, testing, and iteration.',
+          'Architecting digital products within the chomkaTECH™ ecosystem.',
+        ])
+      )
+      .run()
+    await env.DB.prepare(
+      "INSERT INTO credentials (id, short_description, full_description, updated_at) VALUES ('cred-aws', ?, ?, '2026-12-10T00:00:00.000Z')"
+    )
+      .bind(
+        'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.',
+        'Foundational AWS certification covering cloud concepts, services, security, architecture, and pricing.'
+      )
+      .run()
+
+    const firstRan = await applyConciseSeoCopyRefreshIfNeeded(env.DB)
+    expect(firstRan).toBe(true)
+
+    const row = await env.DB.prepare(
+      'SELECT data_json FROM portfolio_state WHERE id = 1'
+    ).first()
+    const parsed = JSON.parse(row.data_json)
+
+    expect(parsed.hero.description).toBe(DEFAULT_PORTFOLIO.hero.description)
+    expect(parsed.hero.description.length).toBeLessThan(210)
+    expect(parsed.site.seo.description).toBe(DEFAULT_PORTFOLIO.site.seo.description)
+    expect(parsed.site.seo.description.length).toBeLessThanOrEqual(160)
+    expect(parsed.site.seo.googleSiteVerification).toBe(
+      'google-site-verification: google5b2c29c38d7a2fd8.html'
+    )
+    expect(parsed.about.paragraphs).toEqual(DEFAULT_PORTFOLIO.about.paragraphs)
+    expect(parsed.about.paragraphs).toHaveLength(3)
+    expect(parsed.servicesSection.heading).toBe(DEFAULT_PORTFOLIO.servicesSection.heading)
+    expect(parsed.skillsSection.heading).toBe(DEFAULT_PORTFOLIO.skillsSection.heading)
+    expect(parsed.skills.find((s) => s.id === 'skill-quality')?.title).toBe(
+      'AI, Media & QA Testing'
+    )
+    expect(parsed.reviewsSection.heading).toBe(DEFAULT_PORTFOLIO.reviewsSection.heading)
+    expect(parsed.contact.heading).toBe(DEFAULT_PORTFOLIO.contact.heading)
+
+    const fondant = parsed.projects.find((p) => p.id === 'project-mwnmzy74-zrw3k')
+    expect(fondant.tagline).toBe(
+      'Custom celebration cakes. Seamless from enquiry to delivery.'
+    )
+    expect(fondant.description).toContain('online cake store')
+
+    const customProj = parsed.projects.find((p) => p.id === 'custom-user-project')
+    expect(customProj.description).toBe(
+      'My custom Admin Studio write-up must never be overwritten.'
+    )
+
+    const awsCred = parsed.credentials.find((c) => c.id === 'cred-aws')
+    expect(awsCred.attachment?.src).toBe('/media/aws-live-badge/aws.png')
+    expect(awsCred.description).toBe(
+      DEFAULT_PORTFOLIO.credentials.find((c) => c.id === 'cred-aws').description
+    )
+
+    const expRow = await env.DB.prepare(
+      "SELECT short_description, detailed_description FROM experiences WHERE id = 'exp-chomkatech-founder'"
+    ).first()
+    expect(expRow.short_description).toContain('chomkaTECH™')
+    expect(expRow.short_description.length).toBeLessThan(100)
+    expect(expRow.detailed_description).toContain('DF1')
+
+    const credRow = await env.DB.prepare(
+      "SELECT short_description FROM credentials WHERE id = 'cred-aws'"
+    ).first()
+    expect(credRow.short_description).toBe(
+      DEFAULT_PORTFOLIO.credentials.find((c) => c.id === 'cred-aws').description
+    )
+
+    // Repeat run must be an idempotent no-op
+    const secondRan = await applyConciseSeoCopyRefreshIfNeeded(env.DB)
+    expect(secondRan).toBe(false)
   })
 
   it('auto-upgrades retired Gemini models, heals from deprecation errors via live discovery, and persists winning model', async () => {

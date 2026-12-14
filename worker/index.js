@@ -163,7 +163,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-14-hero-viewport-typewriter-v22'
+const PUBLIC_CACHE_VERSION = '2026-12-14-concise-seo-copy-v23'
 const MEDIA_EDGE_CACHE_VERSION = 'v1'
 const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
@@ -649,6 +649,7 @@ async function ensureDatabaseReady(db) {
     await seedVerifiedDraftExperiencesIfFresh(db)
     await applyDf1PortfolioRefreshIfNeeded(db)
     await syncProjectPreviewImagesIfNeeded(db)
+    await applyConciseSeoCopyRefreshIfNeeded(db)
 
     initializedDbs.add(db)
     schemaInitPromises.delete(db)
@@ -1791,7 +1792,7 @@ export async function applyDf1PortfolioRefreshIfNeeded(db) {
         'Through **chomkaTECH™**, I explore ideas, design and engineer digital products, and build software around real problems and real users across web, cloud, and audio-creative tools.'
       const nextDetail =
         String(chomkaExp.detailed_description || '').trim() === legacyDetail
-          ? 'Through **chomkaTECH™**, I architect and engineer digital products—including **DF1**, a privacy-first AI media restoration and utility platform—alongside web, cloud, and audio-creative tools designed for real users.'
+          ? 'At **chomkaTECH™**, I take products from idea to live launch—including **DF1** (AI media restoration), client web platforms, cloud backends, and creative software made for everyday users.'
           : chomkaExp.detailed_description
 
       await db
@@ -1903,6 +1904,567 @@ export async function syncProjectPreviewImagesIfNeeded(db) {
     .run()
 
   return updated
+}
+
+const PRIOR_VERBOSE_COPY_SNAPSHOT = {
+  seoTitles: new Set([
+    'Samuel John-Ibro — Software Engineer, Cloud & AI Builder | Founder of chomkaTECH™',
+    LEGACY_PORTFOLIO_SNAPSHOT.seoTitle,
+  ]),
+  seoDescriptions: new Set([
+    'Portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer & Founder of chomkaTECH™. Creator of DF1, Fondant Fusion, FixRoomAUN, and silachomka.',
+    ...LEGACY_PORTFOLIO_SNAPSHOT.seoDescriptions,
+  ]),
+  seoKeywords: new Set([
+    'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, DF1, Faithful Media Restoration, Software Engineer, Full-Stack Developer, QA Engineer, Quality Engineering, AWS Certified Cloud Practitioner, Cloudflare Workers, Cloudflare D1, TypeScript, React, Hono, AI Engineering, Edge Computing, Flutter, Python, Supabase, FixRoomAUN, silachomka',
+    LEGACY_PORTFOLIO_SNAPSHOT.seoKeywords,
+  ]),
+  heroEyebrows: new Set([
+    'SOFTWARE ENGINEER • FOUNDER • CLOUD & AI BUILDER • QA ENGINEER',
+    LEGACY_PORTFOLIO_SNAPSHOT.heroEyebrow,
+  ]),
+  heroDescriptions: new Set([
+    "I'm Samuel John-Ibro (Samuel Silachomka John-Ibro), a Software Engineer and AWS-certified developer focused on full-stack web & mobile engineering, Cloudflare edge & AWS cloud architecture, practical AI systems—including **DF1**, my faithful media restoration platform—backend engineering, and quality assurance. I'm also the founder of **chomkaTECH™**, a software and technology company building dependable digital products designed for real users.",
+    ...LEGACY_PORTFOLIO_SNAPSHOT.heroDescriptions,
+  ]),
+  aboutParagraphsVariants: [
+    [
+      'I approach software engineering with a focus on practical problem solving, rigorous system design, and building products that respect user trust and deliver measurable real-world value.',
+      'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **Fondant Fusion** for custom bakery ordering and booking, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
+      'My work spans TypeScript, React, Hono, Cloudflare Workers & D1, AWS cloud architecture, Python backend services, Flutter cross-platform development, multimodal AI integration, and security-minded QA engineering—taking products from foundational vision and architecture decisions through automated testing and live edge deployment.',
+      'Through both my engineering engagements and the platforms I build, my goal is to craft software that is fast, accessible, transparent, and resilient enough to grow seamlessly from its core workflow into a complete ecosystem.',
+    ],
+    ...LEGACY_PORTFOLIO_SNAPSHOT.aboutParagraphsVariants,
+  ],
+  experienceIntros: new Set([
+    'Verified software engineering, product founding at chomkaTECH™, cloud computing instruction, and collaborative builds—alongside upcoming milestones.',
+    LEGACY_PORTFOLIO_SNAPSHOT.experienceIntro,
+  ]),
+  servicesHeadings: new Set(['Services & engagements.']),
+  servicesIntros: new Set([
+    'End-to-end full-stack engineering, Cloudflare & AWS cloud architecture, AI integration, QA automation, and technical advisory—configure packages, request custom quotations, book consultations, or track active orders.',
+    LEGACY_PORTFOLIO_SNAPSHOT.servicesIntro,
+  ]),
+  skillsHeadings: new Set(['Technical toolkit.']),
+  skillDescriptions: {
+    'skill-development': new Set([
+      'Strongly typed application logic, scripting, mobile, and relational querying.',
+    ]),
+    'skill-frameworks': new Set([
+      'Modern reactive frontends, lightweight edge APIs, cross-platform apps, and databases.',
+    ]),
+    'skill-cloud': new Set([
+      'Global edge workers, serverless AWS infrastructure, CI/CD, and version control.',
+    ]),
+    'skill-quality': new Set([
+      'Multimodal AI workflows, DSP media processing, automated testing, and security QA.',
+    ]),
+  },
+  projectDescriptions: {
+    df1: new Set([
+      'A privacy-first, AI-assisted media restoration and utility platform for images, audio, and video—delivering faithful enhancement, interactive before/after comparison, and effortless format tools on the Cloudflare edge.',
+      LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.df1,
+    ]),
+    'project-mwnmzy74-zrw3k': new Set([
+      'An online storefront and booking platform that makes it easy for customers to order custom celebration cakes and for the bakery to manage requests from first enquiry to final delivery.',
+    ]),
+    silachomka: new Set([
+      'Official artist platform and creative web experience engineered for music releases, an interactive beat store & licensing catalog, visual archive, and sonic storytelling under chomkaMUSIC™.',
+      LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.silachomka,
+    ]),
+    fixroomaun: new Set([
+      'A smart campus maintenance and operations platform enabling students to report facility issues with structured context while empowering staff to triage, assign, track, and resolve requests with full status transparency.',
+      LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.fixroomaun,
+    ]),
+    studio: new Set([
+      'A cross-platform creative workspace in development by chomkaTECH™ for musicians, producers, and vocalists to capture ideas instantaneously, organize multi-track sessions, annotate lyrics, and manage releases across mobile and desktop.',
+      LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.studio,
+    ]),
+    orbit: new Set([
+      'A next-generation web software product in development within the chomkaTECH™ ecosystem, engineered for unified workspace orchestration, high-clarity workflows, and fast edge-backed collaboration.',
+      LEGACY_PORTFOLIO_SNAPSHOT.projectDescriptions.orbit,
+    ]),
+  },
+  projectTaglines: {
+    silachomka: new Set(['Music, beats, and visuals. Built into one sonic home.']),
+    fixroomaun: new Set(['Report issues faster. Resolve campus maintenance transparently.']),
+    orbit: new Set(['Bring work into focus. Move smoothly at edge speed.']),
+  },
+  fondantFusionNextDescription:
+    'An online cake store and booking app that makes it easy to order custom celebration cakes and helps the bakery track every request to delivery.',
+  trainingDescriptions: new Set([
+    'AWS Cloud Computing Training delivered for the staff of Management Edge LTD, bringing practical cloud concepts and AWS-focused knowledge into a professional learning environment.',
+  ]),
+  trainingDetailDescriptions: {
+    'training-detail-role': new Set([
+      'Delivered an AWS-focused cloud computing training session for Management Edge LTD staff, translating technical cloud concepts into practical learning material.',
+    ]),
+    'training-detail-focus': new Set([
+      'The training material covered cloud computing concepts and AWS technologies in a structured professional learning environment.',
+    ]),
+    'training-detail-exp': new Set([
+      'This experience reflects another part of my work as an engineer and builder: understanding technical subjects and communicating them clearly to other people.',
+    ]),
+  },
+  credentialsSummaries: new Set([
+    'Continuously expanding engineering depth across software architecture, cloud infrastructure, cybersecurity, and practical product delivery.',
+    LEGACY_PORTFOLIO_SNAPSHOT.credentialsSummary,
+  ]),
+  credentialDescriptions: {
+    'cred-degree': new Set([
+      "Bachelor's degree in Software Engineering covering software architecture, data structures, systems engineering, quality assurance, and applied product development.",
+      LEGACY_PORTFOLIO_SNAPSHOT.credentialDescriptions['cred-degree'],
+    ]),
+    'cred-aws': new Set([
+      'Industry-recognized AWS certification validating core cloud architecture, serverless compute, IAM security, networking, and cost governance.',
+      LEGACY_PORTFOLIO_SNAPSHOT.credentialDescriptions['cred-aws'],
+    ]),
+    'cred-isc2': new Set([
+      'Active cybersecurity pathway reinforcing secure software design, access control, threat modeling, and data protection practices.',
+      LEGACY_PORTFOLIO_SNAPSHOT.credentialDescriptions['cred-isc2'],
+    ]),
+  },
+  extrasIntros: new Set([
+    'Outside of software engineering and cloud systems, I produce music, sound design, and audio-visual creative work as **silachomka**, exploring beats, Afro trap, and Afro highlife within chomkaMUSIC™ and Chomka Nation.',
+  ]),
+  extraDescriptions: {
+    'silachomka-extra': new Set([
+      'My official artist website featuring music releases, beat store, production catalog, and creative projects across Afro trap, Afro highlife, and experimental sound.',
+    ]),
+  },
+  reviewsHeadings: new Set(['Words from collaborators.']),
+  reviewsIntros: new Set([
+    'Ratings and reviews from clients, teammates, training participants, and product users—with tagged profile links so you can verify who wrote each review.',
+    LEGACY_PORTFOLIO_SNAPSHOT.reviewsIntro,
+  ]),
+  contactHeadings: new Set(["Let's build something meaningful."]),
+  contactDescriptions: new Set([
+    "I'm open to software engineering, full-stack & edge systems, AI product engineering, cloud architecture, and QA roles or collaborations where I can ship reliable, high-impact software.",
+    LEGACY_PORTFOLIO_SNAPSHOT.contactDescription,
+  ]),
+}
+
+/**
+ * One-time idempotent D1 migration that upgrades verbose baseline portfolio copy
+ * to concise, direct, SEO-friendly write-ups while preserving all custom Admin Studio
+ * projects, uploads, attachments, verification codes, and custom text edits.
+ */
+export async function applyConciseSeoCopyRefreshIfNeeded(db) {
+  if (!db) return false
+  const flag = await db
+    .prepare('SELECT value FROM internal_config WHERE key = ?')
+    .bind('portfolio_concise_seo_copy_v1')
+    .first()
+    .catch(() => null)
+  if (flag?.value === '1') return false
+
+  const now = new Date().toISOString()
+  const row = await db
+    .prepare('SELECT data_json FROM portfolio_state WHERE id = 1')
+    .first()
+    .catch(() => null)
+
+  if (row?.data_json) {
+    try {
+      const current = normalizePortfolioData(JSON.parse(row.data_json))
+
+      const seo = { ...current.site.seo }
+      if (PRIOR_VERBOSE_COPY_SNAPSHOT.seoTitles.has(String(seo.title || '').trim())) {
+        seo.title = DEFAULT_PORTFOLIO.site.seo.title
+      }
+      if (PRIOR_VERBOSE_COPY_SNAPSHOT.seoDescriptions.has(String(seo.description || '').trim())) {
+        seo.description = DEFAULT_PORTFOLIO.site.seo.description
+      }
+      if (PRIOR_VERBOSE_COPY_SNAPSHOT.seoKeywords.has(String(seo.keywords || '').trim())) {
+        seo.keywords = DEFAULT_PORTFOLIO.site.seo.keywords
+      }
+
+      const hero = { ...current.hero }
+      if (PRIOR_VERBOSE_COPY_SNAPSHOT.heroEyebrows.has(String(hero.eyebrow || '').trim())) {
+        hero.eyebrow = DEFAULT_PORTFOLIO.hero.eyebrow
+      }
+      if (PRIOR_VERBOSE_COPY_SNAPSHOT.heroDescriptions.has(String(hero.description || '').trim())) {
+        hero.description = DEFAULT_PORTFOLIO.hero.description
+      }
+
+      const about = { ...current.about }
+      const currentAboutJson = JSON.stringify(about.paragraphs || [])
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.aboutParagraphsVariants.some(
+          (variant) => JSON.stringify(variant) === currentAboutJson
+        )
+      ) {
+        about.paragraphs = [...DEFAULT_PORTFOLIO.about.paragraphs]
+      }
+
+      const experienceSection = { ...current.experienceSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.experienceIntros.has(
+          String(experienceSection.intro || '').trim()
+        )
+      ) {
+        experienceSection.intro = DEFAULT_PORTFOLIO.experienceSection.intro
+      }
+
+      const servicesSection = { ...current.servicesSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.servicesHeadings.has(
+          String(servicesSection.heading || '').trim()
+        )
+      ) {
+        servicesSection.heading = DEFAULT_PORTFOLIO.servicesSection.heading
+      }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.servicesIntros.has(
+          String(servicesSection.intro || '').trim()
+        )
+      ) {
+        servicesSection.intro = DEFAULT_PORTFOLIO.servicesSection.intro
+      }
+
+      const defaultProjectMap = new Map(
+        DEFAULT_PORTFOLIO.projects.map((p) => [p.id, p])
+      )
+      const nextProjects = (current.projects || []).map((proj) => {
+        const defMatch = defaultProjectMap.get(proj.id)
+        const priorDescs = PRIOR_VERBOSE_COPY_SNAPSHOT.projectDescriptions[proj.id]
+        const priorTaglines = PRIOR_VERBOSE_COPY_SNAPSHOT.projectTaglines[proj.id]
+        let nextDescription = proj.description
+        let nextTagline = proj.tagline
+
+        if (
+          proj.id === 'project-mwnmzy74-zrw3k' &&
+          priorDescs?.has(String(proj.description || '').trim())
+        ) {
+          nextDescription = PRIOR_VERBOSE_COPY_SNAPSHOT.fondantFusionNextDescription
+        } else if (defMatch && priorDescs?.has(String(proj.description || '').trim())) {
+          nextDescription = defMatch.description
+        }
+
+        if (defMatch && priorTaglines?.has(String(proj.tagline || '').trim())) {
+          nextTagline = defMatch.tagline
+        }
+
+        return {
+          ...proj,
+          tagline: nextTagline,
+          description: nextDescription,
+        }
+      })
+
+      const skillsSection = { ...current.skillsSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.skillsHeadings.has(
+          String(skillsSection.heading || '').trim()
+        )
+      ) {
+        skillsSection.heading = DEFAULT_PORTFOLIO.skillsSection.heading
+      }
+
+      const defaultSkillsMap = new Map(
+        DEFAULT_PORTFOLIO.skills.map((g) => [g.id, g])
+      )
+      const nextSkills = (current.skills || []).map((group) => {
+        const defGroup = defaultSkillsMap.get(group.id)
+        if (!defGroup) return group
+        const priorDescs = PRIOR_VERBOSE_COPY_SNAPSHOT.skillDescriptions[group.id]
+        const nextTitle =
+          group.id === 'skill-quality' &&
+          String(group.title || '').trim() === 'AI, Media & Quality Engineering'
+            ? defGroup.title
+            : group.title
+        const nextDescription = priorDescs?.has(String(group.description || '').trim())
+          ? defGroup.description
+          : group.description
+        return {
+          ...group,
+          title: nextTitle,
+          description: nextDescription,
+        }
+      })
+
+      const training = { ...current.training }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.trainingDescriptions.has(
+          String(training.description || '').trim()
+        )
+      ) {
+        training.description = DEFAULT_PORTFOLIO.training.description
+      }
+      const defaultTrainingDetails = new Map(
+        DEFAULT_PORTFOLIO.training.details.map((d) => [d.id, d])
+      )
+      if (Array.isArray(training.details)) {
+        training.details = training.details.map((detail) => {
+          const defDetail = defaultTrainingDetails.get(detail.id)
+          const priorDescs =
+            PRIOR_VERBOSE_COPY_SNAPSHOT.trainingDetailDescriptions[detail.id]
+          if (defDetail && priorDescs?.has(String(detail.description || '').trim())) {
+            return { ...detail, description: defDetail.description }
+          }
+          return detail
+        })
+      }
+
+      const credentialsSection = { ...current.credentialsSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.credentialsSummaries.has(
+          String(credentialsSection.summary || '').trim()
+        )
+      ) {
+        credentialsSection.summary = DEFAULT_PORTFOLIO.credentialsSection.summary
+      }
+
+      const defaultCredMap = new Map(
+        DEFAULT_PORTFOLIO.credentials.map((c) => [c.id, c])
+      )
+      const nextCredentials = (current.credentials || []).map((cred) => {
+        const defCred = defaultCredMap.get(cred.id)
+        const priorDescs = PRIOR_VERBOSE_COPY_SNAPSHOT.credentialDescriptions[cred.id]
+        if (defCred && priorDescs?.has(String(cred.description || '').trim())) {
+          return { ...cred, description: defCred.description }
+        }
+        return cred
+      })
+
+      const extrasSection = { ...current.extrasSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.extrasIntros.has(
+          String(extrasSection.intro || '').trim()
+        )
+      ) {
+        extrasSection.intro = DEFAULT_PORTFOLIO.extrasSection.intro
+      }
+
+      const defaultExtraMap = new Map(
+        DEFAULT_PORTFOLIO.extras.map((e) => [e.id, e])
+      )
+      const nextExtras = (current.extras || []).map((extra) => {
+        const defExtra = defaultExtraMap.get(extra.id)
+        const priorDescs = PRIOR_VERBOSE_COPY_SNAPSHOT.extraDescriptions[extra.id]
+        if (defExtra && priorDescs?.has(String(extra.description || '').trim())) {
+          return { ...extra, description: defExtra.description }
+        }
+        return extra
+      })
+
+      const reviewsSection = { ...current.reviewsSection }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.reviewsHeadings.has(
+          String(reviewsSection.heading || '').trim()
+        )
+      ) {
+        reviewsSection.heading = DEFAULT_PORTFOLIO.reviewsSection.heading
+      }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.reviewsIntros.has(
+          String(reviewsSection.intro || '').trim()
+        )
+      ) {
+        reviewsSection.intro = DEFAULT_PORTFOLIO.reviewsSection.intro
+      }
+
+      const contact = { ...current.contact }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.contactHeadings.has(
+          String(contact.heading || '').trim()
+        )
+      ) {
+        contact.heading = DEFAULT_PORTFOLIO.contact.heading
+      }
+      if (
+        PRIOR_VERBOSE_COPY_SNAPSHOT.contactDescriptions.has(
+          String(contact.description || '').trim()
+        )
+      ) {
+        contact.description = DEFAULT_PORTFOLIO.contact.description
+      }
+
+      const upgraded = normalizePortfolioData({
+        ...current,
+        site: { ...current.site, seo },
+        hero,
+        about,
+        experienceSection,
+        servicesSection,
+        projects: nextProjects,
+        skillsSection,
+        skills: nextSkills,
+        training,
+        credentialsSection,
+        credentials: nextCredentials,
+        extrasSection,
+        extras: nextExtras,
+        reviewsSection,
+        contact,
+      })
+
+      await db
+        .prepare('UPDATE portfolio_state SET data_json = ?, updated_at = ? WHERE id = 1')
+        .bind(JSON.stringify(upgraded), now)
+        .run()
+    } catch {
+      // Non-fatal: retain existing JSON if malformed
+    }
+  }
+
+  // Upgrade unchanged baseline copy in relational experiences table
+  try {
+    const expCopyTargets = [
+      {
+        id: 'exp-chomkatech-founder',
+        priorShort: new Set([
+          'Founder of chomkaTECH™, a software and technology company focused on building practical digital products and solutions.',
+        ]),
+        nextShort:
+          'Building web apps, mobile apps, cloud platforms, and AI products at chomkaTECH™.',
+        priorDetailed: new Set([
+          'Through **chomkaTECH™**, I architect and engineer digital products—including **DF1**, a privacy-first AI media restoration and utility platform—alongside web, cloud, and audio-creative tools designed for real users.',
+          'Through **chomkaTECH™**, I explore ideas, design and engineer digital products, and build software around real problems and real users across web, cloud, and audio-creative tools.',
+        ]),
+        nextDetailed:
+          'At **chomkaTECH™**, I take products from idea to live launch—including **DF1** (AI media restoration), client web platforms, cloud backends, and creative software made for everyday users.',
+        priorResponsibilities: new Set([
+          JSON.stringify([
+            'Concept-to-production software design, development, testing, and iteration.',
+            'Architecting digital products within the chomkaTECH™ ecosystem.',
+          ]),
+          JSON.stringify([
+            'Concept-to-production software design, development, testing, and iteration.',
+            'Architecting digital products within the chomkaTECH™ ecosystem, including DF1.',
+          ]),
+        ]),
+        nextResponsibilities: [
+          'Design, build, test, and launch full-stack web, mobile, and AI apps.',
+          'Lead cloud architecture, QA software testing, and product updates across chomkaTECH™.',
+        ],
+      },
+      {
+        id: '45bf69bb1fc0490e88283a49bb1f697f',
+        priorShort: new Set([
+          'Designed and implemented independent cloud computing projects to develop practical experience with AWS infrastructure, serverless application development, cloud security, and machine learning services.',
+        ]),
+        nextShort:
+          'Built hands-on AWS cloud projects covering serverless apps, web security, and machine learning.',
+        priorDetailed: new Set([
+          'Developed an inventory tracking solution using AWS Lambda and DynamoDB, explored AWS WAF for application security, and experimented with Amazon SageMaker for predictive modelling.',
+        ]),
+        nextDetailed:
+          'Built a serverless inventory tracker with AWS Lambda and DynamoDB, tested AWS WAF for application security, and explored predictive modeling with Amazon SageMaker.',
+      },
+      {
+        id: 'exp-management-edge-trainer',
+        priorShort: new Set([
+          'AWS Cloud Computing Training delivered for the staff of Management Edge LTD, bringing practical cloud concepts and AWS-focused knowledge into a professional learning environment.',
+        ]),
+        nextShort:
+          'Taught hands-on AWS cloud computing to the team at Management Edge LTD.',
+        priorDetailed: new Set([
+          'Delivered an AWS-focused cloud computing training session for Management Edge LTD staff, translating technical cloud concepts and AWS services into structured, practical learning material.',
+        ]),
+        nextDetailed:
+          'Led practical AWS and cloud computing sessions for Management Edge LTD staff, breaking down core cloud services and architecture into clear, usable skills.',
+        priorResponsibilities: new Set([
+          JSON.stringify([
+            'Delivered AWS cloud computing concepts and practical training sessions for staff.',
+            'Translated cloud architecture and AWS fundamentals into clear learning material.',
+          ]),
+        ]),
+        nextResponsibilities: [
+          'Taught AWS services and cloud computing fundamentals to company staff.',
+          'Turned technical cloud topics into clear slides and real-world examples.',
+        ],
+      },
+    ]
+
+    for (const target of expCopyTargets) {
+      const expRow = await db
+        .prepare(
+          'SELECT id, short_description, detailed_description, responsibilities_json FROM experiences WHERE id = ?'
+        )
+        .bind(target.id)
+        .first()
+        .catch(() => null)
+      if (!expRow?.id) continue
+
+      const nextShort = target.priorShort.has(String(expRow.short_description || '').trim())
+        ? target.nextShort
+        : expRow.short_description
+      const nextDetailed = target.priorDetailed.has(
+        String(expRow.detailed_description || '').trim()
+      )
+        ? target.nextDetailed
+        : expRow.detailed_description
+      const nextRespJson =
+        target.priorResponsibilities &&
+        target.priorResponsibilities.has(String(expRow.responsibilities_json || '').trim())
+          ? JSON.stringify(target.nextResponsibilities)
+          : expRow.responsibilities_json
+
+      if (
+        nextShort !== expRow.short_description ||
+        nextDetailed !== expRow.detailed_description ||
+        nextRespJson !== expRow.responsibilities_json
+      ) {
+        await db
+          .prepare(
+            'UPDATE experiences SET short_description = ?, detailed_description = ?, responsibilities_json = ?, updated_at = ? WHERE id = ?'
+          )
+          .bind(nextShort, nextDetailed, nextRespJson, now, target.id)
+          .run()
+      }
+    }
+  } catch {
+    // Experiences table may not exist in isolated unit tests
+  }
+
+  // Upgrade unchanged baseline descriptions for the 3 flagship rows in relational credentials table
+  try {
+    for (const defCred of DEFAULT_PORTFOLIO.credentials) {
+      const priorDescs = PRIOR_VERBOSE_COPY_SNAPSHOT.credentialDescriptions[defCred.id]
+      if (!priorDescs) continue
+      const credRow = await db
+        .prepare(
+          'SELECT id, short_description, full_description FROM credentials WHERE id = ?'
+        )
+        .bind(defCred.id)
+        .first()
+        .catch(() => null)
+      if (!credRow?.id) continue
+
+      const nextShort = priorDescs.has(String(credRow.short_description || '').trim())
+        ? defCred.description
+        : credRow.short_description
+      const nextFull = priorDescs.has(String(credRow.full_description || '').trim())
+        ? defCred.description
+        : credRow.full_description
+
+      if (
+        nextShort !== credRow.short_description ||
+        nextFull !== credRow.full_description
+      ) {
+        await db
+          .prepare(
+            'UPDATE credentials SET short_description = ?, full_description = ?, updated_at = ? WHERE id = ?'
+          )
+          .bind(nextShort, nextFull, now, defCred.id)
+          .run()
+      }
+    }
+  } catch {
+    // Credentials table may not exist in isolated unit tests
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO internal_config (key, value, updated_at)
+       VALUES ('portfolio_concise_seo_copy_v1', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(now)
+    .run()
+
+  return true
 }
 
 async function readPortfolioFromDb(env) {

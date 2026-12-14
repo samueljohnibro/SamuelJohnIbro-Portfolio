@@ -116,11 +116,11 @@ export function ServicesSection({
     >
       <SectionHeader
         label={servicesSection?.label || 'SERVICES'}
-        heading={servicesSection?.heading || 'Services & engagements.'}
+        heading={servicesSection?.heading || 'Services & solutions.'}
         headingId="services-heading"
         intro={
           servicesSection?.intro ||
-          'Flexible engineering, cloud, QA, and advisory engagements—configure packages, request custom quotations, book consultations, or track active orders.'
+          'Need a web app, mobile app, cloud setup, AI feature, or QA testing? Pick a package, book a call, or ask for a custom quote.'
         }
         aside={
           services.length > 0 ? (
@@ -140,16 +140,16 @@ export function ServicesSection({
         </div>
       ) : displayed.length === 0 ? (
         <div className="experience-empty-card" data-reveal="up">
-          <span className="experience-empty-kicker">SERVICES CATALOGUE</span>
-          <h3>Engagements &amp; consultations ready</h3>
+          <span className="experience-empty-kicker">SERVICES</span>
+          <h3>Open for projects &amp; consulting</h3>
           <p>
-            Published engineering services, configurable packages, consultation
-            slots, and quotation workflows configured in Portfolio Studio appear
-            here. In the meantime, reach out via{' '}
+            Looking for a software engineer for your next web app, mobile app,
+            cloud setup, or QA review? Service packages are being updated—reach
+            out via{' '}
             <a href="#contact" style={{ color: 'var(--accent)' }}>
               Contact
-            </a>
-            .
+            </a>{' '}
+            and let&apos;s talk.
           </p>
         </div>
       ) : (

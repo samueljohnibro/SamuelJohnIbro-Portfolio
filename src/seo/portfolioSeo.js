@@ -898,7 +898,7 @@ export function buildJsonLdGraph(
     logo: `${origin}/favicon.png`,
     founder: { '@id': `${origin}/#person` },
     description:
-      'Software and technology company founded by Samuel John-Ibro focused on building practical digital products, cloud systems, AI solutions, and creative platforms.',
+      'Software and technology company founded by Samuel John-Ibro, building fast web apps, mobile apps, cloud platforms, and AI tools.',
     ...(reviewsSummary && reviewsSummary.totalCount > 0
       ? {
           aggregateRating: {
@@ -1516,7 +1516,7 @@ export function resolveRouteSeoMetadata(
       title: `Services — ${base.brandName}`,
       description:
         portfolio?.servicesSection?.intro ||
-        `Software engineering, cloud architecture, QA testing, and consulting services by ${base.brandName}.`,
+        `Web development, mobile apps, cloud setup, AI features, and QA testing by ${base.brandName}.`,
       canonicalUrl: `${origin}/services`,
       robots,
     }

@@ -140,6 +140,15 @@ export function ServiceDetailPage({
             </a>
           </div>
         </main>
+        <SiteFooter
+          footerLeftText={footerLeftText}
+          footerRightText={footerRightText}
+          brandName={brandName}
+          navLinks={[
+            { id: 'f-home', label: 'Portfolio', href: '/' },
+            { id: 'f-services', label: 'Services', href: '/services' },
+          ]}
+        />
       </div>
     )
   }

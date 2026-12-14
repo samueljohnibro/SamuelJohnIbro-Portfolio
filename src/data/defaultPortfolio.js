@@ -153,12 +153,12 @@ export const DEFAULT_PORTFOLIO = {
     footerLeft: '© {year} Samuel Silachomka John-Ibro',
     footerRight: 'Built by chomkaTECH™',
     seo: {
-      title: 'Samuel John-Ibro — Software Engineer, Cloud & AI Builder | Founder of chomkaTECH™',
+      title: 'Samuel John-Ibro — Software Engineer, Cloud & AI | chomkaTECH™',
       description:
-        'Portfolio of Samuel John-Ibro (Samuel Silachomka John-Ibro) — Software Engineer, AWS-certified builder, QA engineer & Founder of chomkaTECH™. Creator of DF1, Fondant Fusion, FixRoomAUN, and silachomka.',
+        'Samuel John-Ibro — Full-Stack Software Engineer, AWS-certified cloud & AI developer, QA engineer, and Founder of chomkaTECH™. Creator of DF1 and live web apps.',
       canonicalUrl: '',
       keywords:
-        'Samuel John-Ibro, Samuel Silachomka John-Ibro, chomkaTECH, DF1, Faithful Media Restoration, Software Engineer, Full-Stack Developer, QA Engineer, Quality Engineering, AWS Certified Cloud Practitioner, Cloudflare Workers, Cloudflare D1, TypeScript, React, Hono, AI Engineering, Edge Computing, Flutter, Python, Supabase, FixRoomAUN, silachomka',
+        'Samuel John-Ibro, Samuel Silachomka John-Ibro, Software Engineer, Full-Stack Developer, Web Developer, Mobile App Developer, Cloud Engineer, AI Developer, QA Engineer, Software Testing, AWS Certified Cloud Practitioner, chomkaTECH, DF1, AI Media Restoration, React, TypeScript, JavaScript, Python, Flutter, Cloudflare Workers, Cloudflare D1, AWS, Supabase, Fondant Fusion, FixRoomAUN, silachomka',
       aliases: [
         'Samuel Silachomka John-Ibro',
         'Samuel S. John-Ibro',
@@ -175,11 +175,11 @@ export const DEFAULT_PORTFOLIO = {
     },
   },
   hero: {
-    eyebrow: 'SOFTWARE ENGINEER • FOUNDER • CLOUD & AI BUILDER • QA ENGINEER',
+    eyebrow: 'SOFTWARE ENGINEER • FULL-STACK, CLOUD & AI • FOUNDER',
     headline: 'I build software that solves real problems.',
     accentPhrase: 'solves real problems.',
     description:
-      "I'm Samuel John-Ibro (Samuel Silachomka John-Ibro), a Software Engineer and AWS-certified developer focused on full-stack web & mobile engineering, Cloudflare edge & AWS cloud architecture, practical AI systems—including **DF1**, my faithful media restoration platform—backend engineering, and quality assurance. I'm also the founder of **chomkaTECH™**, a software and technology company building dependable digital products designed for real users.",
+      "I'm **Samuel John-Ibro**, a Software Engineer and founder of **chomkaTECH™**. I build fast web & mobile apps, cloud systems, and practical AI tools—like **DF1**—made for everyday users.",
     primaryCta: {
       label: 'View my work',
       href: '#projects',
@@ -196,10 +196,9 @@ export const DEFAULT_PORTFOLIO = {
     label: '01 — ABOUT',
     heading: 'Building with purpose.',
     paragraphs: [
-      'I approach software engineering with a focus on practical problem solving, rigorous system design, and building products that respect user trust and deliver measurable real-world value.',
-      'I am the founder of **chomkaTECH™**, a software and technology company through which I architect and ship digital products—including **DF1**, a privacy-first AI media restoration and utility platform, **Fondant Fusion** for custom bakery ordering and booking, **FixRoomAUN** for smart campus maintenance operations, **silachomka** for music and interactive commerce, and upcoming creative workspaces like **Studio** and **Orbit**.',
-      'My work spans TypeScript, React, Hono, Cloudflare Workers & D1, AWS cloud architecture, Python backend services, Flutter cross-platform development, multimodal AI integration, and security-minded QA engineering—taking products from foundational vision and architecture decisions through automated testing and live edge deployment.',
-      'Through both my engineering engagements and the platforms I build, my goal is to craft software that is fast, accessible, transparent, and resilient enough to grow seamlessly from its core workflow into a complete ecosystem.',
+      "I'm Samuel Silachomka John-Ibro—a full-stack software engineer who loves turning real-world problems into fast, reliable products people enjoy using.",
+      'Through **chomkaTECH™**, I design and ship web apps, mobile apps, cloud platforms, and AI tools—including **DF1**, **Fondant Fusion**, **FixRoomAUN**, and **silachomka**, with more in the works.',
+      'I work with React, TypeScript, Python, Flutter, AWS, and Cloudflare, pairing hands-on development with cloud architecture and QA software testing so every release runs smoothly.',
     ],
     image: {
       src: '/assets/samuel-profile.png',
@@ -211,7 +210,7 @@ export const DEFAULT_PORTFOLIO = {
     label: '02 — EXPERIENCE',
     heading: 'Professional journey.',
     intro:
-      'Verified software engineering, product founding at chomkaTECH™, cloud computing instruction, and collaborative builds—alongside upcoming milestones.',
+      "Where I've built products, shipped software, and taught cloud engineering.",
     showPlanned: true,
     plannedHeading: 'Upcoming & Roadmap',
   },
@@ -223,9 +222,9 @@ export const DEFAULT_PORTFOLIO = {
   servicesSection: {
     visible: true,
     label: 'SERVICES',
-    heading: 'Services & engagements.',
+    heading: 'Services & solutions.',
     intro:
-      'End-to-end full-stack engineering, Cloudflare & AWS cloud architecture, AI integration, QA automation, and technical advisory—configure packages, request custom quotations, book consultations, or track active orders.',
+      'Need a web app, mobile app, cloud setup, AI feature, or QA testing? Pick a package, book a call, or ask for a custom quote.',
   },
   projects: [
     {
@@ -241,7 +240,7 @@ export const DEFAULT_PORTFOLIO = {
       tagline: 'Improve the quality. Preserve the original.',
       title: 'DF1',
       description:
-        'A privacy-first, AI-assisted media restoration and utility platform for images, audio, and video—delivering faithful enhancement, interactive before/after comparison, and effortless format tools on the Cloudflare edge.',
+        'A privacy-first AI media restoration app for photos, audio, and video—enhance quality faithfully, compare before & after, and convert formats in seconds.',
       tags: [
         'TypeScript',
         'React',
@@ -270,10 +269,10 @@ export const DEFAULT_PORTFOLIO = {
         alt: 'silachomka logo',
       },
       previewImage: '/assets/silachomka-preview.jpg',
-      tagline: 'Music, beats, and visuals. Built into one sonic home.',
+      tagline: 'Music, beats, and visuals—all in one place.',
       title: 'silachomka',
       description:
-        'Official artist platform and creative web experience engineered for music releases, an interactive beat store & licensing catalog, visual archive, and sonic storytelling under chomkaMUSIC™.',
+        'My official music website and beat store under chomkaMUSIC™—built for new releases, beat licensing, and visual projects.',
       tags: ['JavaScript', 'React', 'Beat Store', 'Audio', 'Vercel'],
       liveUrl: 'https://silachomka.vercel.app',
       liveLabel: 'VIEW LIVE PROJECT',
@@ -292,10 +291,10 @@ export const DEFAULT_PORTFOLIO = {
         alt: 'FixRoomAUN logo',
       },
       previewImage: '/assets/fixroomaun-preview.jpg',
-      tagline: 'Report issues faster. Resolve campus maintenance transparently.',
+      tagline: 'Report campus issues fast. Track every fix live.',
       title: 'FixRoomAUN',
       description:
-        'A smart campus maintenance and operations platform enabling students to report facility issues with structured context while empowering staff to triage, assign, track, and resolve requests with full status transparency.',
+        'A campus maintenance web app where students report room and facility issues in seconds, and staff track every repair from start to finish.',
       tags: ['JavaScript', 'Supabase', 'PostgreSQL', 'Netlify'],
       liveUrl: 'https://fixroom-aun.netlify.app',
       liveLabel: 'VIEW LIVE PROJECT',
@@ -316,7 +315,7 @@ export const DEFAULT_PORTFOLIO = {
       tagline: 'Capture every spark. Organize your sound anywhere.',
       title: 'Studio',
       description:
-        'A cross-platform creative workspace in development by chomkaTECH™ for musicians, producers, and vocalists to capture ideas instantaneously, organize multi-track sessions, annotate lyrics, and manage releases across mobile and desktop.',
+        'A cross-platform music app by chomkaTECH™ for artists and producers to capture song ideas fast, write lyrics, and organize tracks on mobile and desktop.',
       tags: ['Flutter', 'Dart', 'Supabase', 'Audio', 'Cross-Platform'],
       liveUrl: '',
       liveLabel: 'VIEW LIVE PROJECT',
@@ -331,10 +330,10 @@ export const DEFAULT_PORTFOLIO = {
       isLive: false,
       date: '2026-08-01',
       logo: null,
-      tagline: 'Bring work into focus. Move smoothly at edge speed.',
+      tagline: 'Bring your work into focus. Move faster every day.',
       title: 'Orbit',
       description:
-        'A next-generation web software product in development within the chomkaTECH™ ecosystem, engineered for unified workspace orchestration, high-clarity workflows, and fast edge-backed collaboration.',
+        'An upcoming web workspace by chomkaTECH™ designed to keep tasks, projects, and team collaboration fast, simple, and clutter-free.',
       tags: ['TypeScript', 'React', 'Cloudflare Workers', 'Product Engineering'],
       liveUrl: '',
       liveLabel: 'VIEW LIVE PROJECT',
@@ -347,20 +346,20 @@ export const DEFAULT_PORTFOLIO = {
   skillsSection: {
     visible: true,
     label: '04 — SKILLS',
-    heading: 'Technical toolkit.',
+    heading: 'Skills & tech stack.',
   },
   skills: [
     {
       id: 'skill-development',
       title: 'Languages & Core',
-      description: 'Strongly typed application logic, scripting, mobile, and relational querying.',
+      description: 'Core programming languages I use for web, mobile, backend, and databases.',
       items: ['TypeScript', 'JavaScript', 'Python', 'Dart', 'Java', 'SQL', 'HTML', 'CSS'],
       visible: true,
     },
     {
       id: 'skill-frameworks',
       title: 'Frameworks, APIs & Data',
-      description: 'Modern reactive frontends, lightweight edge APIs, cross-platform apps, and databases.',
+      description: 'Modern frontend frameworks, cross-platform mobile apps, fast APIs, and databases.',
       items: [
         'React',
         'Hono',
@@ -378,7 +377,7 @@ export const DEFAULT_PORTFOLIO = {
     {
       id: 'skill-cloud',
       title: 'Cloud, Edge & DevOps',
-      description: 'Global edge workers, serverless AWS infrastructure, CI/CD, and version control.',
+      description: 'Cloud hosting, serverless backends, global edge apps, and deployment.',
       items: [
         'Cloudflare',
         'Cloudflare Workers',
@@ -395,8 +394,8 @@ export const DEFAULT_PORTFOLIO = {
     },
     {
       id: 'skill-quality',
-      title: 'AI, Media & Quality Engineering',
-      description: 'Multimodal AI workflows, DSP media processing, automated testing, and security QA.',
+      title: 'AI, Media & QA Testing',
+      description: 'Practical AI features, media processing, automated software testing, and security QA.',
       items: [
         'AI Integration',
         'AI Evaluation',
@@ -415,7 +414,7 @@ export const DEFAULT_PORTFOLIO = {
     label: '05 — TRAINING',
     heading: 'Sharing knowledge.',
     description:
-      'AWS Cloud Computing Training delivered for the staff of Management Edge LTD, bringing practical cloud concepts and AWS-focused knowledge into a professional learning environment.',
+      'I led hands-on AWS cloud computing training for the team at Management Edge LTD—making cloud tech clear, practical, and easy to apply.',
     metaLabel: 'PROFESSIONAL TRAINING',
     metaValue: 'Management Edge LTD',
     media: [
@@ -477,7 +476,7 @@ export const DEFAULT_PORTFOLIO = {
         label: 'ROLE',
         title: 'Cloud Computing Trainer',
         description:
-          'Delivered an AWS-focused cloud computing training session for Management Edge LTD staff, translating technical cloud concepts into practical learning material.',
+          'Trained staff on real-world AWS workflows using clear demos and step-by-step lessons.',
         visible: true,
       },
       {
@@ -485,7 +484,7 @@ export const DEFAULT_PORTFOLIO = {
         label: 'FOCUS',
         title: 'AWS & Cloud Computing',
         description:
-          'The training material covered cloud computing concepts and AWS technologies in a structured professional learning environment.',
+          'Covered core cloud concepts, key AWS services, architecture basics, and everyday business use cases.',
         visible: true,
       },
       {
@@ -493,7 +492,7 @@ export const DEFAULT_PORTFOLIO = {
         label: 'EXPERIENCE',
         title: 'Technical Communication',
         description:
-          'This experience reflects another part of my work as an engineer and builder: understanding technical subjects and communicating them clearly to other people.',
+          "I don't just write code—I break down complex tech so teams can understand and use it right away.",
         visible: true,
       },
     ],
@@ -503,7 +502,7 @@ export const DEFAULT_PORTFOLIO = {
     label: '06 — CREDENTIALS',
     heading: 'Education & credentials.',
     summary:
-      'Continuously expanding engineering depth across software architecture, cloud infrastructure, cybersecurity, and practical product delivery.',
+      'Backed by a Software Engineering degree, AWS cloud certification, and ongoing training in cybersecurity and modern tech.',
   },
   credentials: [
       {
@@ -512,7 +511,7 @@ export const DEFAULT_PORTFOLIO = {
         title: 'B.Sc. Software Engineering',
         institution: 'American University of Nigeria',
         description:
-          "Bachelor's degree in Software Engineering covering software architecture, data structures, systems engineering, quality assurance, and applied product development.",
+          "Bachelor's degree in Software Engineering focused on software design, systems, testing, and building real applications.",
         attachment: null,
         visible: true,
       },
@@ -522,7 +521,7 @@ export const DEFAULT_PORTFOLIO = {
         title: 'AWS Certified Cloud Practitioner',
         institution: 'Amazon Web Services',
         description:
-          'Industry-recognized AWS certification validating core cloud architecture, serverless compute, IAM security, networking, and cost governance.',
+          'Official AWS certification validating cloud fundamentals, core services, security, and cloud architecture.',
         attachment: null,
         visible: true,
       },
@@ -532,7 +531,7 @@ export const DEFAULT_PORTFOLIO = {
         title: 'ISC2 Candidate',
         institution: 'ISC2',
         description:
-          'Active cybersecurity pathway reinforcing secure software design, access control, threat modeling, and data protection practices.',
+          'Active cybersecurity track focused on secure coding, access control, and protecting user data.',
         attachment: null,
         visible: true,
       },
@@ -542,7 +541,7 @@ export const DEFAULT_PORTFOLIO = {
     label: '07 — EXTRAS',
     heading: 'Beyond code.',
     intro:
-      'Outside of software engineering and cloud systems, I produce music, sound design, and audio-visual creative work as **silachomka**, exploring beats, Afro trap, and Afro highlife within chomkaMUSIC™ and Chomka Nation.',
+      "When I'm not coding, I produce music and beats as **silachomka**—blending Afro trap, Afro highlife, and original sound under **chomkaMUSIC™**.",
   },
   extras: [
     {
@@ -559,7 +558,7 @@ export const DEFAULT_PORTFOLIO = {
       liveUrl: 'https://silachomka.vercel.app',
       showPreview: true,
       description:
-        'My official artist website featuring music releases, beat store, production catalog, and creative projects across Afro trap, Afro highlife, and experimental sound.',
+        'Stream my music releases, explore the beat store, and hear my sound across Afro trap, Afro highlife, and original instrumentals.',
       tags: [
         'Music Production',
         'Beat Store',
@@ -576,17 +575,17 @@ export const DEFAULT_PORTFOLIO = {
   reviewsSection: {
     visible: true,
     label: '08 — REVIEWS',
-    heading: 'Words from collaborators.',
+    heading: 'What people say.',
     intro:
-      'Ratings and reviews from clients, teammates, training participants, and product users—with tagged profile links so you can verify who wrote each review.',
+      'Real feedback from clients, teammates, students, and users—each linked to their verified profile.',
     showProjectBadges: true,
   },
   contact: {
     visible: true,
     label: '09 — CONTACT',
-    heading: "Let's build something meaningful.",
+    heading: "Let's build something great.",
     description:
-      "I'm open to software engineering, full-stack & edge systems, AI product engineering, cloud architecture, and QA roles or collaborations where I can ship reliable, high-impact software.",
+      "Hiring a software engineer or building a web app, mobile app, cloud system, or AI product? Send a message—I'd love to hear what you're working on.",
     actions: [
       {
         id: 'contact-email',

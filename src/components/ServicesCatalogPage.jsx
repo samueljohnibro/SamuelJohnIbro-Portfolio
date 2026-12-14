@@ -55,13 +55,12 @@ export function ServicesCatalogPage({
         </nav>
 
         <header className="subpage-hero" data-reveal="up">
-          <p className="section-label">SERVICES CATALOGUE</p>
-          <h1>Engineering, Cloud &amp; QA Services</h1>
+          <p className="section-label">SERVICES</p>
+          <h1>Software, Cloud &amp; AI Services</h1>
           <p className="subpage-intro">
-            Evaluate software engineering, cloud, AI, and QA scopes offered by{' '}
-            {brandName}—compare transparent pricing models or custom quotations,
-            book a discovery consultation, or place a direct order with
-            guest-friendly tracking.
+            Explore web development, mobile apps, cloud architecture, AI
+            features, and QA testing by {brandName}. Compare packages, book a
+            call, or request a custom quote.
           </p>
         </header>
 
@@ -109,7 +108,7 @@ export function ServicesCatalogPage({
             </h3>
             <p>
               {services.length === 0
-                ? 'Published services from Portfolio Studio will appear here once configured and approved.'
+                ? 'New service packages are on the way. In the meantime, reach out directly to talk about your project.'
                 : 'Try clearing your search query or switching category filters.'}
             </p>
           </div>

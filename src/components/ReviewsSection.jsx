@@ -85,7 +85,7 @@ export function ReviewsSection({
         {sectionConfig?.label || '07 — REVIEWS'}
       </p>
       <h2 id="reviews-heading" data-reveal="up" data-reveal-order="2">
-        {sectionConfig?.heading || 'Words from collaborators.'}
+        {sectionConfig?.heading || 'What people say.'}
       </h2>
 
       {sectionConfig?.intro && (
@@ -165,8 +165,8 @@ export function ReviewsSection({
             <span>★ Write a Review</span>
           </button>
           <p className="reviews-cta-hint">
-            No login required. Attach a photo or tag your real profiles — hover
-            any reviewer&apos;s picture to view their tagged pages.
+            No sign-up needed. Leave a quick rating and tag your profile so
+            visitors can see who you are.
           </p>
         </div>
       </div>
@@ -290,7 +290,7 @@ export function ReviewsSection({
           </h3>
           <p>
             {totalCount === 0
-              ? 'Worked with Samuel, attended his AWS cloud training, or used one of his products? Leave a 5-star review and tag your real profile page so visitors can connect with who you are.'
+              ? 'Worked with me, attended my AWS cloud training, or tried one of my apps? Drop a quick review and tag your profile.'
               : 'Share your experience or clear the active filter to browse other reviews.'}
           </p>
           <div className="reviews-empty-actions">
