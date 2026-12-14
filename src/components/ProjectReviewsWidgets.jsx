@@ -370,13 +370,16 @@ export function ProjectShareModal({ project, onClose, onReviewProject }) {
           <div className="project-share-bottom-bar">
             <button
               type="button"
-              className="project-review-action is-subtle"
+              className="project-review-action project-write-review-cta"
               onClick={() => {
                 onClose()
                 onReviewProject?.(project.id)
               }}
             >
-              + Rate &amp; Review This Project Yourself
+              <span className="project-write-review-icon" aria-hidden="true">
+                ★
+              </span>
+              <span>Write Review Yourself</span>
             </button>
             <button
               type="button"
@@ -726,10 +729,14 @@ export function ProjectShowcaseReviewsSheet({
           )}
           <button
             type="button"
-            className="project-review-action"
+            className="project-review-action project-write-review-cta"
             onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+            aria-label={`Write a review for ${project.title}`}
           >
-            + Review
+            <span className="project-write-review-icon" aria-hidden="true">
+              ★
+            </span>
+            <span>Write Review</span>
           </button>
           <button
             type="button"
@@ -758,10 +765,14 @@ export function ProjectShowcaseReviewsSheet({
             </p>
             <button
               type="button"
-              className="project-review-action"
+              className="project-review-action project-write-review-cta"
               onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+              aria-label={`Write the first review for ${project.title}`}
             >
-              + Write First Review
+              <span className="project-write-review-icon" aria-hidden="true">
+                ★
+              </span>
+              <span>Write First Review</span>
             </button>
           </div>
         ) : (
@@ -886,48 +897,27 @@ export function ProjectReviewsIntegration({
         )}
 
         <div className="project-review-bar-actions">
-          {reviewCount > 0 ? (
-            <>
-              <button
-                type="button"
-                className="project-review-action"
-                onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
-              >
-                + Review
-              </button>
+          <button
+            type="button"
+            className="project-review-action project-write-review-cta"
+            onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+            aria-label={`Write a review for ${project.title}`}
+          >
+            <span className="project-write-review-icon" aria-hidden="true">
+              ★
+            </span>
+            <span>Write Review</span>
+          </button>
 
-              <button
-                type="button"
-                className="project-review-action project-review-share-action"
-                onClick={() => onShareProject?.(project)}
-                title={`Share review invitation for ${project.title}`}
-              >
-                <span aria-hidden="true">↗</span>
-                <span>Share</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="project-review-action is-subtle"
-                onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
-              >
-                <span aria-hidden="true">☆</span>
-                <span>Rate &amp; review</span>
-              </button>
-
-              <button
-                type="button"
-                className="project-review-action is-subtle project-review-share-action"
-                onClick={() => onShareProject?.(project)}
-                title={`Share review invitation for ${project.title}`}
-              >
-                <span aria-hidden="true">↗</span>
-                <span>Share</span>
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            className="project-review-action is-subtle project-review-share-action"
+            onClick={() => onShareProject?.(project)}
+            title={`Share review invitation for ${project.title}`}
+          >
+            <span aria-hidden="true">↗</span>
+            <span>Share</span>
+          </button>
         </div>
       </div>
 
@@ -1000,10 +990,14 @@ export function ProjectReviewsIntegration({
               </p>
               <button
                 type="button"
-                className="project-review-action"
+                className="project-review-action project-write-review-cta"
                 onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+                aria-label={`Write the first review for ${project.title}`}
               >
-                + Write First Review
+                <span className="project-write-review-icon" aria-hidden="true">
+                  ★
+                </span>
+                <span>Write First Review</span>
               </button>
             </div>
           ) : (

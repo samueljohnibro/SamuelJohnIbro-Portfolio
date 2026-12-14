@@ -846,10 +846,14 @@ export function ProjectPreviewModal({
                   {onReviewProject && (
                     <button
                       type="button"
-                      className="project-review-action"
+                      className="project-review-action project-write-review-cta"
                       onClick={(e) => onReviewProject(project.id, e.currentTarget)}
+                      aria-label={`Write a review for ${project.title}`}
                     >
-                      + Review
+                      <span className="project-write-review-icon" aria-hidden="true">
+                        ★
+                      </span>
+                      <span>Write Review</span>
                     </button>
                   )}
                   <button
@@ -873,12 +877,16 @@ export function ProjectPreviewModal({
                     {onReviewProject && (
                       <button
                         type="button"
-                        className="project-review-action"
+                        className="project-review-action project-write-review-cta"
                         onClick={(e) =>
                           onReviewProject(project.id, e.currentTarget)
                         }
+                        aria-label={`Write the first review for ${project.title}`}
                       >
-                        + Write First Review
+                        <span className="project-write-review-icon" aria-hidden="true">
+                          ★
+                        </span>
+                        <span>Write First Review</span>
                       </button>
                     )}
                   </div>

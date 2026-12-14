@@ -968,6 +968,11 @@
     white-space: nowrap;
   }
 
+  .project-deck-footer .project-review-action.project-write-review-cta {
+    padding: 6px 12px;
+    font-size: 0.68rem;
+  }
+
   /* Mobile Showcase Reviews Sheet inside .project-deck-main */
   .project-deck-reviews-head {
     padding: 9px 13px;
@@ -1166,7 +1171,7 @@
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 440px) {
   .project-deck-footer .project-review-bar {
     flex-wrap: wrap;
   }

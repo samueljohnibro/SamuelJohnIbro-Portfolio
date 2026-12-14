@@ -5319,6 +5319,121 @@ main {
   color: #ffffff;
 }
 
+@keyframes writeReviewGlowPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 14px rgba(242, 196, 84, 0.34),
+      0 0 0 1px rgba(255, 228, 148, 0.28),
+      0 4px 12px rgba(0, 0, 0, 0.38),
+      inset 0 1px 0 rgba(255, 248, 220, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 24px rgba(249, 220, 126, 0.62),
+      0 0 0 4px rgba(242, 196, 84, 0.16),
+      0 6px 16px rgba(0, 0, 0, 0.44),
+      inset 0 1px 0 rgba(255, 250, 232, 0.72);
+  }
+}
+
+@keyframes writeReviewShimmer {
+  0%,
+  58% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  66% {
+    opacity: 0.72;
+  }
+  84% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.project-review-action.project-write-review-cta {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 232, 158, 0.86);
+  background: linear-gradient(135deg, #f9dc7e 0%, #dfa738 52%, #bc821e 100%);
+  color: #0b0905;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  text-shadow: 0 1px 0 rgba(255, 245, 210, 0.38);
+  animation: writeReviewGlowPulse 3.2s ease-in-out infinite;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
+}
+
+.project-review-action.project-write-review-cta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.62) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: writeReviewShimmer 4.4s ease-in-out infinite;
+}
+
+.project-review-action.project-write-review-cta:hover,
+.project-review-action.project-write-review-cta:focus-visible {
+  transform: translateY(-2px) scale(1.03);
+  border-color: #fff2c2;
+  background: linear-gradient(135deg, #ffe598 0%, #ebb545 50%, #cb8f24 100%);
+  color: #070502;
+  box-shadow:
+    0 0 28px rgba(249, 220, 126, 0.72),
+    0 0 0 4px rgba(242, 196, 84, 0.22),
+    0 8px 20px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 252, 238, 0.78);
+}
+
+.project-review-action.project-write-review-cta:focus-visible {
+  outline: 2px solid #ffe598;
+  outline-offset: 2px;
+}
+
+.project-write-review-icon {
+  color: #2c1800;
+  font-size: 0.84rem;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-review-action.project-write-review-cta {
+    animation: none;
+    box-shadow:
+      0 0 18px rgba(242, 196, 84, 0.44),
+      0 0 0 1px rgba(255, 228, 148, 0.34),
+      0 4px 12px rgba(0, 0, 0, 0.38),
+      inset 0 1px 0 rgba(255, 248, 220, 0.55);
+  }
+
+  .project-review-action.project-write-review-cta::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .project-review-pill.is-expanded,
 .project-review-action.is-expanded {
   border-color: rgba(200, 155, 60, 0.65);

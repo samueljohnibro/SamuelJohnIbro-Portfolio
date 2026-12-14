@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   SHOWCASE_DESKTOP_STEP_SPAN,
@@ -119,5 +121,33 @@ describe('Projects Showcase Layout & Sticky Clearance', () => {
     expect(getShowcaseNavbarClearance({ viewportWidth: 390, navbarBottom: null })).toBe(74)
     expect(getShowcaseNavbarClearance({ viewportWidth: 1280, navbarBottom: 82 })).toBe(94)
     expect(getShowcaseNavbarClearance({ viewportWidth: 390, navbarBottom: 68 })).toBe(78)
+  })
+})
+
+describe('Projects section Write Review CTA prominence', () => {
+  it('replaces "+ Review" with a prominent "Write Review" CTA across project cards, showcase sheet, and preview modal', () => {
+    const widgetsSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ProjectReviewsWidgets.jsx'),
+      'utf8'
+    )
+    const previewSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ProjectPreview.jsx'),
+      'utf8'
+    )
+    const cssSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/App.css'),
+      'utf8'
+    )
+
+    expect(widgetsSource).not.toMatch(/\+\s*Review\b/)
+    expect(previewSource).not.toMatch(/\+\s*Review\b/)
+    expect(widgetsSource).toMatch(/project-write-review-cta/)
+    expect(widgetsSource).toMatch(/<span>Write Review<\/span>/)
+    expect(previewSource).toMatch(/project-write-review-cta/)
+    expect(previewSource).toMatch(/<span>Write Review<\/span>/)
+
+    expect(cssSource).toMatch(/\.project-review-action\.project-write-review-cta\s*\{/)
+    expect(cssSource).toMatch(/@keyframes\s+writeReviewGlowPulse/)
+    expect(cssSource).toMatch(/@keyframes\s+writeReviewShimmer/)
   })
 })
