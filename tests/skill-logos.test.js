@@ -190,11 +190,13 @@ describe('Bright high-contrast dark-background skill logos', () => {
       /\.hero-stack-logo-item\s+img\s*\{[\s\S]*?\}/
     )?.[0]
     expect(heroLogoBlock).toBeTruthy()
+    expect(heroLogoBlock).toMatch(/opacity:\s*0\.75\b/)
     expect(heroLogoBlock).not.toMatch(/grayscale\s*\(/i)
     expect(heroLogoBlock).not.toMatch(/brightness\s*\(\s*0?\.\d/i)
 
     const chipLogoBlock = cssSource.match(/\.skill-chip-logo\s*\{[\s\S]*?\}/)?.[0]
     expect(chipLogoBlock).toBeTruthy()
+    expect(chipLogoBlock).toMatch(/opacity:\s*0\.75\b/)
     expect(chipLogoBlock).not.toMatch(/grayscale\s*\(/i)
     expect(chipLogoBlock).not.toMatch(/brightness\s*\(\s*0?\.\d/i)
   })

@@ -1284,14 +1284,16 @@ main {
   width: 24px;
   height: 24px;
   object-fit: contain;
+  opacity: 0.75;
   /* Keep every logo vivid and clearly visible on the dark surface */
   filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.08));
-  transition: filter 0.25s ease, transform 0.2s ease;
+  transition: opacity 0.25s ease, filter 0.25s ease, transform 0.2s ease;
   pointer-events: none;
   user-select: none;
 }
 
 .hero-stack-logo-item:hover img {
+  opacity: 1;
   filter: brightness(1.16) saturate(1.12) drop-shadow(0 0 10px rgba(255, 255, 255, 0.24));
   transform: scale(1.22);
 }
@@ -3973,8 +3975,9 @@ main {
   height: 16px;
   object-fit: contain;
   flex-shrink: 0;
+  opacity: 0.75;
   filter: none;
-  transition: filter 0.2s ease, transform 0.2s ease;
+  transition: opacity 0.2s ease, filter 0.2s ease, transform 0.2s ease;
   pointer-events: none;
   user-select: none;
 }
@@ -3986,6 +3989,7 @@ main {
 }
 
 .skill-group-card:hover .skill-chip-logo {
+  opacity: 1;
   filter: brightness(1.12) saturate(1.08);
 }
 
@@ -6016,7 +6020,7 @@ main {
   background: rgba(16, 16, 16, 0.85);
   color: var(--text);
   font: inherit;
-  font-size: 0.76rem;
+  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -7153,7 +7157,7 @@ main {
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  font-size: 0.86rem;
+  font-size: 1rem;
   line-height: 1.55;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -7408,12 +7412,12 @@ main {
   border: 1px solid rgba(163, 163, 163, 0.22);
   background: rgba(18, 18, 18, 0.95);
   color: var(--text);
-  font-size: 0.76rem;
+  font-size: 1rem;
   font-family: inherit;
   font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
-  max-width: 145px;
+  max-width: 175px;
 }
 
 .review-profile-platform-select:focus {
