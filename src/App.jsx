@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
+import './styles/projects-showcase.css'
 import './styles/commerce.css'
 import { ConfirmDialogProvider } from './components/ConfirmDialogProvider.jsx'
 import { OrderTrackingPage } from './components/OrderTrackingPage.jsx'

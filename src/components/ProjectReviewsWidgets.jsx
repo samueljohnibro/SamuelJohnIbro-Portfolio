@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildProjectDirectUrl,
   buildProjectReviewUrl,
@@ -532,6 +532,200 @@ export function ProjectReviewList({
   )
 }
 
+function orderProjectReviews(projectReviews = []) {
+  if (!Array.isArray(projectReviews) || projectReviews.length <= 1) {
+    return projectReviews || []
+  }
+  const featured = projectReviews.filter((r) => r?.featured)
+  const regular = projectReviews.filter((r) => !r?.featured)
+  return [...featured, ...regular]
+}
+
+export function ProjectShowcaseReviewsSheet({
+  id,
+  project,
+  projectReviews = [],
+  reviewCount = 0,
+  averageRating = 0,
+  onClose,
+  onViewProjectReviews,
+  onReviewProject,
+  onEditReview,
+  onDeleteReview,
+  deletingReviewId = null,
+}) {
+  const sheetRef = useRef(null)
+  const scrollRef = useRef(null)
+  const [scrollHints, setScrollHints] = useState({
+    hasMoreAbove: false,
+    hasMoreBelow: false,
+  })
+
+  const orderedReviews = useMemo(
+    () => orderProjectReviews(projectReviews),
+    [projectReviews]
+  )
+  const manageableById = useManageableReviews(orderedReviews)
+
+  const updateScrollHints = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const hasMoreAbove = el.scrollTop > 8
+    const hasMoreBelow = el.scrollTop + el.clientHeight < el.scrollHeight - 8
+    setScrollHints((prev) =>
+      prev.hasMoreAbove === hasMoreAbove && prev.hasMoreBelow === hasMoreBelow
+        ? prev
+        : { hasMoreAbove, hasMoreBelow }
+    )
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof window === 'undefined') return undefined
+    const rafId = window.requestAnimationFrame(updateScrollHints)
+    let observer = null
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(updateScrollHints)
+      observer.observe(el)
+      if (el.firstElementChild) observer.observe(el.firstElementChild)
+    }
+    window.addEventListener('resize', updateScrollHints)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      window.removeEventListener('resize', updateScrollHints)
+    }
+  }, [orderedReviews.length, updateScrollHints])
+
+  useEffect(() => {
+    const sheet = sheetRef.current
+    const scroller = scrollRef.current
+    if (!sheet || !scroller) return undefined
+
+    const handleWheel = (event) => {
+      const canScroll = scroller.scrollHeight > scroller.clientHeight + 1
+      if (!canScroll) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+
+      if (!scroller.contains(event.target)) {
+        scroller.scrollTop += event.deltaY
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+
+      const atTop = scroller.scrollTop <= 0
+      const atBottom =
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) {
+        event.preventDefault()
+      }
+      event.stopPropagation()
+    }
+
+    sheet.addEventListener('wheel', handleWheel, { passive: false })
+    return () => {
+      sheet.removeEventListener('wheel', handleWheel)
+    }
+  }, [])
+
+  return (
+    <div
+      ref={sheetRef}
+      id={id}
+      className="project-deck-reviews-sheet"
+      role="region"
+      aria-label={`Reviews and comments for ${project.title}`}
+    >
+      <div className="project-deck-reviews-head">
+        <div className="project-deck-reviews-heading">
+          <div className="project-deck-reviews-title-row">
+            <span className="project-comments-title">
+              Project Reviews ({orderedReviews.length})
+            </span>
+            {reviewCount > 0 && (
+              <span className="project-deck-reviews-rating-chip">
+                ★ {averageRating.toFixed(1)}
+              </span>
+            )}
+          </div>
+          <span className="project-deck-reviews-sub">{project.title}</span>
+        </div>
+
+        <div className="project-deck-reviews-controls">
+          {orderedReviews.length > 0 && (
+            <button
+              type="button"
+              className="project-comments-jump"
+              onClick={() => onViewProjectReviews?.(project.id)}
+            >
+              All in Reviews ↓
+            </button>
+          )}
+          <button
+            type="button"
+            className="project-review-action"
+            onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+          >
+            + Review
+          </button>
+          <button
+            type="button"
+            className="project-deck-reviews-close"
+            onClick={onClose}
+            aria-label={`Hide reviews for ${project.title}`}
+          >
+            <span>Show project</span>
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className={`project-deck-reviews-scroll${scrollHints.hasMoreAbove ? ' has-more-above' : ''}${scrollHints.hasMoreBelow ? ' has-more-below' : ''}`}
+        onScroll={updateScrollHints}
+        tabIndex={0}
+        aria-label={`Scrollable list of ${orderedReviews.length} reviews for ${project.title}`}
+      >
+        {orderedReviews.length === 0 ? (
+          <div className="project-comments-empty is-showcase-empty">
+            <p>
+              No reviews for {project.title} yet. Be the first to share your
+              experience!
+            </p>
+            <button
+              type="button"
+              className="project-review-action"
+              onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+            >
+              + Write First Review
+            </button>
+          </div>
+        ) : (
+          <ProjectReviewList
+            projectReviews={orderedReviews}
+            manageableById={manageableById}
+            deletingReviewId={deletingReviewId}
+            onEditReview={onEditReview}
+            onDeleteReview={onDeleteReview}
+            listClassName={`project-comment-list is-showcase-sheet${orderedReviews.length > 1 ? ' is-two-col' : ''}`}
+          />
+        )}
+      </div>
+
+      {scrollHints.hasMoreBelow && (
+        <div className="project-deck-reviews-scroll-hint" aria-hidden="true">
+          <span>Scroll for more reviews ↓</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ProjectReviewsIntegration({
   project,
   projectReviews = [],
@@ -539,6 +733,7 @@ export function ProjectReviewsIntegration({
   averageRating = 0,
   isReviewsExpanded = false,
   layout = 'grid',
+  useShowcaseOverlay = false,
   drawerIdPrefix = 'project-comments',
   onToggleProjectReviews,
   onViewProjectReviews,
@@ -549,18 +744,16 @@ export function ProjectReviewsIntegration({
   deletingReviewId = null,
 }) {
   const commentsDrawerId = `${drawerIdPrefix}-${project.id}`
-  const orderedReviews = useMemo(() => {
-    if (!Array.isArray(projectReviews) || projectReviews.length <= 1) {
-      return projectReviews || []
-    }
-    const featured = projectReviews.filter((r) => r?.featured)
-    const regular = projectReviews.filter((r) => !r?.featured)
-    return [...featured, ...regular]
-  }, [projectReviews])
+  const orderedReviews = useMemo(
+    () => orderProjectReviews(projectReviews),
+    [projectReviews]
+  )
 
   const manageableById = useManageableReviews(orderedReviews)
 
-  const previewLimit = layout === 'showcase' ? 2 : 1
+  const isOverlayShowcase = layout === 'showcase' && useShowcaseOverlay
+  const featuredTeaser = orderedReviews[0] || null
+  const previewLimit = 1
   const previewReviews = orderedReviews.slice(0, previewLimit)
   const hasMoreOrLong =
     orderedReviews.length > previewLimit ||
@@ -570,9 +763,11 @@ export function ProjectReviewsIntegration({
 
   return (
     <>
-      <div className="project-review-bar">
-        {reviewCount > 0 ? (
-          <>
+      <div
+        className={`project-review-bar${layout === 'showcase' ? ' is-showcase' : ''}`}
+      >
+        <div className="project-review-bar-primary">
+          {reviewCount > 0 ? (
             <button
               type="button"
               className={`project-review-pill${isReviewsExpanded ? ' is-expanded' : ''}`}
@@ -592,27 +787,7 @@ export function ProjectReviewsIntegration({
                 {isReviewsExpanded ? '▴' : '▾'}
               </span>
             </button>
-
-            <button
-              type="button"
-              className="project-review-action"
-              onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
-            >
-              + Review
-            </button>
-
-            <button
-              type="button"
-              className="project-review-action project-review-share-action"
-              onClick={() => onShareProject?.(project)}
-              title={`Share review invitation for ${project.title}`}
-            >
-              <span aria-hidden="true">↗</span>
-              <span>Share</span>
-            </button>
-          </>
-        ) : (
-          <>
+          ) : (
             <button
               type="button"
               className={`project-review-action is-subtle${isReviewsExpanded ? ' is-expanded' : ''}`}
@@ -625,30 +800,79 @@ export function ProjectReviewsIntegration({
                 {isReviewsExpanded ? '▴' : '▾'}
               </span>
             </button>
+          )}
+        </div>
 
-            <button
-              type="button"
-              className="project-review-action is-subtle"
-              onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
-            >
-              <span aria-hidden="true">☆</span>
-              <span>Rate &amp; review</span>
-            </button>
-
-            <button
-              type="button"
-              className="project-review-action is-subtle project-review-share-action"
-              onClick={() => onShareProject?.(project)}
-              title={`Share review invitation for ${project.title}`}
-            >
-              <span aria-hidden="true">↗</span>
-              <span>Share</span>
-            </button>
-          </>
+        {isOverlayShowcase && !isReviewsExpanded && featuredTeaser && (
+          <button
+            type="button"
+            className="project-review-teaser"
+            onClick={() => onToggleProjectReviews?.(project.id)}
+            aria-expanded={false}
+            aria-controls={commentsDrawerId}
+            title={`Read ${orderedReviews.length === 1 ? 'review' : `all ${orderedReviews.length} reviews`} for ${project.title}`}
+          >
+            <span className="project-review-teaser-quote">
+              &ldquo;{featuredTeaser.comment}&rdquo;
+            </span>
+            <span className="project-review-teaser-author">
+              — {featuredTeaser.reviewerName}
+            </span>
+            <span className="project-review-teaser-cta">
+              {orderedReviews.length > 1
+                ? `View all ${orderedReviews.length} ▴`
+                : 'Read ▴'}
+            </span>
+          </button>
         )}
+
+        <div className="project-review-bar-actions">
+          {reviewCount > 0 ? (
+            <>
+              <button
+                type="button"
+                className="project-review-action"
+                onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+              >
+                + Review
+              </button>
+
+              <button
+                type="button"
+                className="project-review-action project-review-share-action"
+                onClick={() => onShareProject?.(project)}
+                title={`Share review invitation for ${project.title}`}
+              >
+                <span aria-hidden="true">↗</span>
+                <span>Share</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="project-review-action is-subtle"
+                onClick={(e) => onReviewProject?.(project.id, e.currentTarget)}
+              >
+                <span aria-hidden="true">☆</span>
+                <span>Rate &amp; review</span>
+              </button>
+
+              <button
+                type="button"
+                className="project-review-action is-subtle project-review-share-action"
+                onClick={() => onShareProject?.(project)}
+                title={`Share review invitation for ${project.title}`}
+              >
+                <span aria-hidden="true">↗</span>
+                <span>Share</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {orderedReviews.length > 0 && !isReviewsExpanded && (
+      {!isOverlayShowcase && orderedReviews.length > 0 && !isReviewsExpanded && (
         <div
           className={`project-inline-reviews${layout === 'showcase' ? ' is-showcase' : ''}`}
         >
@@ -659,7 +883,7 @@ export function ProjectReviewsIntegration({
             onEditReview={onEditReview}
             onDeleteReview={onDeleteReview}
             compact
-            listClassName={`project-inline-review-list${layout === 'showcase' && previewReviews.length > 1 ? ' is-two-col' : ''}`}
+            listClassName="project-inline-review-list"
           />
 
           {hasMoreOrLong && (
@@ -678,7 +902,7 @@ export function ProjectReviewsIntegration({
         </div>
       )}
 
-      {isReviewsExpanded && (
+      {!isOverlayShowcase && isReviewsExpanded && (
         <div
           id={commentsDrawerId}
           className="project-comments-drawer"

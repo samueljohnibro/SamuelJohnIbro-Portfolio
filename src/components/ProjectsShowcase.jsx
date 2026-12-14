@@ -1,29 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isProjectLive } from '../data/defaultPortfolio.js'
 import { getProjectReviewMeta } from '../data/reviewsMeta.js'
+import {
+  computeShowcaseRunwayMetrics,
+  computeShowcaseScrollIndex,
+  computeShowcaseTargetScrollY,
+} from '../utils/projectsShowcaseLayout.js'
 import { ProjectLogo } from './ProjectLogo.jsx'
 import { ProjectSitePreview } from './ProjectPreview.jsx'
 import {
   ProjectReviewsIntegration,
   ProjectShareModal,
+  ProjectShowcaseReviewsSheet,
 } from './ProjectReviewsWidgets.jsx'
 
-function getDeckStepSpan() {
-  if (typeof window === 'undefined') return 320
-  return window.innerWidth <= 768 ? 240 : 320
-}
-
-function getPreferredStickyTop() {
-  if (typeof window === 'undefined') return 94
-  const navHeight = window.innerWidth <= 768 ? 72 : 84
-  return navHeight + 14
+function readNavbarBottom() {
+  if (typeof document === 'undefined') return null
+  const nav = document.querySelector('.navbar')
+  if (!nav) return null
+  const rect = nav.getBoundingClientRect()
+  return rect.height > 0 ? rect.bottom : null
 }
 
 /**
  * Interactive stacked deck project showcase:
- * - Sticky scroll runway switches projects progressively as the user scrolls through the section
+ * - On desktop landscape viewports, a sticky scroll runway switches projects progressively as the user scrolls
+ * - On mobile / compact viewports, uses natural flow without sticky trapping so every card and review stays reachable
  * - Manual tabs, Prev/Next buttons, background deck clicks, keyboard arrows, and swipe stay synced
- * - 2-column front card (info/tags/CTAs + live browser preview or blueprint stage) + review controls
+ * - 2-column front card (info/tags/CTAs + live browser preview or blueprint stage) + review sheet & controls
  */
 export function ProjectsShowcase({
   projects = [],
@@ -50,18 +54,75 @@ export function ProjectsShowcase({
     return idx >= 0 ? idx : 0
   })
   const [shareModalProject, setShareModalProject] = useState(null)
-  const [runwayMetrics, setRunwayMetrics] = useState({
-    minHeight: null,
-    stickyTop: 94,
-  })
+  const [runwayMetrics, setRunwayMetrics] = useState(() =>
+    computeShowcaseRunwayMetrics({
+      viewportWidth:
+        typeof window !== 'undefined' ? window.innerWidth : 1280,
+      viewportHeight:
+        typeof window !== 'undefined' ? window.innerHeight : 800,
+      navbarBottom: null,
+      stickyHeight: 560,
+      total: projects.length,
+    })
+  )
 
   const runwayRef = useRef(null)
   const stickyRef = useRef(null)
+  const tabsRef = useRef(null)
   const swipeStartRef = useRef(null)
   const manualLockUntilRef = useRef(0)
+  const metricsRef = useRef(runwayMetrics)
+
+  useEffect(() => {
+    metricsRef.current = runwayMetrics
+  }, [runwayMetrics])
 
   const total = projects.length
   const safeIndex = total > 0 ? ((selectedIndex % total) + total) % total : 0
+  const activeProject = total > 0 ? projects[safeIndex] : null
+  const activeProjectId = activeProject?.id || null
+  const isActiveOverlayReviewsOpen = Boolean(
+    showReviewsIntegration &&
+      runwayMetrics.isSticky &&
+      activeProjectId &&
+      expandedReviewProjects?.[activeProjectId]
+  )
+
+  // Horizontally keep the active project tab in view inside the tab rail (without vertical page scroll)
+  useEffect(() => {
+    const tabsEl = tabsRef.current
+    if (!tabsEl) return
+    const activeTab = tabsEl.querySelector('.project-deck-tab.is-active')
+    if (!activeTab) return
+    const targetLeft =
+      activeTab.offsetLeft - (tabsEl.clientWidth - activeTab.offsetWidth) / 2
+    const maxScrollLeft = Math.max(0, tabsEl.scrollWidth - tabsEl.clientWidth)
+    const clampedLeft = Math.max(0, Math.min(maxScrollLeft, targetLeft))
+    if (Math.abs(tabsEl.scrollLeft - clampedLeft) > 6) {
+      tabsEl.scrollTo({ left: clampedLeft, behavior: 'smooth' })
+    }
+  }, [safeIndex, total])
+
+  // Close open desktop showcase reviews sheet on Escape
+  useEffect(() => {
+    if (!isActiveOverlayReviewsOpen || !activeProjectId || typeof window === 'undefined') {
+      return undefined
+    }
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      if (
+        document.querySelector('.review-modal-backdrop') ||
+        document.querySelector('.project-modal-backdrop') ||
+        document.querySelector('.site-dialog-backdrop')
+      ) {
+        return
+      }
+      event.preventDefault()
+      onToggleProjectReviews?.(activeProjectId)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeProjectId, isActiveOverlayReviewsOpen, onToggleProjectReviews])
 
   useEffect(() => {
     if (!focusedProjectId || total === 0) return undefined
@@ -71,16 +132,17 @@ export function ProjectsShowcase({
         manualLockUntilRef.current = performance.now() + 900
         setSelectedIndex(idx)
         const runway = runwayRef.current
-        if (total > 1 && runway) {
+        if (runway) {
           const rect = runway.getBoundingClientRect()
-          const targetScrollY = Math.max(
-            0,
-            window.scrollY +
-              rect.top -
-              getPreferredStickyTop() +
-              idx * getDeckStepSpan() +
-              8
-          )
+          const currentMetrics = metricsRef.current
+          const targetScrollY = computeShowcaseTargetScrollY({
+            scrollY: window.scrollY,
+            runwayTop: rect.top,
+            stickyTop: currentMetrics.stickyTop,
+            stepSpan: currentMetrics.stepSpan,
+            index: idx,
+            isSticky: currentMetrics.isSticky,
+          })
           window.scrollTo({ top: targetScrollY, behavior: 'smooth' })
         }
       }, 30)
@@ -89,7 +151,7 @@ export function ProjectsShowcase({
     return undefined
   }, [focusedProjectId, focusedProjectSignal, projects, total])
 
-  // Measure sticky deck height so scroll runway tracks exact height + (total - 1) step slices
+  // Measure sticky deck height & navbar clearance so showcase never overlaps navbar
   useEffect(() => {
     const stickyEl = stickyRef.current
     if (!stickyEl || typeof window === 'undefined') return undefined
@@ -100,31 +162,23 @@ export function ProjectsShowcase({
       const stickyHeight = stickyEl.getBoundingClientRect().height
       if (stickyHeight <= 0) return
 
-      const preferredTop = getPreferredStickyTop()
-      // If card exceeds remaining viewport height (e.g. mobile with open drawer), allow scrolling past cleanly
-      const fittedTop = Math.min(
-        preferredTop,
-        window.innerHeight - stickyHeight - 16
-      )
-      const stickyTop = Math.max(16, Math.round(fittedTop))
-
-      if (total <= 1) {
-        setRunwayMetrics((prev) =>
-          prev.minHeight === null && prev.stickyTop === stickyTop
-            ? prev
-            : { minHeight: null, stickyTop }
-        )
-        return
-      }
-
-      const stepSpan = getDeckStepSpan()
-      const endDwell = 160
-      const minHeight = Math.ceil(stickyHeight + (total - 1) * stepSpan + endDwell)
+      const nextMetrics = computeShowcaseRunwayMetrics({
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        navbarBottom: readNavbarBottom(),
+        stickyHeight,
+        total,
+      })
 
       setRunwayMetrics((prev) =>
-        prev.minHeight === minHeight && prev.stickyTop === stickyTop
+        prev.isSticky === nextMetrics.isSticky &&
+        prev.minHeight === nextMetrics.minHeight &&
+        prev.stickyTop === nextMetrics.stickyTop &&
+        prev.stepSpan === nextMetrics.stepSpan &&
+        prev.availableHeight === nextMetrics.availableHeight &&
+        prev.navbarClearance === nextMetrics.navbarClearance
           ? prev
-          : { minHeight, stickyTop }
+          : nextMetrics
       )
     }
 
@@ -139,6 +193,8 @@ export function ProjectsShowcase({
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver(scheduleMeasure)
       resizeObserver.observe(stickyEl)
+      const navEl = document.querySelector('.navbar')
+      if (navEl) resizeObserver.observe(navEl)
     }
     window.addEventListener('resize', scheduleMeasure)
 
@@ -149,9 +205,11 @@ export function ProjectsShowcase({
     }
   }, [total])
 
-  // Scroll listener: automatically advance/rewind cards as visitor scrolls through the showcase runway
+  // Scroll listener: automatically advance/rewind cards as visitor scrolls through the desktop sticky runway
   useEffect(() => {
-    if (total <= 1 || typeof window === 'undefined') return undefined
+    if (total <= 1 || !runwayMetrics.isSticky || typeof window === 'undefined') {
+      return undefined
+    }
 
     let rafId = null
     const syncIndexFromScroll = () => {
@@ -161,18 +219,16 @@ export function ProjectsShowcase({
       const runway = runwayRef.current
       if (!runway) return
 
+      const currentMetrics = metricsRef.current
+      if (!currentMetrics.isSticky) return
+
       const rect = runway.getBoundingClientRect()
-      const preferredTop = getPreferredStickyTop()
-      const scrolled = preferredTop - rect.top
-
-      if (scrolled <= 0) {
-        setSelectedIndex((prev) => (prev === 0 ? prev : 0))
-        return
-      }
-
-      const stepSpan = getDeckStepSpan()
-      const rawIdx = Math.floor((scrolled + stepSpan * 0.35) / stepSpan)
-      const nextIdx = Math.max(0, Math.min(total - 1, rawIdx))
+      const nextIdx = computeShowcaseScrollIndex({
+        runwayTop: rect.top,
+        stickyTop: currentMetrics.stickyTop,
+        stepSpan: currentMetrics.stepSpan,
+        total,
+      })
       setSelectedIndex((prev) => (prev === nextIdx ? prev : nextIdx))
     }
 
@@ -187,7 +243,7 @@ export function ProjectsShowcase({
       if (rafId !== null) window.cancelAnimationFrame(rafId)
       window.removeEventListener('scroll', onScroll)
     }
-  }, [total])
+  }, [runwayMetrics.isSticky, total])
 
   const selectCardWithScrollSync = useCallback(
     (nextIdx) => {
@@ -196,25 +252,78 @@ export function ProjectsShowcase({
       setSelectedIndex(clampedIdx)
 
       const runway = runwayRef.current
-      if (total <= 1 || !runway || typeof window === 'undefined') return
+      if (!runway || typeof window === 'undefined') return
 
+      const currentMetrics = metricsRef.current
       const rect = runway.getBoundingClientRect()
-      const preferredTop = getPreferredStickyTop()
-      const stepSpan = getDeckStepSpan()
-      // Only glide scroll if the runway is active on screen (so clicking never unexpectedly jumps far away)
-      const inRunwayZone =
-        rect.top <= window.innerHeight && rect.bottom >= 0
 
-      if (inRunwayZone) {
-        const targetScrollY = Math.max(
-          0,
-          window.scrollY + rect.top - preferredTop + clampedIdx * stepSpan + 8
-        )
-        manualLockUntilRef.current = performance.now() + 750
+      if (currentMetrics.isSticky && total > 1) {
+        // Only glide scroll if the runway is active on screen
+        const inRunwayZone =
+          rect.top <= window.innerHeight && rect.bottom >= 0
+
+        if (inRunwayZone) {
+          const targetScrollY = computeShowcaseTargetScrollY({
+            scrollY: window.scrollY,
+            runwayTop: rect.top,
+            stickyTop: currentMetrics.stickyTop,
+            stepSpan: currentMetrics.stepSpan,
+            index: clampedIdx,
+            isSticky: true,
+          })
+          manualLockUntilRef.current = performance.now() + 750
+          window.scrollTo({ top: targetScrollY, behavior: 'smooth' })
+        }
+      } else if (rect.top < currentMetrics.navbarClearance - 24) {
+        // On mobile flow mode, if the user scrolled deep inside a tall card,
+        // bring the newly selected project's top cleanly below the navbar.
+        const targetScrollY = computeShowcaseTargetScrollY({
+          scrollY: window.scrollY,
+          runwayTop: rect.top,
+          stickyTop: currentMetrics.navbarClearance,
+          stepSpan: 0,
+          index: clampedIdx,
+          isSticky: false,
+        })
         window.scrollTo({ top: targetScrollY, behavior: 'smooth' })
       }
     },
     [total]
+  )
+
+  const handleToggleShowcaseReviews = useCallback(
+    (projectId) => {
+      if (!projectId) return
+      const willExpand = !expandedReviewProjects?.[projectId]
+      onToggleProjectReviews?.(projectId)
+
+      // On desktop sticky mode, if the card is still partially below the fold when opening reviews,
+      // gently dock it cleanly at stickyTop so the entire reviews sheet is centered in view.
+      if (
+        willExpand &&
+        metricsRef.current.isSticky &&
+        stickyRef.current &&
+        runwayRef.current &&
+        typeof window !== 'undefined'
+      ) {
+        const stickyRect = stickyRef.current.getBoundingClientRect()
+        const desiredTop = metricsRef.current.stickyTop
+        if (stickyRect.top > desiredTop + 28 || stickyRect.bottom > window.innerHeight - 6) {
+          const runwayRect = runwayRef.current.getBoundingClientRect()
+          const targetScrollY = computeShowcaseTargetScrollY({
+            scrollY: window.scrollY,
+            runwayTop: runwayRect.top,
+            stickyTop: desiredTop,
+            stepSpan: metricsRef.current.stepSpan,
+            index: safeIndex,
+            isSticky: true,
+          })
+          manualLockUntilRef.current = performance.now() + 750
+          window.scrollTo({ top: targetScrollY, behavior: 'smooth' })
+        }
+      }
+    },
+    [expandedReviewProjects, onToggleProjectReviews, safeIndex]
   )
 
   const reviewsGroupedByProject = useMemo(() => {
@@ -251,6 +360,9 @@ export function ProjectsShowcase({
 
   const handlePointerDown = (event) => {
     if (event.pointerType !== 'touch') return
+    if (event.target?.closest?.('.project-deck-reviews-sheet, .project-comments-drawer')) {
+      return
+    }
     swipeStartRef.current = { x: event.clientX, y: event.clientY }
   }
 
@@ -270,17 +382,26 @@ export function ProjectsShowcase({
   return (
     <div
       ref={runwayRef}
-      className="project-deck-runway"
+      className={`project-deck-runway${runwayMetrics.isSticky ? ' is-sticky-mode' : ' is-flow-mode'}`}
       style={
-        runwayMetrics.minHeight
+        runwayMetrics.isSticky && runwayMetrics.minHeight
           ? { minHeight: `${runwayMetrics.minHeight}px` }
           : undefined
       }
     >
       <div
         ref={stickyRef}
-        className="project-deck-sticky"
-        style={{ top: `${runwayMetrics.stickyTop}px` }}
+        className={`project-deck-sticky${runwayMetrics.isSticky ? ' is-sticky-active' : ' is-flow-active'}`}
+        style={
+          runwayMetrics.isSticky
+            ? {
+                top: `${runwayMetrics.stickyTop}px`,
+                '--deck-sticky-top': `${runwayMetrics.stickyTop}px`,
+              }
+            : {
+                '--deck-sticky-top': `${runwayMetrics.navbarClearance}px`,
+              }
+        }
       >
         <div
           className="project-deck-shell"
@@ -290,6 +411,7 @@ export function ProjectsShowcase({
         >
           <div className="project-deck-toolbar" data-reveal="soft">
             <div
+              ref={tabsRef}
               className="project-deck-tabs"
               role="tablist"
               aria-label="Select project"
@@ -386,6 +508,12 @@ export function ProjectsShowcase({
                   reviewsByTarget
                 )
               const isReviewsExpanded = Boolean(expandedReviewProjects?.[project.id])
+              const isOverlayReviewsOpen = Boolean(
+                isFront &&
+                  showReviewsIntegration &&
+                  runwayMetrics.isSticky &&
+                  isReviewsExpanded
+              )
               const linkedExperiences = Array.isArray(
                 experiencesByProject?.[project.id]
               )
@@ -402,7 +530,7 @@ export function ProjectsShowcase({
                 <article
                   key={project.id}
                   id={isFront ? `project-${project.id}` : undefined}
-                  className={`project-deck-card ${layerClass}${isLive ? ' is-live-project' : ' is-dev-project'}`}
+                  className={`project-deck-card ${layerClass}${isLive ? ' is-live-project' : ' is-dev-project'}${isOverlayReviewsOpen ? ' has-reviews-sheet-open' : ''}`}
                   aria-hidden={!isFront}
                   onClick={!isFront ? () => selectCardWithScrollSync(idx) : undefined}
                   title={!isFront ? `Switch to ${project.title}` : undefined}
@@ -433,163 +561,187 @@ export function ProjectsShowcase({
 
                   {isFront && (
                     <>
-                      <div key={project.id} className="project-deck-body">
-                        <div className="project-deck-info">
-                          <div className="project-deck-brand-row">
-                            <ProjectLogo
-                              item={project}
-                              fallbackUrl={liveUrl || ''}
-                              className="project-logo project-deck-logo"
-                              size={44}
-                            />
-                            <div className="project-deck-heading-wrap">
-                              <span className="project-deck-kicker">
-                                {isLive
-                                  ? 'DEPLOYED WEB APPLICATION'
-                                  : 'ARCHITECTURE & PRODUCT BUILD'}
-                              </span>
-                              <h3>{project.title}</h3>
+                      <div
+                        className={`project-deck-main${isOverlayReviewsOpen ? ' has-reviews-open' : ''}`}
+                      >
+                        <div
+                          key={project.id}
+                          className={`project-deck-body${isOverlayReviewsOpen ? ' is-under-reviews' : ''}`}
+                          aria-hidden={isOverlayReviewsOpen || undefined}
+                        >
+                          <div className="project-deck-info">
+                            <div className="project-deck-brand-row">
+                              <ProjectLogo
+                                item={project}
+                                fallbackUrl={liveUrl || ''}
+                                className="project-logo project-deck-logo"
+                                size={44}
+                              />
+                              <div className="project-deck-heading-wrap">
+                                <span className="project-deck-kicker">
+                                  {isLive
+                                    ? 'DEPLOYED WEB APPLICATION'
+                                    : 'ARCHITECTURE & PRODUCT BUILD'}
+                                </span>
+                                <h3>{project.title}</h3>
+                              </div>
                             </div>
-                          </div>
 
-                          {project.tagline && (
-                            <p className="project-deck-tagline">
-                              {project.tagline}
+                            {project.tagline && (
+                              <p className="project-deck-tagline">
+                                {project.tagline}
+                              </p>
+                            )}
+
+                            <p className="project-deck-description">
+                              {project.description}
                             </p>
-                          )}
 
-                          <p className="project-deck-description">
-                            {project.description}
-                          </p>
-
-                          {Array.isArray(project.tags) && project.tags.length > 0 && (
-                            <div className="project-tags project-deck-tags">
-                              {project.tags.map((tag) => (
-                                <span key={tag}>{tag}</span>
-                              ))}
-                            </div>
-                          )}
-
-                          {linkedExperiences.length > 0 && (
-                            <div
-                              className="project-experience-links project-deck-exp-links"
-                              aria-label="Related professional experience"
-                            >
-                              <span className="project-experience-caption">
-                                Experience
-                              </span>
-                              <div className="project-experience-chips">
-                                {linkedExperiences.map((exp) => (
-                                  <button
-                                    key={exp.id}
-                                    type="button"
-                                    className="project-experience-chip"
-                                    onClick={() => onSelectExperience?.(exp.id)}
-                                    title={`Jump to ${exp.title}${exp.organization ? ` at ${exp.organization}` : ''}`}
-                                  >
-                                    <span>{exp.title}</span>
-                                    {exp.organization && (
-                                      <span className="project-experience-org">
-                                        · {exp.organization}
-                                      </span>
-                                    )}
-                                  </button>
+                            {Array.isArray(project.tags) && project.tags.length > 0 && (
+                              <div className="project-tags project-deck-tags">
+                                {project.tags.map((tag) => (
+                                  <span key={tag}>{tag}</span>
                                 ))}
                               </div>
-                            </div>
-                          )}
-
-                          <div className="project-deck-cta-row">
-                            {showPreview && (
-                              <button
-                                type="button"
-                                className="primary-button project-deck-preview-btn"
-                                onClick={(e) =>
-                                  onOpenPreview(
-                                    { ...project, liveUrl, isLive },
-                                    e.currentTarget
-                                  )
-                                }
-                              >
-                                <span>Interactive Preview</span>
-                                <span aria-hidden="true">⤢</span>
-                              </button>
                             )}
 
-                            {liveUrl ? (
-                              <a
-                                href={liveUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="fixroom-live-link project-deck-live-link"
-                                aria-label={
-                                  project.liveAriaLabel ||
-                                  `Open ${project.title} live project`
-                                }
+                            {linkedExperiences.length > 0 && (
+                              <div
+                                className="project-experience-links project-deck-exp-links"
+                                aria-label="Related professional experience"
                               >
-                                <span>
-                                  {project.liveLabel || 'VIEW LIVE PROJECT'}
+                                <span className="project-experience-caption">
+                                  Experience
                                 </span>
-                                <span
-                                  className="fixroom-live-arrow"
-                                  aria-hidden="true"
+                                <div className="project-experience-chips">
+                                  {linkedExperiences.map((exp) => (
+                                    <button
+                                      key={exp.id}
+                                      type="button"
+                                      className="project-experience-chip"
+                                      onClick={() => onSelectExperience?.(exp.id)}
+                                      title={`Jump to ${exp.title}${exp.organization ? ` at ${exp.organization}` : ''}`}
+                                    >
+                                      <span>{exp.title}</span>
+                                      {exp.organization && (
+                                        <span className="project-experience-org">
+                                          · {exp.organization}
+                                        </span>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="project-deck-cta-row">
+                              {showPreview && (
+                                <button
+                                  type="button"
+                                  className="primary-button project-deck-preview-btn"
+                                  onClick={(e) =>
+                                    onOpenPreview(
+                                      { ...project, liveUrl, isLive },
+                                      e.currentTarget
+                                    )
+                                  }
                                 >
-                                  ↗
-                                </span>
-                              </a>
+                                  <span>Interactive Preview</span>
+                                  <span aria-hidden="true">⤢</span>
+                                </button>
+                              )}
+
+                              {liveUrl ? (
+                                <a
+                                  href={liveUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="fixroom-live-link project-deck-live-link"
+                                  aria-label={
+                                    project.liveAriaLabel ||
+                                    `Open ${project.title} live project`
+                                  }
+                                >
+                                  <span>
+                                    {project.liveLabel || 'VIEW LIVE PROJECT'}
+                                  </span>
+                                  <span
+                                    className="fixroom-live-arrow"
+                                    aria-hidden="true"
+                                  >
+                                    ↗
+                                  </span>
+                                </a>
+                              ) : (
+                                project.developmentNote && (
+                                  <p className="project-development-note project-deck-dev-note">
+                                    {project.developmentNote}
+                                  </p>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="project-deck-visual">
+                            {showPreview ? (
+                              <ProjectSitePreview
+                                title={project.title}
+                                url={liveUrl}
+                                previewImage={previewImage}
+                                isPaused={isPreviewModalOpen}
+                                onExpand={(triggerEl) =>
+                                  onOpenPreview(
+                                    { ...project, liveUrl, isLive },
+                                    triggerEl
+                                  )
+                                }
+                              />
                             ) : (
-                              project.developmentNote && (
-                                <p className="project-development-note project-deck-dev-note">
-                                  {project.developmentNote}
-                                </p>
-                              )
+                              <div
+                                className="project-blueprint-stage is-showcase"
+                                aria-hidden="true"
+                              >
+                                <div className="project-blueprint-grid" />
+                                <div className="project-blueprint-center">
+                                  <ProjectLogo
+                                    item={project}
+                                    fallbackUrl=""
+                                    className="project-logo project-blueprint-logo"
+                                    size={56}
+                                  />
+                                  <div className="project-blueprint-meta">
+                                    <span className="project-blueprint-pill">
+                                      <span className="project-blueprint-dot" />
+                                      <span>
+                                        {project.status || 'IN DEVELOPMENT'}
+                                      </span>
+                                    </span>
+                                    <span className="project-blueprint-caption">
+                                      {project.developmentNote ||
+                                        'Architecture & engineering build'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
                             )}
                           </div>
                         </div>
 
-                        <div className="project-deck-visual">
-                          {showPreview ? (
-                            <ProjectSitePreview
-                              title={project.title}
-                              url={liveUrl}
-                              previewImage={previewImage}
-                              isPaused={isPreviewModalOpen}
-                              onExpand={(triggerEl) =>
-                                onOpenPreview(
-                                  { ...project, liveUrl, isLive },
-                                  triggerEl
-                                )
-                              }
-                            />
-                          ) : (
-                            <div
-                              className="project-blueprint-stage is-showcase"
-                              aria-hidden="true"
-                            >
-                              <div className="project-blueprint-grid" />
-                              <div className="project-blueprint-center">
-                                <ProjectLogo
-                                  item={project}
-                                  fallbackUrl=""
-                                  className="project-logo project-blueprint-logo"
-                                  size={56}
-                                />
-                                <div className="project-blueprint-meta">
-                                  <span className="project-blueprint-pill">
-                                    <span className="project-blueprint-dot" />
-                                    <span>
-                                      {project.status || 'IN DEVELOPMENT'}
-                                    </span>
-                                  </span>
-                                  <span className="project-blueprint-caption">
-                                    {project.developmentNote ||
-                                      'Architecture & engineering build'}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                        {isOverlayReviewsOpen && (
+                          <ProjectShowcaseReviewsSheet
+                            id={`project-deck-comments-${project.id}`}
+                            project={project}
+                            projectReviews={projectReviews}
+                            reviewCount={reviewCount}
+                            averageRating={averageRating}
+                            onClose={() => handleToggleShowcaseReviews(project.id)}
+                            onViewProjectReviews={onViewProjectReviews}
+                            onReviewProject={onReviewProject}
+                            onEditReview={onEditReview}
+                            onDeleteReview={onDeleteReview}
+                            deletingReviewId={deletingReviewId}
+                          />
+                        )}
                       </div>
 
                       {showReviewsIntegration && (
@@ -601,8 +753,9 @@ export function ProjectsShowcase({
                             averageRating={averageRating}
                             isReviewsExpanded={isReviewsExpanded}
                             layout="showcase"
+                            useShowcaseOverlay={runwayMetrics.isSticky}
                             drawerIdPrefix="project-deck-comments"
-                            onToggleProjectReviews={onToggleProjectReviews}
+                            onToggleProjectReviews={handleToggleShowcaseReviews}
                             onViewProjectReviews={onViewProjectReviews}
                             onReviewProject={onReviewProject}
                             onShareProject={setShareModalProject}
