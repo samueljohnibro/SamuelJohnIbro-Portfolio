@@ -9,6 +9,8 @@ import {
   repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
 import {
+  decodeEmbeddedProfileImageUrl,
+  extractInstagramEmbedImageCandidates,
   isLikelyGitHubIdenticonPng,
   resolveAvatarFromProfileUrl,
   resolveReviewerAvatar,
@@ -382,6 +384,133 @@ describe('Review Avatar Resolution & Placeholder Rejection', () => {
     )
     expect(result).toEqual({
       avatarUrl: 'https://pbs.twimg.com/profile_images/4242/nextuser_200x200.jpg',
+      avatarSource: 'profile',
+    })
+  })
+
+  it('extracts and inlines exact Instagram profile photo from double-escaped /embed/ HTML even when profile & web_profile_info return 429', async () => {
+    const realJpeg = buildJpegBytes(1800)
+    const expectedDecodedUrl =
+      'https://scontent.cdninstagram.com/v/t51.82787-19/772586212_18608472352057124_682614239787102590_n.jpg?stp=dst-jpg_s150x150_tt6&efg=eyJ0YWciOiJwcm9maWxlX3BpYyJ9%3D&oh=00_AQX&oe=6B25686D'
+    const doubleEscapedEmbedHtml =
+      '<!DOCTYPE html><html><body><script>__embed("{\\"context\\":{\\"profile_pic_url\\":\\"https:\\\\\\/\\\\\\/scontent.cdninstagram.com\\\\\\/v\\\\\\/t51.82787-19\\\\\\/772586212_18608472352057124_682614239787102590_n.jpg?stp=dst-jpg_s150x150_tt6&efg=eyJ0YWciOiJwcm9maWxlX3BpYyJ9\\\\u00253D&oh=00_AQX&oe=6B25686D\\",\\"owner_id\\":965049123}}")</script></body></html>'
+
+    expect(
+      decodeEmbeddedProfileImageUrl(
+        'https:\\\\/\\\\/scontent.cdninstagram.com\\\\/v\\\\/t51\\\\/pic.jpg?efg=abc\\\\u00253D\\u0026oh=1'
+      )
+    ).toBe('https://scontent.cdninstagram.com/v/t51/pic.jpg?efg=abc%3D&oh=1')
+
+    expect(extractInstagramEmbedImageCandidates(doubleEscapedEmbedHtml)).toEqual([
+      expectedDecodedUrl,
+    ])
+
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.startsWith('https://www.instagram.com/amy.ibro/embed/')) {
+        return new Response(doubleEscapedEmbedHtml, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      }
+      if (url === expectedDecodedUrl) {
+        return new Response(realJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        })
+      }
+      if (url.includes('instagram.com')) {
+        return new Response('', { status: 429 })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [{ platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/amy.ibro/' }],
+      { fetchImpl: mockFetch }
+    )
+
+    expect(result.avatarSource).toBe('profile')
+    expect(result.avatarUrl).toMatch(/^data:image\/jpeg;base64,/)
+  })
+
+  it('rejects Meta default silhouettes in Instagram /embed/ and selects the next attached profile with a real photo', async () => {
+    const realJpeg = buildJpegBytes(1700)
+    const silhouetteEmbedHtml =
+      '<html><body><script>{"profile_pic_url":"https:\\/\\/scontent.cdninstagram.com\\/v\\/t51\\/44884218_345707102882519_n.jpg"}</script></body></html>'
+    const realEmbedHtml =
+      '<html><body><script>{"profile_pic_url":"https:\\/\\/scontent.cdninstagram.com\\/v\\/t51\\/999888_real_photo_n.jpg"}</script></body></html>'
+
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.startsWith('https://www.instagram.com/blank.account/embed/')) {
+        return new Response(silhouetteEmbedHtml, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      }
+      if (url.startsWith('https://www.instagram.com/real.account/embed/')) {
+        return new Response(realEmbedHtml, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      }
+      if (url === 'https://scontent.cdninstagram.com/v/t51/999888_real_photo_n.jpg') {
+        return new Response(realJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [
+        { platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/blank.account/' },
+        { platform: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/real.account/' },
+      ],
+      { fetchImpl: mockFetch }
+    )
+
+    expect(result.avatarSource).toBe('profile')
+    expect(result.avatarUrl).toMatch(/^data:image\/jpeg;base64,/)
+  })
+
+  it('resolves a real GitHub profile photo after following the github.com/<user>.png redirect', async () => {
+    const realPhotoPng = buildPngBytes(460, 460, 4200)
+    const identiconPng = buildPngBytes(420, 420, 2100)
+
+    const mockFetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url === 'https://github.com/samueljohnibro.png') {
+        const res = new Response(realPhotoPng, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        })
+        Object.defineProperty(res, 'url', {
+          value: 'https://avatars.githubusercontent.com/u/65839742?v=4',
+        })
+        return res
+      }
+      if (url === 'https://github.com/identicons/samueljohnibro.png') {
+        return new Response(identiconPng, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        })
+      }
+      return new Response('', { status: 404 })
+    }
+
+    const result = await resolveReviewerAvatar(
+      '',
+      [{ platform: 'github', label: 'GitHub', url: 'https://github.com/samueljohnibro' }],
+      { fetchImpl: mockFetch }
+    )
+
+    expect(result).toEqual({
+      avatarUrl: 'https://avatars.githubusercontent.com/u/65839742?v=4&s=200',
       avatarSource: 'profile',
     })
   })

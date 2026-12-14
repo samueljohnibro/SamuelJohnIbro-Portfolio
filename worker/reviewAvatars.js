@@ -5,19 +5,21 @@ import {
 } from '../src/data/reviewsMeta.js'
 import { sha256BytesHex } from './shared.js'
 
-export const AVATAR_RESOLVER_VERSION = 'v5'
+export const AVATAR_RESOLVER_VERSION = 'v6'
 
 const AVATAR_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 const ALLOWED_AVATAR_MIME_RE = /^image\/(jpeg|jpg|png|webp|gif|avif)\b/i
 const UPLOADED_PHOTO_RE = /^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,/i
+const MAX_INLINE_AVATAR_BYTES = 360 * 1024
 
 const SOCIAL_PREVIEW_UAS = [
-  'Twitterbot/1.0',
   'WhatsApp/2.23.20.0',
   'TelegramBot (like TwitterBot)',
   'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
+  'LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)',
   'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+  'Twitterbot/1.0',
   AVATAR_USER_AGENT,
 ]
 
@@ -75,6 +77,30 @@ function bytesToBase64(bytes) {
   return btoa(binary)
 }
 
+/**
+ * Decode single- or double-escaped URLs embedded inside HTML attributes or
+ * JSON script payloads (e.g. Meta embed `https:\\/\\/scontent...\\u00253D...`).
+ */
+export function decodeEmbeddedProfileImageUrl(raw = '') {
+  let value = String(raw || '').trim()
+  if (!value) return ''
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = value
+      .replace(/\\\\/g, '\\')
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16))
+      )
+      .replace(/\\\//g, '/')
+      .replace(/&amp;/gi, '&')
+      .replace(/&#x2f;/gi, '/')
+      .replace(/&#x26;/gi, '&')
+      .replace(/&#38;/g, '&')
+    if (next === value) break
+    value = next
+  }
+  return value.replace(/\\+$/, '').trim()
+}
+
 function detectAvatarPlatformFromHost(cleanHost, explicitPlatform = '') {
   if (cleanHost === 'github.com' || cleanHost.endsWith('.github.com')) return 'github'
   if (cleanHost === 'linkedin.com' || cleanHost.endsWith('.linkedin.com')) return 'linkedin'
@@ -85,7 +111,9 @@ function detectAvatarPlatformFromHost(cleanHost, explicitPlatform = '') {
   ) {
     return 'x'
   }
-  if (cleanHost === 'instagram.com' || cleanHost.endsWith('.instagram.com')) return 'instagram'
+  if (cleanHost === 'instagram.com' || cleanHost.endsWith('.instagram.com') || cleanHost === 'instagr.am') {
+    return 'instagram'
+  }
   if (cleanHost === 'facebook.com' || cleanHost === 'm.facebook.com' || cleanHost === 'fb.com') {
     return 'facebook'
   }
@@ -96,6 +124,7 @@ function detectAvatarPlatformFromHost(cleanHost, explicitPlatform = '') {
   }
   if (cleanHost === 'bsky.app') return 'bluesky'
   if (cleanHost === 't.me' || cleanHost === 'telegram.me') return 'telegram'
+  if (cleanHost === 'snapchat.com' || cleanHost.endsWith('.snapchat.com')) return 'snapchat'
   if (cleanHost === 'medium.com' || cleanHost.endsWith('.medium.com')) return 'medium'
   if (cleanHost === 'twitch.tv' || cleanHost.endsWith('.twitch.tv')) return 'twitch'
   if (cleanHost === 'reddit.com' || cleanHost.endsWith('.reddit.com')) return 'reddit'
@@ -103,6 +132,7 @@ function detectAvatarPlatformFromHost(cleanHost, explicitPlatform = '') {
   if (cleanHost === 'dev.to') return 'devto'
   if (cleanHost === 'pinterest.com' || cleanHost.endsWith('.pinterest.com')) return 'pinterest'
   if (cleanHost === 'dribbble.com') return 'dribbble'
+  if (cleanHost === 'behance.net') return 'behance'
   if (cleanHost === 'substack.com' || cleanHost.endsWith('.substack.com')) return 'substack'
   if (cleanHost === 'soundcloud.com') return 'soundcloud'
   return explicitPlatform || 'website'
@@ -124,7 +154,11 @@ export function isLikelyGitHubIdenticonPng(bytes) {
   return width === 420 && height === 420 && bytes.byteLength < 15000
 }
 
-async function readHtmlHeadChunk(response, maxBytes = 384 * 1024) {
+async function readHtmlHeadChunk(
+  response,
+  maxBytes = 512 * 1024,
+  { stopAtHead = true, baseOrigin = '', platform = '' } = {}
+) {
   const reader = response.body?.getReader()
   if (!reader) {
     const full = await response.text()
@@ -133,6 +167,7 @@ async function readHtmlHeadChunk(response, maxBytes = 384 * 1024) {
   const decoder = new TextDecoder()
   let accumulated = ''
   let totalBytes = 0
+  let checkedHead = false
   try {
     while (totalBytes < maxBytes) {
       const { value, done } = await reader.read()
@@ -140,13 +175,28 @@ async function readHtmlHeadChunk(response, maxBytes = 384 * 1024) {
       if (value) {
         totalBytes += value.byteLength
         accumulated += decoder.decode(value, { stream: true })
-        const lower = accumulated.toLowerCase()
-        if (
-          /<meta\s+[^>]*(?:og:image|twitter:image)[^>]*>/i.test(accumulated) ||
-          (lower.includes('</head>') &&
-            (lower.includes('og:image') || lower.includes('twitter:image')))
-        ) {
-          break
+        if (stopAtHead && !checkedHead) {
+          const lower = accumulated.toLowerCase()
+          const headEndIdx = lower.indexOf('</head>')
+          if (headEndIdx !== -1) {
+            checkedHead = true
+            const headPart = accumulated.slice(0, headEndIdx + 7)
+            // Only stop early at </head> if it already contains a real,
+            // non-placeholder image candidate; otherwise keep streaming
+            // body <script> JSON payloads (Instagram/TikTok/YouTube/Threads).
+            const headCandidates = extractMetaImageCandidates(
+              headPart,
+              baseOrigin || 'https://example.com',
+              platform
+            )
+            if (
+              headCandidates.some(
+                (candidate) => !isPlaceholderOrMissingAvatar(candidate, platform)
+              )
+            ) {
+              break
+            }
+          }
         }
       }
     }
@@ -160,43 +210,76 @@ async function readHtmlHeadChunk(response, maxBytes = 384 * 1024) {
   return accumulated
 }
 
-function extractMetaImageCandidates(html, baseOrigin) {
+export function extractInstagramEmbedImageCandidates(html = '') {
+  if (!html || typeof html !== 'string') return []
+  const candidates = []
+  const seen = new Set()
+  const patterns = [
+    /\\?"profile_pic_url_hd\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /\\?"profile_pic_url\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /\\?"owner_profile_pic_url\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /<img\s+[^>]*class=["'][^"']*Avatar[^"']*["'][^>]*src=["']([^"']+)["']/gi,
+    /<img\s+[^>]*src=["']([^"']+)["'][^>]*class=["'][^"']*Avatar[^"']*["']/gi,
+  ]
+
+  for (const regex of patterns) {
+    for (const match of html.matchAll(regex)) {
+      if (!match?.[1]) continue
+      const decoded = decodeEmbeddedProfileImageUrl(match[1])
+      if (!decoded || !/^https?:\/\//i.test(decoded)) continue
+      if (seen.has(decoded)) continue
+      seen.add(decoded)
+      candidates.push(decoded)
+    }
+  }
+  return candidates
+}
+
+function extractMetaImageCandidates(html, baseOrigin, platform = '') {
   const candidates = []
   const patterns = [
-    /<meta\s+[^>]*property=["']og:image:secure_url["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image:secure_url["']/i,
-    /<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
-    /<meta\s+[^>]*name=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']twitter:image(?::src)?["']/i,
-    /<meta\s+[^>]*property=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/i,
-    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']twitter:image(?::src)?["']/i,
-    /"image"\s*:\s*\{[^}]*"contentUrl"\s*:\s*"([^"]+)"/i,
-    /"avatar(?:Larger|Medium)"\s*:\s*"([^"]+)"/i,
+    /<meta\s+[^>]*property=["']og:image:secure_url["'][^>]*content=["']([^"']+)["']/gi,
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image:secure_url["']/gi,
+    /<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/gi,
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/gi,
+    /<meta\s+[^>]*name=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/gi,
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']twitter:image(?::src)?["']/gi,
+    /<meta\s+[^>]*property=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']/gi,
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']twitter:image(?::src)?["']/gi,
+    /\\?"profile_pic_url_hd\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /\\?"profile_pic_url\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /\\?"profilePicUrl\\?"\s*:\s*\\?"([^"\\]*(?:\\(?!")[^"\\]*)*)/gi,
+    /"avatar(?:Larger|Medium|Thumb)"\s*:\s*"([^"]+)"/gi,
+    /"avatar"\s*:\s*\{\s*"thumbnails"\s*:\s*\[\s*\{\s*"url"\s*:\s*"([^"]+)"/gi,
+    /<img\s+[^>]*class=["'][^"']*tgme_page_photo_image[^"']*["'][^>]*src=["']([^"']+)["']/gi,
+    /"image"\s*:\s*\{[^}]*"contentUrl"\s*:\s*"([^"]+)"/gi,
+    ...(platform === 'website'
+      ? [
+          /<link\s+[^>]*rel=["']apple-touch-icon(?:-precomposed)?["'][^>]*href=["']([^"']+)["']/gi,
+          /<link\s+[^>]*href=["']([^"']+)["'][^>]*rel=["']apple-touch-icon(?:-precomposed)?["']/gi,
+        ]
+      : []),
   ]
 
   const seen = new Set()
   for (const regex of patterns) {
-    const match = html.match(regex)
-    if (!match?.[1]) continue
-    let raw = match[1]
-      .replace(/&amp;/g, '&')
-      .replace(/\\u002F/gi, '/')
-      .replace(/\\\//g, '/')
-      .trim()
-    if (!raw) continue
-    try {
-      if (raw.startsWith('//')) {
-        raw = `https:${raw}`
-      } else if (raw.startsWith('/')) {
-        raw = new URL(raw, baseOrigin).toString()
+    for (const match of html.matchAll(regex)) {
+      if (!match?.[1]) continue
+      let raw = decodeEmbeddedProfileImageUrl(match[1])
+      if (!raw) continue
+      try {
+        if (raw.startsWith('//')) {
+          raw = `https:${raw}`
+        } else if (raw.startsWith('/')) {
+          raw = new URL(raw, baseOrigin).toString()
+        }
+        if (/^https?:\/\//i.test(raw) && !seen.has(raw)) {
+          seen.add(raw)
+          candidates.push(raw)
+        }
+      } catch {
+        // ignore malformed URL
       }
-      if (!seen.has(raw)) {
-        seen.add(raw)
-        candidates.push(raw)
-      }
-    } catch {
-      // ignore malformed URL
     }
   }
   return candidates
@@ -205,9 +288,19 @@ function extractMetaImageCandidates(html, baseOrigin) {
 async function fetchVerifiedImage(
   imageUrl,
   platform = '',
-  { inlineIfSmall = false, maxInlineBytes = 220 * 1024, fetchImpl = fetch } = {}
+  {
+    inlineIfSmall = false,
+    maxInlineBytes = MAX_INLINE_AVATAR_BYTES,
+    allowRedirectSource = false,
+    fetchImpl = fetch,
+  } = {}
 ) {
-  if (!imageUrl || isPlaceholderOrMissingAvatar(imageUrl)) return null
+  if (
+    !imageUrl ||
+    (!allowRedirectSource && isPlaceholderOrMissingAvatar(imageUrl, platform))
+  ) {
+    return null
+  }
   let parsed
   try {
     parsed = new URL(imageUrl)
@@ -225,7 +318,7 @@ async function fetchVerifiedImage(
         'User-Agent': AVATAR_USER_AGENT,
         Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
       },
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(5500),
     })
     if (!res.ok) return null
     const finalUrl = res.url || parsed.toString()
@@ -270,11 +363,15 @@ async function resolveGitHubAvatar(username, { fetchImpl = fetch } = {}) {
     const avatarUrl = `https://github.com/${encodeURIComponent(cleanUser)}.png`
     const identiconUrl = `https://github.com/identicons/${encodeURIComponent(cleanUser)}.png`
     const [avatarInfo, identiconRes] = await Promise.all([
-      fetchVerifiedImage(avatarUrl, 'github', { inlineIfSmall: false, fetchImpl }),
+      fetchVerifiedImage(avatarUrl, 'github', {
+        inlineIfSmall: false,
+        allowRedirectSource: true,
+        fetchImpl,
+      }),
       fetchImpl(identiconUrl, {
         redirect: 'follow',
         headers: { 'User-Agent': AVATAR_USER_AGENT },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
       }).catch(() => null),
     ])
 
@@ -329,7 +426,7 @@ async function resolveViaUnavatar(
         Accept: 'application/json',
         ...apiHeaders,
       },
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(4500),
     })
     if (!res.ok) return ''
     const data = await res.json().catch(() => null)
@@ -342,7 +439,7 @@ async function resolveViaUnavatar(
 
     const verified = await fetchVerifiedImage(candidate, platform, {
       inlineIfSmall: inlineExpiringCdn,
-      maxInlineBytes: 220 * 1024,
+      maxInlineBytes: MAX_INLINE_AVATAR_BYTES,
       fetchImpl,
     })
     if (verified?.url) return verified.url
@@ -355,7 +452,7 @@ async function resolveViaUnavatar(
         ...apiHeaders,
       },
       redirect: 'follow',
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(4500),
     })
     if (directRes.ok) {
       const directFinalUrl = directRes.url || directUrl
@@ -371,7 +468,7 @@ async function resolveViaUnavatar(
         .toLowerCase()
       if (ALLOWED_AVATAR_MIME_RE.test(contentType)) {
         const buf = new Uint8Array(await directRes.arrayBuffer())
-        if (buf.byteLength >= 800 && buf.byteLength <= 220 * 1024) {
+        if (buf.byteLength >= 800 && buf.byteLength <= MAX_INLINE_AVATAR_BYTES) {
           if (inlineExpiringCdn || directFinalUrl.includes('unavatar.io')) {
             return `data:${contentType};base64,${bytesToBase64(buf)}`
           }
@@ -381,6 +478,61 @@ async function resolveViaUnavatar(
     }
   } catch {
     // Graceful fallback
+  }
+  return ''
+}
+
+/**
+ * Primary Instagram avatar resolver that works reliably directly from
+ * Cloudflare Workers edge IPs without auth or proxies: Instagram's public
+ * profile embed endpoint returns HTTP 200 with the account's exact
+ * `profile_pic_url` embedded in its payload.
+ */
+async function resolveInstagramEmbedAvatar(handle, { fetchImpl = fetch } = {}) {
+  const cleanHandle = String(handle || '').replace(/^@/, '').trim()
+  if (!cleanHandle) return ''
+  const encoded = encodeURIComponent(cleanHandle)
+  const attempts = [
+    {
+      url: `https://www.instagram.com/${encoded}/embed/?cr=1&v=14&wp=540`,
+      ua: 'WhatsApp/2.23.20.0',
+    },
+    {
+      url: `https://www.instagram.com/${encoded}/embed/?_fb_noscript=1`,
+      ua: 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+    },
+  ]
+
+  for (const attempt of attempts) {
+    try {
+      const res = await fetchImpl(attempt.url, {
+        headers: {
+          'User-Agent': attempt.ua,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(6500),
+      })
+      if (!res.ok) continue
+      const html = await readHtmlHeadChunk(res, 512 * 1024, {
+        stopAtHead: false,
+        baseOrigin: 'https://www.instagram.com',
+        platform: 'instagram',
+      })
+      const candidates = extractInstagramEmbedImageCandidates(html)
+      for (const candidate of candidates) {
+        if (isPlaceholderOrMissingAvatar(candidate, 'instagram')) continue
+        const verified = await fetchVerifiedImage(candidate, 'instagram', {
+          inlineIfSmall: true,
+          maxInlineBytes: MAX_INLINE_AVATAR_BYTES,
+          fetchImpl,
+        })
+        if (verified?.url) return verified.url
+      }
+    } catch {
+      // Try next embed variant
+    }
   }
   return ''
 }
@@ -398,21 +550,21 @@ async function resolveInstagramProfileApi(handle, { fetchImpl = fetch } = {}) {
           'x-ig-app-id': '936619743392459',
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(4500),
       }
     )
     if (!res.ok) return ''
     const payload = await res.json().catch(() => null)
     const user = payload?.data?.user
-    const candidate = String(
+    const candidate = decodeEmbeddedProfileImageUrl(
       user?.profile_pic_url_hd || user?.profile_pic_url || ''
-    ).trim()
+    )
     if (!candidate || isPlaceholderOrMissingAvatar(candidate, 'instagram')) {
       return ''
     }
     const verified = await fetchVerifiedImage(candidate, 'instagram', {
       inlineIfSmall: true,
-      maxInlineBytes: 220 * 1024,
+      maxInlineBytes: MAX_INLINE_AVATAR_BYTES,
       fetchImpl,
     })
     return verified?.url || ''
@@ -430,7 +582,7 @@ async function resolveFxTwitterAvatar(cleanHandle, { fetchImpl = fetch } = {}) {
           'User-Agent': AVATAR_USER_AGENT,
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
       }
     )
     if (!res.ok) return ''
@@ -472,7 +624,7 @@ async function resolveBlueskyAvatar(actor, { fetchImpl = fetch } = {}) {
       `https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=${encodeURIComponent(cleanActor)}`,
       {
         headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
       }
     )
     if (!res.ok) return ''
@@ -497,7 +649,7 @@ async function resolveGitLabAvatar(username, { fetchImpl = fetch } = {}) {
       `https://gitlab.com/api/v4/users?username=${encodeURIComponent(cleanUser)}`,
       {
         headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
       }
     )
     if (!res.ok) return ''
@@ -532,7 +684,7 @@ async function resolveDevtoAvatar(username, { fetchImpl = fetch } = {}) {
       `https://dev.to/api/users/by_username?url=${encodeURIComponent(cleanUser)}`,
       {
         headers: { 'User-Agent': AVATAR_USER_AGENT, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(4500),
       }
     )
     if (!res.ok) return ''
@@ -565,16 +717,14 @@ async function resolveRedditAvatar(
               'User-Agent': AVATAR_USER_AGENT,
               Accept: 'application/json',
             },
-            signal: AbortSignal.timeout(3500),
+            signal: AbortSignal.timeout(4500),
           }
         )
         if (!res.ok) return ''
         const data = await res.json().catch(() => null)
-        const rawCandidate = String(
+        const rawCandidate = decodeEmbeddedProfileImageUrl(
           data?.data?.icon_img || data?.data?.snoovatar_img || ''
         )
-          .replace(/&amp;/g, '&')
-          .trim()
         if (
           !rawCandidate ||
           isPlaceholderOrMissingAvatar(rawCandidate, 'reddit')
@@ -602,11 +752,19 @@ async function resolveRedditAvatar(
   ])
 }
 
+/**
+ * Run resolution strategies sequentially in priority order, returning
+ * immediately on the first verified non-placeholder avatar. This avoids
+ * exhausting Cloudflare Workers' 6-simultaneous-connection limit and prevents
+ * burst rate-limiting from social CDNs.
+ */
 async function resolveFirstValid(tasks = []) {
-  const settled = await Promise.allSettled(tasks.map((fn) => fn()))
-  for (const res of settled) {
-    if (res.status === 'fulfilled' && res.value) {
-      return res.value
+  for (const fn of tasks) {
+    try {
+      const value = await fn()
+      if (value) return value
+    } catch {
+      // Move cleanly to next strategy
     }
   }
   return ''
@@ -630,19 +788,27 @@ async function resolveHtmlProfileAvatar(parsed, platform, { fetchImpl = fetch } 
             'Accept-Language': 'en-US,en;q=0.9',
           },
           redirect: 'follow',
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(5000),
         })
         if (!pageRes.ok) return ''
 
-        const htmlChunk = await readHtmlHeadChunk(pageRes, 384 * 1024)
-        const candidates = extractMetaImageCandidates(htmlChunk, parsed.origin)
+        const htmlChunk = await readHtmlHeadChunk(pageRes, 512 * 1024, {
+          stopAtHead: true,
+          baseOrigin: parsed.origin,
+          platform,
+        })
+        const candidates = extractMetaImageCandidates(
+          htmlChunk,
+          parsed.origin,
+          platform
+        )
         if (candidates.length === 0) return ''
 
         for (const candidate of candidates) {
           if (isPlaceholderOrMissingAvatar(candidate, platform)) continue
           const verified = await fetchVerifiedImage(candidate, platform, {
             inlineIfSmall: inlineExpiringCdn,
-            maxInlineBytes: 220 * 1024,
+            maxInlineBytes: MAX_INLINE_AVATAR_BYTES,
             fetchImpl,
           })
           if (verified?.url) {
@@ -650,7 +816,7 @@ async function resolveHtmlProfileAvatar(parsed, platform, { fetchImpl = fetch } 
           }
         }
       } catch {
-        // Ignore single UA error
+        // Ignore single UA error and try next UA
       }
       return ''
     })
@@ -701,10 +867,13 @@ export async function resolveAvatarFromProfileUrl(
     if (platform === 'instagram') {
       const handle = segments[0] ? segments[0].replace(/^@/, '') : ''
       return await resolveFirstValid([
-        () => resolveHtmlProfileAvatar(parsed, 'instagram', { fetchImpl }),
+        ...(handle
+          ? [() => resolveInstagramEmbedAvatar(handle, { fetchImpl })]
+          : []),
         ...(handle
           ? [() => resolveInstagramProfileApi(handle, { fetchImpl })]
           : []),
+        () => resolveHtmlProfileAvatar(parsed, 'instagram', { fetchImpl }),
         ...(handle && unavatarApiKey
           ? [
               () =>
@@ -877,9 +1046,10 @@ export async function resolveAvatarFromProfileUrl(
 }
 
 /**
- * Resolve the reviewer's avatar strictly prioritizing uploaded photo, otherwise resolving
- * all tagged profiles in parallel and picking the first verified non-placeholder photo
- * in profile order (so even if only the last tagged profile has a photo, it is chosen).
+ * Resolve the reviewer's avatar strictly prioritizing uploaded photo, otherwise scanning
+ * attached profiles sequentially in order and picking the first verified non-placeholder
+ * photo (so if an earlier profile lacks a photo or only has a default silhouette, later
+ * attached profiles are checked cleanly without hitting Worker subrequest limits).
  */
 export async function resolveReviewerAvatar(
   uploadedPhoto,
@@ -894,21 +1064,20 @@ export async function resolveReviewerAvatar(
   }
 
   if (Array.isArray(profiles) && profiles.length > 0) {
-    const settled = await Promise.allSettled(
-      profiles.map((entry) => {
-        const url = typeof entry === 'string' ? entry : entry?.url
-        const platform = typeof entry === 'object' ? entry?.platform || '' : ''
-        if (!url) return Promise.resolve('')
-        return resolveAvatarFromProfileUrl(url, platform, {
+    for (const entry of profiles) {
+      const url = typeof entry === 'string' ? entry : entry?.url
+      const platform = typeof entry === 'object' ? entry?.platform || '' : ''
+      if (!url) continue
+      try {
+        const resolved = await resolveAvatarFromProfileUrl(url, platform, {
           fetchImpl,
           unavatarApiKey,
         })
-      })
-    )
-
-    for (const result of settled) {
-      if (result.status === 'fulfilled' && result.value) {
-        return { avatarUrl: result.value, avatarSource: 'profile' }
+        if (resolved) {
+          return { avatarUrl: resolved, avatarSource: 'profile' }
+        }
+      } catch {
+        // Continue checking remaining attached profiles
       }
     }
   }

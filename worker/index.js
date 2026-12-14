@@ -24,6 +24,7 @@ import {
   buildInviteUrl,
   composeReviewInviteMessage,
   computeReviewsSummary,
+  isPlaceholderOrMissingAvatar,
   normalizeProfileLinks,
   repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
@@ -1243,7 +1244,13 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
     const nowMs = Date.now()
     const uncheckedRows = rows
       .filter((row) => {
-        if (row.avatar_url) return false
+        if (
+          row.avatar_url &&
+          (row.avatar_source === 'upload' ||
+            !isPlaceholderOrMissingAvatar(row.avatar_url))
+        ) {
+          return false
+        }
         if (parseJsonArraySafe(row.profiles_json).length === 0) return false
         const checkedAt = String(row.avatar_checked_at || '')
         if (!checkedAt.startsWith(versionPrefix)) return true
@@ -1255,27 +1262,25 @@ async function readApprovedReviewsAndSummary(db, viewerIpHash = '', options = {}
     if (uncheckedRows.length > 0) {
       const checkedStamp = `${versionPrefix}${new Date().toISOString()}`
       const unavatarApiKey = String(options?.unavatarApiKey || '').trim()
-      await Promise.all(
-        uncheckedRows.map(async (row) => {
-          try {
-            const profiles = parseJsonArraySafe(row.profiles_json)
-            const resolved = await resolveReviewerAvatar('', profiles, {
-              unavatarApiKey,
-            })
-            row.avatar_url = resolved.avatarUrl || ''
-            row.avatar_source = resolved.avatarSource || ''
-            row.avatar_checked_at = checkedStamp
-            await db
-              .prepare(
-                'UPDATE reviews SET avatar_url = ?, avatar_source = ?, avatar_checked_at = ? WHERE id = ?'
-              )
-              .bind(row.avatar_url, row.avatar_source, checkedStamp, row.id)
-              .run()
-          } catch {
-            // Never fail review feed if a profile fetch fails
-          }
-        })
-      )
+      for (const row of uncheckedRows) {
+        try {
+          const profiles = parseJsonArraySafe(row.profiles_json)
+          const resolved = await resolveReviewerAvatar('', profiles, {
+            unavatarApiKey,
+          })
+          row.avatar_url = resolved.avatarUrl || ''
+          row.avatar_source = resolved.avatarSource || ''
+          row.avatar_checked_at = checkedStamp
+          await db
+            .prepare(
+              'UPDATE reviews SET avatar_url = ?, avatar_source = ?, avatar_checked_at = ? WHERE id = ?'
+            )
+            .bind(row.avatar_url, row.avatar_source, checkedStamp, row.id)
+            .run()
+        } catch {
+          // Never fail review feed if a profile fetch fails
+        }
+      }
     }
   }
 
