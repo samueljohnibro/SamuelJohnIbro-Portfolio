@@ -5228,10 +5228,16 @@ function buildNotFoundHtml(origin, brandName = 'Samuel John-Ibro') {
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>404 — Page Not Found | ${safeBrand}</title>
     <meta name="robots" content="noindex, nofollow" />
     <style>
+      html {
+        -webkit-text-size-adjust: 100%;
+        -moz-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        touch-action: pan-x pan-y;
+      }
       body {
         margin: 0;
         min-height: 100vh;
@@ -5242,6 +5248,7 @@ function buildNotFoundHtml(origin, brandName = 'Samuel John-Ibro') {
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
         padding: 24px;
         text-align: center;
+        touch-action: pan-x pan-y;
       }
       .box {
         max-width: 480px;
@@ -5276,6 +5283,12 @@ function buildNotFoundHtml(origin, brandName = 'Samuel John-Ibro') {
         text-decoration: none;
         font-size: 0.85rem;
         font-weight: 700;
+        touch-action: pan-x pan-y;
+      }
+      footer {
+        margin-top: 24px;
+        font-size: 0.74rem;
+        color: #8c8c8c;
       }
     </style>
   </head>
@@ -5285,6 +5298,7 @@ function buildNotFoundHtml(origin, brandName = 'Samuel John-Ibro') {
       <h1>Page not found</h1>
       <p>The requested URL does not exist on ${safeBrand}'s portfolio.</p>
       <a href="${safeOrigin}">Return to Portfolio →</a>
+      <footer>Built by chomkaTECH™</footer>
     </main>
   </body>
 </html>`

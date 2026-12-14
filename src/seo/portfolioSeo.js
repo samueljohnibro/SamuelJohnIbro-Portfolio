@@ -603,7 +603,7 @@ export function buildSocialPreviewHtml(
 <html lang="en" prefix="og: https://ogp.me/ns#">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>${title}</title>
     <meta name="description" content="${description}" />
     <meta name="author" content="${author}" />

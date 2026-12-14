@@ -106,7 +106,7 @@
   border: 1px solid rgba(163, 163, 163, 0.22);
   background: rgba(10, 10, 10, 0.78);
   color: var(--text);
-  font-size: 0.84rem;
+  font-size: 1rem;
 }
 
 .catalog-search-input:focus {
@@ -423,7 +423,7 @@
   border: 1px solid rgba(163, 163, 163, 0.24);
   background: rgba(8, 8, 8, 0.88);
   color: var(--text);
-  font-size: 0.88rem;
+  font-size: 1rem;
   font-family: inherit;
 }
 

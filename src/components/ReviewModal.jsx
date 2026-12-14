@@ -295,7 +295,7 @@ export function ReviewModal({
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
         if (targetKey && profileInputRefs.current[targetKey]) {
-          profileInputRefs.current[targetKey].focus()
+          profileInputRefs.current[targetKey].focus({ preventScroll: true })
         }
       })
     }

@@ -603,6 +603,11 @@ export function ProjectShowcaseReviewsSheet({
     if (!sheet || !scroller) return undefined
 
     const handleWheel = (event) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       const canScroll = scroller.scrollHeight > scroller.clientHeight + 1
       if (!canScroll) {
         event.preventDefault()
@@ -629,12 +634,24 @@ export function ProjectShowcaseReviewsSheet({
     let touchStartY = null
 
     const handleTouchStart = (event) => {
+      if (event.touches.length > 1) {
+        touchStartY = null
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (event.touches.length === 1) {
         touchStartY = event.touches[0].clientY
       }
     }
 
     const handleTouchMove = (event) => {
+      if (event.touches.length > 1) {
+        touchStartY = null
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (touchStartY === null || event.touches.length !== 1) return
       const currentY = event.touches[0].clientY
       const deltaY = touchStartY - currentY
@@ -661,7 +678,7 @@ export function ProjectShowcaseReviewsSheet({
     }
 
     sheet.addEventListener('wheel', handleWheel, { passive: false })
-    sheet.addEventListener('touchstart', handleTouchStart, { passive: true })
+    sheet.addEventListener('touchstart', handleTouchStart, { passive: false })
     sheet.addEventListener('touchmove', handleTouchMove, { passive: false })
     sheet.addEventListener('touchend', handleTouchEnd, { passive: true })
     sheet.addEventListener('touchcancel', handleTouchEnd, { passive: true })

@@ -2,6 +2,14 @@ import { StrictMode } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
+import { installZoomLock } from './utils/zoomLock.js'
+
+const disposeZoomLock = installZoomLock()
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    disposeZoomLock()
+  })
+}
 
 const rootEl = document.getElementById('root')
 const bootstrap =
