@@ -453,7 +453,13 @@ export function ProjectsShowcase({
 
             <div className="project-deck-pager">
               <span className="project-deck-counter" aria-live="polite">
-                PROJECT {safeIndex + 1} OF {total}
+                <span className="project-deck-counter-word">PROJECT </span>
+                <span>{safeIndex + 1}</span>
+                <span className="project-deck-counter-of"> OF </span>
+                <span className="project-deck-counter-slash" aria-hidden="true">
+                  /
+                </span>
+                <span>{total}</span>
               </span>
               {total > 1 && (
                 <div className="project-deck-arrows">
@@ -553,7 +559,7 @@ export function ProjectsShowcase({
                           {project.date}
                         </span>
                       )}
-                      <span className="project-deck-meta-pill">
+                      <span className="project-deck-meta-pill is-phase-pill">
                         {isLive ? 'PRODUCTION' : 'WORK IN PROGRESS'}
                       </span>
                     </div>

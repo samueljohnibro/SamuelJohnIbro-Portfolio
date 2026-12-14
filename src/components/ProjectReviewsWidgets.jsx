@@ -626,9 +626,51 @@ export function ProjectShowcaseReviewsSheet({
       event.stopPropagation()
     }
 
+    let touchStartY = null
+
+    const handleTouchStart = (event) => {
+      if (event.touches.length === 1) {
+        touchStartY = event.touches[0].clientY
+      }
+    }
+
+    const handleTouchMove = (event) => {
+      if (touchStartY === null || event.touches.length !== 1) return
+      const currentY = event.touches[0].clientY
+      const deltaY = touchStartY - currentY
+      touchStartY = currentY
+
+      const canScroll = scroller.scrollHeight > scroller.clientHeight + 1
+      if (!canScroll || !scroller.contains(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+
+      const atTop = scroller.scrollTop <= 0
+      const atBottom =
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      if ((deltaY < 0 && atTop) || (deltaY > 0 && atBottom)) {
+        event.preventDefault()
+      }
+      event.stopPropagation()
+    }
+
+    const handleTouchEnd = () => {
+      touchStartY = null
+    }
+
     sheet.addEventListener('wheel', handleWheel, { passive: false })
+    sheet.addEventListener('touchstart', handleTouchStart, { passive: true })
+    sheet.addEventListener('touchmove', handleTouchMove, { passive: false })
+    sheet.addEventListener('touchend', handleTouchEnd, { passive: true })
+    sheet.addEventListener('touchcancel', handleTouchEnd, { passive: true })
     return () => {
       sheet.removeEventListener('wheel', handleWheel)
+      sheet.removeEventListener('touchstart', handleTouchStart)
+      sheet.removeEventListener('touchmove', handleTouchMove)
+      sheet.removeEventListener('touchend', handleTouchEnd)
+      sheet.removeEventListener('touchcancel', handleTouchEnd)
     }
   }, [])
 

@@ -1,7 +1,8 @@
-export const STICKY_SHOWCASE_MIN_WIDTH = 981
-export const STICKY_SHOWCASE_MIN_HEIGHT = 540
+export const STICKY_SHOWCASE_MIN_HEIGHT = 480
 export const SHOWCASE_DESKTOP_STEP_SPAN = 320
-export const SHOWCASE_END_DWELL = 180
+export const SHOWCASE_MOBILE_STEP_SPAN = 240
+export const SHOWCASE_DESKTOP_END_DWELL = 180
+export const SHOWCASE_MOBILE_END_DWELL = 140
 export const SHOWCASE_BOTTOM_GUTTER = 16
 
 /**
@@ -12,9 +13,9 @@ export function getShowcaseNavbarClearance({
   viewportWidth = 1280,
   navbarBottom = null,
 } = {}) {
-  const isCompact = viewportWidth <= 768
-  const fallback = isCompact ? 76 : 88
-  const gap = isCompact ? 10 : 12
+  const isMobile = viewportWidth <= 768
+  const fallback = isMobile ? 74 : 88
+  const gap = isMobile ? 10 : 12
 
   if (
     typeof navbarBottom === 'number' &&
@@ -28,44 +29,40 @@ export function getShowcaseNavbarClearance({
 }
 
 /**
- * Only activate the sticky vertical scroll-runway on viewports wide and tall
- * enough for the 2-column showcase deck to sit comfortably below the navbar.
- * On narrow mobile screens or ultra-short landscape viewports, natural flow
- * prevents the card from getting clipped behind the navbar or trapping the user.
+ * Activate the sticky vertical scroll-runway on both desktop and mobile
+ * whenever there are multiple projects and enough vertical height for the
+ * compact showcase deck to sit cleanly below the navbar.
+ * Only falls back to natural flow on ultra-short viewports (< 480px tall,
+ * such as a phone rotated horizontally).
  */
 export function shouldUseStickyShowcaseDeck({
-  viewportWidth = 1280,
   viewportHeight = 800,
   total = 0,
 } = {}) {
-  return (
-    total > 1 &&
-    viewportWidth >= STICKY_SHOWCASE_MIN_WIDTH &&
-    viewportHeight >= STICKY_SHOWCASE_MIN_HEIGHT
-  )
+  return total > 1 && viewportHeight >= STICKY_SHOWCASE_MIN_HEIGHT
 }
 
 /**
  * Compute runway height, safe sticky top offset, and step span for the
- * interactive project showcase deck.
+ * interactive project showcase deck across both desktop and mobile.
  */
 export function computeShowcaseRunwayMetrics({
   viewportWidth = 1280,
   viewportHeight = 800,
   navbarBottom = null,
-  stickyHeight = 560,
+  stickyHeight = 520,
   total = 0,
 } = {}) {
+  const isMobile = viewportWidth <= 768
   const navbarClearance = getShowcaseNavbarClearance({
     viewportWidth,
     navbarBottom,
   })
   const availableHeight = Math.max(
-    280,
+    260,
     Math.floor(viewportHeight - navbarClearance - SHOWCASE_BOTTOM_GUTTER)
   )
   const isSticky = shouldUseStickyShowcaseDeck({
-    viewportWidth,
     viewportHeight,
     total,
   })
@@ -86,15 +83,23 @@ export function computeShowcaseRunwayMetrics({
     Number.isFinite(stickyHeight) &&
     stickyHeight > 0
       ? stickyHeight
-      : Math.min(560, availableHeight)
+      : Math.min(isMobile ? 510 : 560, availableHeight)
 
   // Gently center vertically within remaining viewport space below the navbar,
   // while strictly clamping stickyTop >= navbarClearance so it NEVER overlaps.
   const slack = Math.max(0, availableHeight - safeStickyHeight)
-  const stickyTop = Math.round(navbarClearance + Math.min(20, slack / 2))
-  const stepSpan = SHOWCASE_DESKTOP_STEP_SPAN
+  const maxCenterOffset = isMobile ? 28 : 22
+  const stickyTop = Math.round(
+    navbarClearance + Math.min(maxCenterOffset, slack / 2)
+  )
+  const stepSpan = isMobile
+    ? SHOWCASE_MOBILE_STEP_SPAN
+    : SHOWCASE_DESKTOP_STEP_SPAN
+  const endDwell = isMobile
+    ? SHOWCASE_MOBILE_END_DWELL
+    : SHOWCASE_DESKTOP_END_DWELL
   const minHeight = Math.ceil(
-    safeStickyHeight + (total - 1) * stepSpan + SHOWCASE_END_DWELL
+    safeStickyHeight + (total - 1) * stepSpan + endDwell
   )
 
   return {

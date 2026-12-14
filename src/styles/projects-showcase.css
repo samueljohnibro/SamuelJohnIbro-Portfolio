@@ -27,7 +27,7 @@
   gap: 16px;
 }
 
-/* Keep desktop tabs and pager cleanly aligned on one crisp horizontal bar */
+/* Keep tabs and pager cleanly aligned on one crisp horizontal bar */
 .project-deck-toolbar {
   flex-wrap: nowrap;
   gap: 14px;
@@ -37,6 +37,10 @@
   padding: 2px 2px;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
+}
+
+.project-deck-counter-slash {
+  display: none;
 }
 
 .project-deck-stage.has-stack {
@@ -75,7 +79,7 @@
   padding: 12px 24px;
 }
 
-/* Main stage wrapper holds project body + desktop slide-up reviews sheet */
+/* Main stage wrapper holds project body + slide-up reviews sheet */
 .project-deck-main {
   position: relative;
   flex: 1 1 auto;
@@ -206,7 +210,7 @@
 
 /* ---------- Compact Desktop Landscape Viewport Fit (720p / 768p laptops) ---------- */
 
-@media (max-height: 780px) and (min-width: 981px) {
+@media (max-height: 780px) and (min-width: 769px) {
   .project-deck-shell {
     gap: 12px;
   }
@@ -353,7 +357,7 @@
   }
 }
 
-/* ---------- Desktop Showcase Slide-Up Reviews Sheet ---------- */
+/* ---------- Showcase Slide-Up Reviews Sheet (Desktop & Mobile Sticky) ---------- */
 
 @keyframes showcaseReviewsSheetIn {
   from {
@@ -399,7 +403,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 16px;
-  padding: 12px clamp(20px, 2.8vw, 30px);
+  padding: 12px clamp(16px, 2.8vw, 30px);
   border-bottom: 1px solid rgba(200, 155, 60, 0.18);
   background: rgba(255, 255, 255, 0.025);
 }
@@ -477,8 +481,9 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding: 16px clamp(20px, 2.8vw, 30px) 24px;
+  padding: 16px clamp(16px, 2.8vw, 30px) 24px;
   scrollbar-width: thin;
   scrollbar-color: rgba(200, 155, 60, 0.48) rgba(255, 255, 255, 0.04);
 }
@@ -521,7 +526,7 @@
 
 .project-comments-empty.is-showcase-empty {
   height: 100%;
-  min-height: 180px;
+  min-height: 160px;
   align-items: center;
   justify-content: center;
   text-align: center;
@@ -542,10 +547,11 @@
   font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.03em;
+  white-space: nowrap;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
 }
 
-/* ---------- Comment List & Drawer Polish (Grid + Mobile Showcase) ---------- */
+/* ---------- Comment List & Drawer Polish (Grid + Flow Fallback) ---------- */
 
 .project-comment-list {
   overscroll-behavior: contain;
@@ -560,13 +566,14 @@
   word-break: break-word;
 }
 
-/* ---------- Tablet Breakpoint (<= 980px) ---------- */
+/* ---------- Tablet / Half-Screen Breakpoint (769px - 980px) ---------- */
 
-@media (max-width: 980px) {
+@media (max-width: 980px) and (min-width: 769px) {
   .project-deck-body {
-    grid-template-columns: 1fr;
-    align-items: stretch;
-    gap: 22px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    align-items: center;
+    gap: 20px;
+    padding: 18px 20px;
   }
 
   .project-deck-visual .project-preview-viewport {
@@ -577,10 +584,9 @@
   .project-blueprint-stage.is-showcase {
     width: 100%;
     max-width: 100%;
-    min-height: 200px;
-    max-height: none;
-    aspect-ratio: auto;
-    padding: 26px 18px;
+    min-height: 210px;
+    aspect-ratio: 16 / 10;
+    padding: 20px 16px;
   }
 }
 
@@ -590,12 +596,12 @@
   }
 }
 
-/* ---------- Mobile Breakpoint (<= 768px) ---------- */
+/* ---------- Mobile Breakpoint (<= 768px): Compact Sticky Showcase Deck ---------- */
 
 @media (max-width: 768px) {
   .section-header {
     align-items: flex-start;
-    gap: 18px;
+    gap: 16px;
   }
 
   .section-header-aside {
@@ -610,102 +616,384 @@
   }
 
   .project-deck-runway {
-    margin-top: 28px;
+    margin-top: 24px;
   }
 
   .project-deck-shell {
-    gap: 14px;
-  }
-
-  .project-deck-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    flex-wrap: nowrap;
     gap: 10px;
   }
 
+  /* Single compact horizontal toolbar row: scrollable project tabs + 2/5 ‹ › */
+  .project-deck-toolbar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
   .project-deck-tabs {
-    width: 100%;
-    flex: 0 0 auto;
-    gap: 7px;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    gap: 6px;
+    padding: 1px 0;
   }
 
   .project-deck-tab {
-    padding: 7px 12px;
-    font-size: 0.73rem;
+    padding: 6px 10px;
+    font-size: 0.7rem;
+    gap: 6px;
+  }
+
+  .project-deck-tab-num {
+    font-size: 0.62rem;
+  }
+
+  .project-deck-tab-rating {
+    padding: 1px 6px;
+    font-size: 0.59rem;
   }
 
   .project-deck-pager {
-    width: 100%;
-    justify-content: space-between;
+    width: auto;
+    flex-shrink: 0;
+    justify-content: flex-end;
+    gap: 6px;
   }
 
+  .project-deck-counter {
+    font-size: 0.65rem;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .project-deck-counter-word,
+  .project-deck-counter-of {
+    display: none;
+  }
+
+  .project-deck-counter-slash {
+    display: inline;
+    opacity: 0.6;
+    margin-inline: 1px;
+  }
+
+  .project-deck-arrows {
+    gap: 4px;
+  }
+
+  .project-deck-arrow-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 1rem;
+  }
+
+  /* Tight 3D stack peek so card stays comfortably framed without filling screen */
   .project-deck-stage.has-stack {
-    padding-top: 22px;
+    padding-top: 16px;
+  }
+
+  .project-deck-card {
+    border-radius: 18px;
   }
 
   .project-deck-card.is-back-1,
   .project-deck-card.is-back-2 {
-    top: 22px;
-    height: calc(100% - 22px);
+    top: 16px;
+    height: calc(100% - 16px);
   }
 
   .project-deck-card.is-back-1 {
-    transform: translateY(-10px) scale(0.972);
+    transform: translateY(-7px) scale(0.972);
   }
 
   .project-deck-card.is-back-2 {
-    transform: translateY(-19px) scale(0.944);
+    transform: translateY(-13px) scale(0.944);
   }
 
+  /* Single crisp card header row */
   .project-deck-card-header {
-    padding: 12px 16px;
-    gap: 8px 12px;
+    padding: 8px 13px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .project-deck-card-head-left,
+  .project-deck-card-head-right {
+    flex-wrap: nowrap;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .project-deck-index {
+    font-size: 0.66rem;
+  }
+
+  .project-deck-card-header .project-status {
+    padding: 4px 8px;
+    font-size: 0.58rem;
+    gap: 5px;
+  }
+
+  .project-deck-meta-pill {
+    padding: 3px 8px;
+    font-size: 0.57rem;
+    white-space: nowrap;
+  }
+
+  .project-deck-meta-pill.is-phase-pill {
+    display: none;
+  }
+
+  /* Compact, balanced card body — comfortably sits within mobile viewport with breathing room */
+  .project-deck-sticky.is-sticky-active .project-deck-main {
+    min-height: min(310px, calc(100dvh - var(--deck-sticky-top, 74px) - 168px));
   }
 
   .project-deck-body {
-    padding: 16px;
-    gap: 18px;
+    grid-template-columns: 1fr;
+    align-items: stretch;
+    align-content: start;
+    padding: 12px 13px;
+    gap: 10px;
+  }
+
+  .project-deck-sticky.is-sticky-active .project-deck-body {
+    max-height: calc(100dvh - var(--deck-sticky-top, 74px) - 164px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .project-deck-sticky.is-sticky-active .project-deck-info,
+  .project-deck-sticky.is-sticky-active .project-deck-visual {
+    margin-block: 0;
   }
 
   .project-deck-info {
-    gap: 12px;
+    gap: 8px;
   }
 
-  .project-deck-footer {
-    padding: 0 16px 16px;
-  }
-
-  .project-deck-footer .project-review-bar {
-    margin-top: 0;
-    padding-top: 12px;
-    border-top: 0;
-  }
-
-  .project-deck-cta-row {
-    flex-direction: column;
-    align-items: stretch;
+  .project-deck-brand-row {
     gap: 10px;
+  }
+
+  .project-deck-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  .project-deck-kicker {
+    font-size: 0.54rem;
+    letter-spacing: 0.1em;
+    margin-bottom: 2px;
+  }
+
+  .project-deck-heading-wrap h3 {
+    font-size: 1.18rem;
+    line-height: 1.12;
+  }
+
+  .project-deck-tagline {
+    margin: -2px 0 0;
+    font-size: 0.74rem;
+    line-height: 1.35;
+  }
+
+  .project-deck-description {
+    font-size: 0.77rem;
+    line-height: 1.48;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Single-line scrollable tags pill strip keeps card height uniform across projects */
+  .project-deck-tags {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 5px;
+    padding-top: 0;
+    padding-bottom: 1px;
+  }
+
+  .project-deck-tags::-webkit-scrollbar {
+    display: none;
+  }
+
+  .project-deck-tags span {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 4px 8px;
+    font-size: 0.6rem;
+  }
+
+  /* Compact single-row experience bar on mobile */
+  .project-deck-exp-links {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin-top: 0;
+    padding-top: 8px;
+  }
+
+  .project-deck-exp-links .project-experience-caption {
+    flex-shrink: 0;
+    font-size: 0.6rem;
+  }
+
+  .project-deck-exp-links .project-experience-chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .project-deck-exp-links .project-experience-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .project-deck-exp-links .project-experience-chip {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 4px 9px;
+    font-size: 0.65rem;
+  }
+
+  /* Compact side-by-side CTA buttons on mobile */
+  .project-deck-cta-row {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin-top: 0;
   }
 
   .project-deck-preview-btn,
   .project-deck-live-link {
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 36px;
+    padding: 7px 10px;
+    font-size: 0.66rem;
+    gap: 5px;
     justify-content: center;
+    white-space: nowrap;
   }
 
-  .project-deck-dev-note {
-    text-align: left;
+  /* Blueprint stage right below already displays developmentNote — avoid duplicate text on mobile */
+  .project-deck-card.is-dev-project .project-deck-cta-row:has(.project-deck-dev-note) {
+    display: none;
+  }
+
+  /* Compact visual stage: browser preview + centered IN DEVELOPMENT blueprint */
+  .project-deck-visual .project-preview {
+    border-radius: 12px;
+  }
+
+  .project-deck-visual .project-preview-bar {
+    padding: 5px 9px;
+    gap: 6px;
+  }
+
+  .project-deck-visual .project-preview-url {
+    font-size: 0.6rem;
+  }
+
+  .project-deck-visual .project-preview-viewport {
+    width: 100%;
+    max-width: 100%;
+    aspect-ratio: auto;
+    height: 118px;
+    min-height: 118px;
   }
 
   .project-blueprint-stage.is-showcase {
     width: 100%;
     max-width: 100%;
-    min-height: 176px;
     aspect-ratio: auto;
-    padding: 22px 16px;
+    min-height: 104px;
+    max-height: none;
+    border-radius: 12px;
+    padding: 14px 12px;
   }
 
+  .project-blueprint-center {
+    gap: 8px;
+  }
+
+  .project-blueprint-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  .project-blueprint-stage.is-showcase .project-blueprint-pill {
+    padding: 3px 9px;
+    font-size: 0.62rem;
+  }
+
+  .project-blueprint-stage.is-showcase .project-blueprint-caption {
+    font-size: 0.72rem;
+    line-height: 1.38;
+  }
+
+  /* Single compact footer bar */
+  .project-deck-footer {
+    padding: 0 13px 10px;
+  }
+
+  .project-deck-footer .project-review-bar {
+    margin-top: 0;
+    padding-top: 9px;
+    border-top: 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .project-deck-footer .project-review-bar-primary,
+  .project-deck-footer .project-review-bar-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .project-deck-footer .project-review-pill,
+  .project-deck-footer .project-review-action {
+    padding: 5px 9px;
+    font-size: 0.63rem;
+    white-space: nowrap;
+  }
+
+  /* Mobile Showcase Reviews Sheet inside .project-deck-main */
+  .project-deck-reviews-head {
+    padding: 9px 13px;
+    gap: 6px 10px;
+  }
+
+  .project-deck-reviews-controls {
+    gap: 7px;
+  }
+
+  .project-deck-reviews-close {
+    padding: 4px 9px;
+    font-size: 0.63rem;
+  }
+
+  .project-deck-reviews-scroll {
+    padding: 11px 13px 18px;
+  }
+
+  .project-deck-reviews-scroll-hint {
+    bottom: 8px;
+    padding: 3px 10px;
+    font-size: 0.61rem;
+  }
+
+  /* Grid mode & fallback inline drawer polish */
   .project-card {
     min-height: 0;
   }
@@ -765,35 +1053,58 @@
   }
 }
 
-/* ---------- Small Phone Breakpoints (<= 520px & <= 420px) ---------- */
+/* ---------- Short Phone Screens (e.g. 375x667 iPhone SE) ---------- */
 
-@media (max-width: 520px) {
-  .project-deck-card-header {
-    padding: 11px 14px;
-  }
-
-  .project-deck-card-head-left,
-  .project-deck-card-head-right {
-    gap: 7px;
-  }
-
-  .project-deck-meta-pill {
-    padding: 3px 8px;
-    font-size: 0.58rem;
-  }
-
-  .project-deck-body {
-    padding: 15px 14px;
-  }
-
-  .project-deck-footer {
-    padding: 0 14px 14px;
-  }
-
-  .project-review-bar {
+@media (max-width: 768px) and (max-height: 700px) {
+  .project-deck-shell {
     gap: 8px;
   }
 
+  .project-deck-stage.has-stack {
+    padding-top: 12px;
+  }
+
+  .project-deck-card.is-back-1,
+  .project-deck-card.is-back-2 {
+    top: 12px;
+    height: calc(100% - 12px);
+  }
+
+  .project-deck-card.is-back-1 {
+    transform: translateY(-5px) scale(0.974);
+  }
+
+  .project-deck-card.is-back-2 {
+    transform: translateY(-10px) scale(0.948);
+  }
+
+  .project-deck-body {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .project-deck-info {
+    gap: 6px;
+  }
+
+  .project-deck-description {
+    -webkit-line-clamp: 2;
+  }
+
+  .project-deck-visual .project-preview-viewport {
+    height: 98px;
+    min-height: 98px;
+  }
+
+  .project-blueprint-stage.is-showcase {
+    min-height: 88px;
+    padding: 10px 12px;
+  }
+}
+
+/* ---------- Small Phone Breakpoints (<= 520px, <= 420px, <= 360px) ---------- */
+
+@media (max-width: 520px) {
   .project-comment-header {
     flex-wrap: wrap;
     row-gap: 6px;
@@ -852,5 +1163,11 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+  }
+}
+
+@media (max-width: 360px) {
+  .project-deck-footer .project-review-bar {
+    flex-wrap: wrap;
   }
 }

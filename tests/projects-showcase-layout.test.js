@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SHOWCASE_DESKTOP_STEP_SPAN,
+  SHOWCASE_MOBILE_STEP_SPAN,
   computeShowcaseRunwayMetrics,
   computeShowcaseScrollIndex,
   computeShowcaseTargetScrollY,
@@ -36,81 +37,87 @@ describe('Projects Showcase Layout & Sticky Clearance', () => {
 
     expect(metrics.isSticky).toBe(true)
     expect(metrics.navbarClearance).toBe(88)
-    expect(metrics.stickyTop).toBe(108)
+    expect(metrics.stickyTop).toBe(110)
     expect(metrics.stickyTop + 540).toBeLessThan(900)
   })
 
-  it('disables sticky scroll-trapping on mobile portrait and cramped phone landscape viewports', () => {
+  it('keeps sticky scroll-to-switch active on mobile portrait viewports with safe navbar clearance', () => {
     const mobilePortrait = computeShowcaseRunwayMetrics({
       viewportWidth: 390,
       viewportHeight: 844,
-      navbarBottom: 66,
-      stickyHeight: 880,
+      navbarBottom: 64,
+      stickyHeight: 510,
       total: 6,
     })
-    expect(mobilePortrait.isSticky).toBe(false)
-    expect(mobilePortrait.minHeight).toBeNull()
-    expect(mobilePortrait.stickyTop).toBeGreaterThanOrEqual(76)
+    expect(mobilePortrait.isSticky).toBe(true)
+    expect(mobilePortrait.stepSpan).toBe(SHOWCASE_MOBILE_STEP_SPAN)
+    expect(mobilePortrait.stickyTop).toBeGreaterThanOrEqual(74)
+    expect(mobilePortrait.stickyTop + 510).toBeLessThan(844)
+    expect(mobilePortrait.minHeight).toBeGreaterThan(510 + 5 * SHOWCASE_MOBILE_STEP_SPAN)
 
+    const smallPhone = computeShowcaseRunwayMetrics({
+      viewportWidth: 375,
+      viewportHeight: 667,
+      navbarBottom: 62,
+      stickyHeight: 465,
+      total: 6,
+    })
+    expect(smallPhone.isSticky).toBe(true)
+    expect(smallPhone.stickyTop).toBeGreaterThanOrEqual(74)
+    expect(smallPhone.stickyTop + 465).toBeLessThan(667)
+  })
+
+  it('disables sticky scroll-trapping only on ultra-short viewports (< 480px tall) or single project', () => {
     const phoneLandscape = computeShowcaseRunwayMetrics({
       viewportWidth: 844,
       viewportHeight: 390,
       navbarBottom: 64,
-      stickyHeight: 500,
+      stickyHeight: 420,
       total: 6,
     })
     expect(phoneLandscape.isSticky).toBe(false)
     expect(phoneLandscape.minHeight).toBeNull()
+
+    expect(shouldUseStickyShowcaseDeck({ viewportHeight: 576, total: 6 })).toBe(true)
+    expect(shouldUseStickyShowcaseDeck({ viewportHeight: 667, total: 6 })).toBe(true)
+    expect(shouldUseStickyShowcaseDeck({ viewportHeight: 844, total: 6 })).toBe(true)
+    expect(shouldUseStickyShowcaseDeck({ viewportHeight: 720, total: 1 })).toBe(false)
+    expect(shouldUseStickyShowcaseDeck({ viewportHeight: 420, total: 6 })).toBe(false)
   })
 
-  it('keeps sticky scroll-switching active on standard desktop landscape dimensions', () => {
-    expect(
-      shouldUseStickyShowcaseDeck({ viewportWidth: 1024, viewportHeight: 576, total: 6 })
-    ).toBe(true)
-    expect(
-      shouldUseStickyShowcaseDeck({ viewportWidth: 1280, viewportHeight: 720, total: 6 })
-    ).toBe(true)
-    expect(
-      shouldUseStickyShowcaseDeck({ viewportWidth: 1280, viewportHeight: 720, total: 1 })
-    ).toBe(false)
-    expect(
-      shouldUseStickyShowcaseDeck({ viewportWidth: 980, viewportHeight: 1024, total: 6 })
-    ).toBe(false)
-    expect(
-      shouldUseStickyShowcaseDeck({ viewportWidth: 768, viewportHeight: 1024, total: 6 })
-    ).toBe(false)
-  })
-
-  it('maps scroll positions to project indices and round-trips target scroll positions accurately', () => {
+  it('maps scroll positions to project indices and round-trips target scroll positions accurately on desktop and mobile', () => {
     const total = 6
-    const stickyTop = 92
-    const stepSpan = SHOWCASE_DESKTOP_STEP_SPAN
-    const runwayPageTop = 2400
+    for (const [stickyTop, stepSpan] of [
+      [92, SHOWCASE_DESKTOP_STEP_SPAN],
+      [96, SHOWCASE_MOBILE_STEP_SPAN],
+    ]) {
+      const runwayPageTop = 2400
+      for (let idx = 0; idx < total; idx += 1) {
+        const targetScrollY = computeShowcaseTargetScrollY({
+          scrollY: 1800,
+          runwayTop: runwayPageTop - 1800,
+          stickyTop,
+          stepSpan,
+          index: idx,
+          isSticky: true,
+        })
 
-    for (let idx = 0; idx < total; idx += 1) {
-      const targetScrollY = computeShowcaseTargetScrollY({
-        scrollY: 1800,
-        runwayTop: runwayPageTop - 1800,
-        stickyTop,
-        stepSpan,
-        index: idx,
-        isSticky: true,
-      })
-
-      const runwayTopAtTarget = runwayPageTop - targetScrollY
-      const resolvedIdx = computeShowcaseScrollIndex({
-        runwayTop: runwayTopAtTarget,
-        stickyTop,
-        stepSpan,
-        total,
-      })
-      expect(resolvedIdx).toBe(idx)
+        const runwayTopAtTarget = runwayPageTop - targetScrollY
+        const resolvedIdx = computeShowcaseScrollIndex({
+          runwayTop: runwayTopAtTarget,
+          stickyTop,
+          stepSpan,
+          total,
+        })
+        expect(resolvedIdx).toBe(idx)
+      }
     }
   })
 
   it('computes safe fallback navbar clearance when DOM measurement is unavailable', () => {
     expect(getShowcaseNavbarClearance({ viewportWidth: 1280, navbarBottom: null })).toBe(88)
-    expect(getShowcaseNavbarClearance({ viewportWidth: 390, navbarBottom: null })).toBe(76)
+    expect(getShowcaseNavbarClearance({ viewportWidth: 390, navbarBottom: null })).toBe(74)
     expect(getShowcaseNavbarClearance({ viewportWidth: 1280, navbarBottom: 82 })).toBe(94)
+    expect(getShowcaseNavbarClearance({ viewportWidth: 390, navbarBottom: 68 })).toBe(78)
   })
 })
