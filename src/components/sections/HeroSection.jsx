@@ -9,6 +9,7 @@ import {
 import { DEFAULT_PORTFOLIO, resolveHeadlineParts } from '../../data/defaultPortfolio.js'
 import { renderRichText } from '../../utils/richText.jsx'
 import { getSkillLogoUrl, shuffleArray } from '../../data/skillLogos.js'
+import { isHeroHeadlineInView } from '../../utils/viewportReveal.js'
 
 const TYPEWRITER_SPEED = 55
 const TYPEWRITER_RESTART_DELAY = 7000
@@ -172,7 +173,9 @@ export function HeroSection({
 
   const typewriterTimerRef = useRef(null)
   const restartTypingRef = useRef(null)
+  const isTypingActiveRef = useRef(false)
   const heroSectionRef = useRef(null)
+  const heroHeadlineStageRef = useRef(null)
   const heroMeasureRef = useRef(null)
 
   const clearTypewriterTimer = useCallback(() => {
@@ -182,17 +185,45 @@ export function HeroSection({
     }
   }, [])
 
-  // Unstoppable typewriter loop: always runs (never disabled by prefers-reduced-motion,
-  // scroll position, or tab visibility) and continuously re-types after the read pause.
+  const isHeroCurrentlyInView = useCallback(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return false
+    }
+    const heroEl = heroSectionRef.current
+    const headlineEl = heroHeadlineStageRef.current
+    if (!heroEl && !headlineEl) return false
+    return isHeroHeadlineInView(
+      heroEl ? heroEl.getBoundingClientRect() : null,
+      headlineEl ? headlineEl.getBoundingClientRect() : null,
+      window.innerHeight || document.documentElement?.clientHeight || 0,
+      { isDocumentHidden: Boolean(document.hidden) }
+    )
+  }, [])
+
+  const stopTyping = useCallback(() => {
+    clearTypewriterTimer()
+    isTypingActiveRef.current = false
+    setTypedCount(null)
+  }, [clearTypewriterTimer])
+
+  // Continuous typewriter loop while viewing the hero section (never blocked by
+  // reduced-motion settings; immediately stops if the user scrolls past the hero).
   const restartTyping = useCallback(() => {
     clearTypewriterTimer()
-    if (typeof window === 'undefined' || !heroText) {
+    if (typeof window === 'undefined' || !heroText || !isHeroCurrentlyInView()) {
+      isTypingActiveRef.current = false
+      setTypedCount(null)
       return
     }
+    isTypingActiveRef.current = true
     setTypedCount(0)
 
     let currentCount = 0
     const typeNextCharacter = () => {
+      if (!isTypingActiveRef.current || !isHeroCurrentlyInView()) {
+        stopTyping()
+        return
+      }
       currentCount += 1
       setTypedCount(currentCount)
 
@@ -203,7 +234,11 @@ export function HeroSection({
         )
       } else {
         typewriterTimerRef.current = window.setTimeout(() => {
-          restartTypingRef.current?.()
+          if (isTypingActiveRef.current && isHeroCurrentlyInView()) {
+            restartTypingRef.current?.()
+          } else {
+            stopTyping()
+          }
         }, TYPEWRITER_RESTART_DELAY)
       }
     }
@@ -212,57 +247,83 @@ export function HeroSection({
       typeNextCharacter,
       TYPEWRITER_SPEED
     )
-  }, [clearTypewriterTimer, heroText])
+  }, [clearTypewriterTimer, heroText, isHeroCurrentlyInView, stopTyping])
 
   useEffect(() => {
     restartTypingRef.current = restartTyping
   }, [restartTyping])
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !heroText) {
+    const heroElement = heroSectionRef.current
+    const headlineElement = heroHeadlineStageRef.current
+    if ((!heroElement && !headlineElement) || typeof window === 'undefined' || !heroText) {
       return undefined
     }
 
-    // Start typing immediately on mount (SSR renders full H1; client begins typing right away).
-    const startId = window.setTimeout(() => {
-      restartTypingRef.current?.()
-    }, 0)
-
-    // Self-heal if a browser suspended timers during OS sleep or bfcache restore.
-    const ensureRunning = () => {
-      if (!document.hidden && !typewriterTimerRef.current) {
-        restartTypingRef.current?.()
+    const syncVisibility = () => {
+      const visible = isHeroCurrentlyInView()
+      if (visible) {
+        if (!isTypingActiveRef.current || !typewriterTimerRef.current) {
+          restartTypingRef.current?.()
+        }
+      } else if (isTypingActiveRef.current || typewriterTimerRef.current) {
+        stopTyping()
       }
     }
 
-    const handlePageShow = (event) => {
-      if (event?.persisted || !typewriterTimerRef.current) {
-        restartTypingRef.current?.()
-      }
+    // Evaluate immediately on mount so typing starts right away when viewing the hero
+    // and stays completely stopped if the user landed below the hero (e.g. #projects).
+    const initialId = window.setTimeout(syncVisibility, 0)
+
+    let observer = null
+    if (typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(syncVisibility, {
+        threshold: [0, 0.05],
+      })
+      if (headlineElement) observer.observe(headlineElement)
+      if (heroElement) observer.observe(heroElement)
     }
 
-    document.addEventListener('visibilitychange', ensureRunning)
-    window.addEventListener('pageshow', handlePageShow)
-    window.addEventListener('focus', ensureRunning)
+    let scrollRafId = null
+    const handleScrollOrResize = () => {
+      if (scrollRafId !== null) return
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null
+        syncVisibility()
+      })
+    }
+
+    window.addEventListener('scroll', handleScrollOrResize, { passive: true })
+    window.addEventListener('resize', handleScrollOrResize, { passive: true })
+    document.addEventListener('visibilitychange', syncVisibility)
+    window.addEventListener('pageshow', syncVisibility)
 
     return () => {
-      window.clearTimeout(startId)
-      document.removeEventListener('visibilitychange', ensureRunning)
-      window.removeEventListener('pageshow', handlePageShow)
-      window.removeEventListener('focus', ensureRunning)
+      window.clearTimeout(initialId)
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId)
+      }
+      window.removeEventListener('scroll', handleScrollOrResize)
+      window.removeEventListener('resize', handleScrollOrResize)
+      document.removeEventListener('visibilitychange', syncVisibility)
+      window.removeEventListener('pageshow', syncVisibility)
+      observer?.disconnect()
+      isTypingActiveRef.current = false
       clearTypewriterTimer()
     }
-  }, [clearTypewriterTimer, heroText])
+  }, [clearTypewriterTimer, heroText, isHeroCurrentlyInView, stopTyping])
 
   useEffect(() => {
     if (restartSignal > 0 && typeof window !== 'undefined') {
       const id = window.setTimeout(() => {
-        restartTypingRef.current?.()
-      }, 0)
+        if (isHeroCurrentlyInView()) {
+          restartTypingRef.current?.()
+        }
+      }, 60)
       return () => window.clearTimeout(id)
     }
     return undefined
-  }, [restartSignal])
+  }, [isHeroCurrentlyInView, restartSignal])
 
   const headlineSplit = useMemo(
     () => resolveHeadlineParts(heroText, hero?.accentPhrase),
@@ -334,9 +395,11 @@ export function HeroSection({
     }
   }
 
-  const heroHeadingHeight =
-    isTyping && activeLineLayout
-      ? activeLineLayout.heights[activeLineCount - 1]
+  // Reserve the full measured headline height so typing never shifts or bounces
+  // any content below the headline (description, CTAs, or lower page sections).
+  const fullHeadlineHeight =
+    activeLineLayout && activeLineLayout.heights.length > 0
+      ? activeLineLayout.heights[activeLineLayout.heights.length - 1]
       : null
   const renderedHeroLines =
     isTyping && activeLineLayout
@@ -427,7 +490,17 @@ export function HeroSection({
             )}
           </p>
 
-          <div className="hero-headline-stage" data-reveal="up" data-reveal-order="3">
+          <div
+            ref={heroHeadlineStageRef}
+            className="hero-headline-stage"
+            data-reveal="up"
+            data-reveal-order="3"
+            style={
+              fullHeadlineHeight !== null
+                ? { minHeight: `${Math.ceil(fullHeadlineHeight)}px` }
+                : undefined
+            }
+          >
             <div
               className="hero-measure"
               aria-hidden="true"
@@ -436,17 +509,7 @@ export function HeroSection({
               {renderHeadlineParts(headlineSplit)}
             </div>
 
-            <h1
-              aria-label={heroText}
-              className={
-                heroHeadingHeight !== null ? 'hero-headline-animated' : undefined
-              }
-              style={
-                heroHeadingHeight !== null
-                  ? { height: `${heroHeadingHeight}px` }
-                  : undefined
-              }
-            >
+            <h1 aria-label={heroText}>
               {!isTyping ? (
                 <span className="hero-typewriter">
                   {renderHeadlineParts(headlineSplit)}

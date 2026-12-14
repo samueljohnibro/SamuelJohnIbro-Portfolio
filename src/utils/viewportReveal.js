@@ -16,6 +16,35 @@ export function isRectInViewport(
 }
 
 /**
+ * Determine whether the hero headline is actively visible in the viewport.
+ * Returns false once the user scrolls past the hero headline or hides the tab,
+ * so the hero typewriter only runs while actually viewing the hero section.
+ */
+export function isHeroHeadlineInView(
+  heroRect,
+  headlineRect,
+  viewportHeight,
+  { isDocumentHidden = false, minVisiblePx = 12 } = {}
+) {
+  if (isDocumentHidden || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return false
+  }
+  const target =
+    headlineRect && (headlineRect.width > 0 || headlineRect.height > 0)
+      ? headlineRect
+      : heroRect
+  if (!target || (target.width <= 0 && target.height <= 0)) {
+    return false
+  }
+  const heroVisible =
+    !heroRect ||
+    (heroRect.bottom > minVisiblePx && heroRect.top < viewportHeight - minVisiblePx)
+  const headlineVisible =
+    target.bottom > minVisiblePx && target.top < viewportHeight - minVisiblePx
+  return Boolean(heroVisible && headlineVisible)
+}
+
+/**
  * Sort reveal candidates in natural visual reading order:
  * 1. Explicit priority descending (e.g. sticky navbar leads softly)
  * 2. Top row band ascending (top-to-bottom visually)

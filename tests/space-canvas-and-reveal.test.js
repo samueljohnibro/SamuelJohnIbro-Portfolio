@@ -7,6 +7,7 @@ import {
 } from '../src/utils/spaceCanvasLifecycle.js'
 import {
   computeRevealSchedule,
+  isHeroHeadlineInView,
   isRectInViewport,
   sortRevealCandidates,
 } from '../src/utils/viewportReveal.js'
@@ -122,8 +123,45 @@ describe('Priority-first viewport & ordered scroll reveal scheduler', () => {
   })
 })
 
-describe('HeroSection unstoppable typewriter animation guard', () => {
-  it('never disables or stops the hero typing loop via reduced-motion, scroll-exit, or tab-hidden guards', () => {
+describe('HeroSection viewport-scoped zero-shift typewriter guard', () => {
+  it('runs only when viewing the hero headline, stops once scrolled past it, and never shifts lower layout', () => {
+    // Viewing hero headline -> active
+    expect(
+      isHeroHeadlineInView(
+        { top: 0, bottom: 720, width: 1200, height: 720 },
+        { top: 180, bottom: 380, width: 800, height: 200 },
+        900
+      )
+    ).toBe(true)
+
+    // Scrolled past hero headline (even if bottom of hero section still peeks in) -> stopped
+    expect(
+      isHeroHeadlineInView(
+        { top: -500, bottom: 220, width: 1200, height: 720 },
+        { top: -240, bottom: -40, width: 800, height: 200 },
+        900
+      )
+    ).toBe(false)
+
+    // Scrolled completely below hero section -> stopped
+    expect(
+      isHeroHeadlineInView(
+        { top: -1100, bottom: -380, width: 1200, height: 720 },
+        { top: -900, bottom: -700, width: 800, height: 200 },
+        900
+      )
+    ).toBe(false)
+
+    // Hidden browser tab -> stopped
+    expect(
+      isHeroHeadlineInView(
+        { top: 0, bottom: 720, width: 1200, height: 720 },
+        { top: 180, bottom: 380, width: 800, height: 200 },
+        900,
+        { isDocumentHidden: true }
+      )
+    ).toBe(false)
+
     const heroSource = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/sections/HeroSection.jsx'),
       'utf8'
@@ -132,9 +170,9 @@ describe('HeroSection unstoppable typewriter animation guard', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '')
     expect(codeOnly).not.toMatch(/prefers-reduced-motion/i)
-    expect(codeOnly).not.toMatch(/new\s+IntersectionObserver/)
-    expect(codeOnly).not.toMatch(/if\s*\(\s*document\.hidden\s*\)\s*\{[\s\S]{0,120}clearTypewriterTimer/)
-    expect(codeOnly).toMatch(/restartTypingRef\.current\?\.\(\)/)
+    expect(codeOnly).toMatch(/isHeroHeadlineInView/)
+    expect(codeOnly).toMatch(/stopTyping/)
+    expect(codeOnly).toMatch(/minHeight:\s*`\$\{Math\.ceil\(fullHeadlineHeight\)\}px`/)
     expect(codeOnly).toMatch(/TYPEWRITER_RESTART_DELAY/)
   })
 })
