@@ -13,7 +13,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-websites-apps',
     slug: 'websites-web-apps',
     name: 'Websites & Web Apps',
-    description: 'Fast business websites, online stores, custom web applications, dashboards, speed boosts, and ongoing care.',
+    description: 'Sub-second edge websites, global e-commerce stores & flagship full-stack web platforms engineered by a principal React & Cloudflare architect.',
     icon: '🌐',
     displayOrder: 1,
   },
@@ -21,7 +21,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-mobile-desktop',
     slug: 'mobile-desktop-apps',
     name: 'Mobile & Desktop Apps',
-    description: 'iPhone & Android apps built with Flutter, Kotlin, or Java, plus offline-ready desktop and PWA utilities.',
+    description: 'Silky-smooth iOS, Android & cross-platform apps (Flutter, Kotlin, Java) plus offline-first desktop software built to App Store & enterprise standards.',
     icon: '📱',
     displayOrder: 2,
   },
@@ -29,7 +29,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-cloud-backend',
     slug: 'cloud-apis-databases',
     name: 'Cloud, APIs & Databases',
-    description: 'AWS & Cloudflare infrastructure, fast backend APIs, payment integrations, database design, CI/CD, and bill savings.',
+    description: 'AWS-Certified cloud architecture, global Cloudflare Workers/D1/R2 systems, high-throughput APIs, universal payment gateways & zero-downtime CI/CD.',
     icon: '☁️',
     displayOrder: 3,
   },
@@ -37,7 +37,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-ai-automation',
     slug: 'ai-automation-media',
     name: 'AI, Automation & Media',
-    description: 'Smart AI assistants, photo/audio/video enhancement tools, Python task automation, prompt evaluation, and data analytics.',
+    description: 'Production LLM/RAG assistants, DF1-caliber AI photo/audio/video restoration engines, autonomous Python pipelines & ML intelligence systems.',
     icon: '🤖',
     displayOrder: 4,
   },
@@ -45,7 +45,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-qa-security',
     slug: 'testing-qa-security',
     name: 'Testing, QA & Security',
-    description: 'Thorough bug testing, automated test suites, and website/API cybersecurity audits to protect your users.',
+    description: 'Principal-level bug hunting, bulletproof automated CI test suites, and red-team cybersecurity & API hardening that locks down mission-critical apps.',
     icon: '🛡️',
     displayOrder: 5,
   },
@@ -53,7 +53,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-design-growth',
     slug: 'design-digital-growth',
     name: 'Design & Digital Growth',
-    description: 'Clean UI/UX design, modern site redesigns, Google SEO setup, social previews, and digital marketing growth.',
+    description: 'Executive-grade UI/UX product design, conversion-engineered redesigns, dominant technical SEO & full-funnel analytics that turn traffic into revenue.',
     icon: '🎨',
     displayOrder: 6,
   },
@@ -61,7 +61,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-training-it',
     slug: 'training-consulting-it',
     name: 'Training, Advice & IT Help',
-    description: 'Corporate cloud workshops, 1-on-1 coding/AWS tutoring, project planning calls, and everyday IT & email setup.',
+    description: 'Corporate AWS & engineering bootcamps, 1-on-1 elite mentorship, CTO-level MVP roadmaps, and rapid zero-stress IT & business email setup.',
     icon: '🎓',
     displayOrder: 7,
   },
@@ -69,7 +69,7 @@ export const SERVICE_CATEGORIES_SEED = [
     id: 'cat-music-audio',
     slug: 'music-audio-creative',
     name: 'Music, Audio & Creative',
-    description: 'Original beats, vocal/podcast mixing & mastering, sound cleanup, and bespoke artist websites & beat stores.',
+    description: 'Chart-ready bespoke beats, crystal-clear studio mixing & mastering, broadcast vocal cleanup, and label-grade artist hubs & beat stores (chomkaMUSIC™).',
     icon: '🎵',
     displayOrder: 8,
   },
@@ -142,6 +142,153 @@ export const GUIDED_SERVICE_GOALS = [
   },
 ]
 
+const CATEGORY_EXTREME_SCALE_TIERS = {
+  'cat-websites-apps': {
+    micro: {
+      name: 'Quick Win / Micro',
+      description: 'Ultra-fast single section, quick upgrade, or focused web deliverable built to principal-engineer quality.',
+      features: ['Fast 24–72h turnaround', 'Single focused page, section or critical fix', 'Mobile-optimized & clean code', 'Direct founder execution'],
+      deliveryTimeLabel: '1–3 days',
+      revisionsLabel: '1 revision',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Enterprise Flagship',
+      description: 'Mission-critical multi-region platform engineered for massive scale, zero downtime, global payments & executive handoff.',
+      features: ['Multi-region edge architecture & custom CMS', 'Bank-grade security, RBAC & automated CI/CD', 'Full analytics, multi-currency & custom integrations', '90-day priority principal-engineer SLA & team training'],
+      deliveryTimeLabel: '4–8 weeks',
+      revisionsLabel: 'Unlimited during sprint',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-mobile-desktop': {
+    micro: {
+      name: 'Quick Prototype / Micro Fix',
+      description: 'Interactive clickable screen flow, rapid bug squash, or focused single-feature mobile/desktop delivery.',
+      features: ['Interactive prototype or focused feature build', 'Clean Flutter / Kotlin / desktop architecture', 'Fast 2–4 day delivery', 'Direct engineering review'],
+      deliveryTimeLabel: '2–4 days',
+      revisionsLabel: '1 revision',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Multi-Platform Ecosystem',
+      description: 'Full flagship iOS + Android + Web/Cloud ecosystem built to scale to hundreds of thousands of active users.',
+      features: ['iOS + Android + scalable cloud backend & admin', 'App Store & Play Store launch management', 'Offline sync, real-time push & automated testing', '90-day priority SLA & engineering handoff'],
+      deliveryTimeLabel: '6–10 weeks',
+      revisionsLabel: 'Unlimited during sprint',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-cloud-backend': {
+    micro: {
+      name: 'Quick Cloud / API Micro-Task',
+      description: 'Targeted single endpoint, webhook fix, DNS/SSL hardening, or focused AWS/Cloudflare tune-up.',
+      features: ['Rapid 24–48h resolution', 'Single endpoint, DNS, SSL or query fix', 'Zero-downtime safe rollout', 'Clear technical handoff notes'],
+      deliveryTimeLabel: '1–2 days',
+      revisionsLabel: '1 revision',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Mission-Critical Architecture',
+      description: 'Enterprise-grade multi-region AWS & Cloudflare infrastructure with high availability, automated failover & compliance readiness.',
+      features: ['Multi-region HA architecture & Infrastructure-as-Code', 'Enterprise IAM, WAF, DDoS & secrets hardening', 'Automated CI/CD, observability & disaster recovery', '90-day principal cloud architect advisory SLA'],
+      deliveryTimeLabel: '3–6 weeks',
+      revisionsLabel: 'Unlimited during sprint',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-ai-automation': {
+    micro: {
+      name: 'Quick AI / Micro-Task',
+      description: 'Single-batch photo/audio restore, focused Python script, or rapid custom AI prompt/tool setup.',
+      features: ['Fast 24–48h execution', 'Single script, micro-batch or focused AI workflow', 'Clean reproducible setup', 'Plain-English walkthrough'],
+      deliveryTimeLabel: '1–2 days',
+      revisionsLabel: '1 revision',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Enterprise AI Platform',
+      description: 'Bespoke production AI & media engineering platform with multi-provider failover, RAG pipelines, safety evals & high-throughput scale.',
+      features: ['Multi-model failover (Gemini, OpenAI, Claude) & RAG', 'Automated safety guardrails & eval test harness', 'Custom web dashboard, API & cloud scaling', '90-day priority AI engineering SLA & team training'],
+      deliveryTimeLabel: '4–8 weeks',
+      revisionsLabel: 'Unlimited during sprint',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-qa-security': {
+    micro: {
+      name: 'Rapid Smoke & Security Check',
+      description: 'Fast expert sweep of your critical flows, headers, or checkout to catch urgent blockers immediately.',
+      features: ['24–48h rapid expert inspection', 'Critical bug & security header checklist', 'Prioritized action steps', 'Direct founder summary'],
+      deliveryTimeLabel: '1–2 days',
+      revisionsLabel: '1 checkup',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Enterprise Red-Team & CI Gate',
+      description: 'Exhaustive penetration-style audit, full live vulnerability remediation, WAF/IAM lockdown & automated end-to-end CI test suite.',
+      features: ['Deep web, API, auth & cloud security review', 'Hands-on remediation of all findings + retest', 'Full automated unit + API + Playwright CI gate', 'Executive sign-off report & 90-day security watch'],
+      deliveryTimeLabel: '3–5 weeks',
+      revisionsLabel: 'Full remediation cycle',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-design-growth': {
+    micro: {
+      name: 'Quick Visual / SEO Polish',
+      description: 'High-impact hero redesign, social card upgrade, or rapid Google indexing & metadata tune-up.',
+      features: ['24–72h fast turnaround', 'Focused high-conversion screen or SEO fix', 'Clean production-ready assets', 'Immediate visual lift'],
+      deliveryTimeLabel: '1–3 days',
+      revisionsLabel: '2 revisions',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Flagship Brand & Growth Suite',
+      description: 'Complete multi-platform design system, flagship product overhaul, dominant technical SEO & full-funnel conversion architecture.',
+      features: ['Complete Figma design system & clickable prototype', 'Full-site conversion redesign & brand kit', 'Technical SEO, structured data & multi-channel pixels', '90-day growth optimization & executive review'],
+      deliveryTimeLabel: '4–6 weeks',
+      revisionsLabel: 'Unlimited during sprint',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-training-it': {
+    micro: {
+      name: 'Express 30-Min Rescue / Micro Help',
+      description: 'Rapid live 1-on-1 problem solving, domain/email quick fix, or laser-focused technical clarity call.',
+      features: ['Fast scheduling & direct founder access', 'Solve one urgent blocker or question cleanly', 'Written recap & action checklist', 'Zero fluff — instant clarity'],
+      deliveryTimeLabel: 'Same day – 24h',
+      revisionsLabel: 'Follow-up note included',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Organization Bootcamp & CTO Advisory',
+      description: 'Multi-day bespoke AWS, full-stack & AI transformation program for teams plus ongoing executive architecture guidance.',
+      features: ['Custom multi-day curriculum & live cloud labs', 'Up to 50+ engineers with recordings & playbooks', 'Live architecture review of your real systems', '90-day executive CTO advisory retainer'],
+      deliveryTimeLabel: '2–6 weeks',
+      revisionsLabel: 'Tailored to org goals',
+      priceMultiplier: 3.5,
+    },
+  },
+  'cat-music-audio': {
+    micro: {
+      name: 'Quick Studio / Single Lease',
+      description: 'Fast studio vocal cleanup, radio-ready quick master, or accessible non-exclusive beat lease.',
+      features: ['24–48h studio turnaround', 'Crystal-clear WAV delivery', 'Industry-grade chomkaMUSIC™ polish', 'Streaming-ready loudness'],
+      deliveryTimeLabel: '1–2 days',
+      revisionsLabel: '1 revision',
+      priceMultiplier: 0.35,
+    },
+    grand: {
+      name: 'Grand Album / EP Executive Production',
+      description: 'Full multi-track bespoke production, full stem mixing & mastering, 100% exclusive commercial buyout & flagship artist release hub.',
+      features: ['Multi-track custom production & executive direction', 'Full stem mixing, radio/Dolby-caliber mastering', '100% exclusive rights + complete trackout stems', 'Bespoke release hub / EPK & priority studio access'],
+      deliveryTimeLabel: '3–6 weeks',
+      revisionsLabel: 'Unlimited until release-ready',
+      priceMultiplier: 3.5,
+    },
+  },
+}
+
 function makePackages(serviceId, tiers) {
   return tiers.map((t, idx) => ({
     id: `${serviceId}-pkg-${idx + 1}`,
@@ -154,7 +301,7 @@ function makePackages(serviceId, tiers) {
     revisionsLabel: t.revisionsLabel || '2 revisions',
     priceMultiplier: t.priceMultiplier,
     isRecommended: Boolean(t.isRecommended),
-    displayOrder: idx,
+    displayOrder: idx + 1,
   }))
 }
 
@@ -169,7 +316,44 @@ function makeAddons(serviceId, addons) {
   }))
 }
 
-export const SERVICES_CATALOG_SEED = [
+function expandServiceToFullScaleSpectrum(service) {
+  const scaleConfig =
+    CATEGORY_EXTREME_SCALE_TIERS[service.categoryId] ||
+    CATEGORY_EXTREME_SCALE_TIERS['cat-websites-apps']
+  const existing = Array.isArray(service.packages) ? service.packages : []
+  const microPkg = {
+    id: `${service.id}-pkg-0`,
+    slug: 'quick-win-micro',
+    name: scaleConfig.micro.name,
+    description: scaleConfig.micro.description,
+    features: scaleConfig.micro.features,
+    deliverables: scaleConfig.micro.features,
+    deliveryTimeLabel: scaleConfig.micro.deliveryTimeLabel,
+    revisionsLabel: scaleConfig.micro.revisionsLabel,
+    priceMultiplier: scaleConfig.micro.priceMultiplier,
+    isRecommended: false,
+    displayOrder: 0,
+  }
+  const grandPkg = {
+    id: `${service.id}-pkg-5`,
+    slug: 'grand-enterprise-flagship',
+    name: scaleConfig.grand.name,
+    description: scaleConfig.grand.description,
+    features: scaleConfig.grand.features,
+    deliverables: scaleConfig.grand.features,
+    deliveryTimeLabel: scaleConfig.grand.deliveryTimeLabel,
+    revisionsLabel: scaleConfig.grand.revisionsLabel,
+    priceMultiplier: scaleConfig.grand.priceMultiplier,
+    isRecommended: false,
+    displayOrder: existing.length + 1,
+  }
+  return {
+    ...service,
+    packages: [microPkg, ...existing, grandPkg],
+  }
+}
+
+const RAW_SERVICES_CATALOG_SEED = [
   // =========================================================================
   // 1. WEBSITES & WEB APPS
   // =========================================================================
@@ -2211,6 +2395,10 @@ export const SERVICES_CATALOG_SEED = [
     ]),
   },
 ]
+
+export const SERVICES_CATALOG_SEED = RAW_SERVICES_CATALOG_SEED.map(
+  expandServiceToFullScaleSpectrum
+)
 
 /**
  * Complete Business Resource Register Seed (32 realistic resources covering EVERY tool,

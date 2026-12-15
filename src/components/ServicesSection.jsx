@@ -149,6 +149,7 @@ export function ServicesSection({
   const [multiBrowseIdxByStep, setMultiBrowseIdxByStep] = useState({})
   const [configByServiceId, setConfigByServiceId] = useState({})
   const [serviceDetailsOpen, setServiceDetailsOpen] = useState(false)
+  const [allDetailsExpanded, setAllDetailsExpanded] = useState(false)
 
   // Optional collapsed quick search
   const [searchOpen, setSearchOpen] = useState(false)
@@ -511,6 +512,61 @@ export function ServicesSection({
         )
       : ''
 
+  // Build compact live customizable-detail chips shown right on Step 2 in default state
+  // so every user immediately sees WHICH details exist and can tap any one to customize!
+  const inlineCustomizableItems = customSteps.map((step, stepIndex) => {
+    if (step.kind === 'package') {
+      return {
+        id: step.id,
+        label: 'Scale & Level',
+        value: selectedPackage?.name || 'Standard',
+        sub: packages.length >= 5 ? 'Micro → Grand Enterprise' : `${packages.length} tiers`,
+        stepIndex,
+      }
+    }
+    if (step.kind === 'addons') {
+      return {
+        id: step.id,
+        label: 'Extra Add-ons',
+        value:
+          chosenAddonsList.length > 0
+            ? `${chosenAddonsList.length} added`
+            : `Optional (${compatibleAddons.length})`,
+        sub: '',
+        stepIndex,
+      }
+    }
+    const g = step.group
+    const picked = (g.choices || []).filter((c) => g.activeChoiceIds.includes(c.id))
+    let valueLabel = 'Optional'
+    if (g.mode === 'multi') {
+      valueLabel =
+        picked.length === 0
+          ? `Optional (${(g.choices || []).length})`
+          : picked.length === 1
+            ? picked[0].label
+            : `${picked.length} selected`
+    } else if (picked[0]) {
+      valueLabel = picked[0].label
+    }
+    return {
+      id: step.id,
+      label: g.label,
+      value: valueLabel,
+      sub: step.parentChoiceLabel ? `↳ ${step.parentChoiceLabel}` : '',
+      stepIndex,
+    }
+  })
+
+  const DEFAULT_INLINE_CHIPS = 4
+  const visibleInlineItems = allDetailsExpanded
+    ? inlineCustomizableItems
+    : inlineCustomizableItems.slice(0, DEFAULT_INLINE_CHIPS)
+  const hiddenInlineCount = Math.max(
+    0,
+    inlineCustomizableItems.length - visibleInlineItems.length
+  )
+
   return (
     <section
       id="services"
@@ -519,11 +575,10 @@ export function ServicesSection({
     >
       <SectionHeader
         label={servicesSection?.label || 'SERVICES'}
-        heading={servicesSection?.heading || 'Services & solutions.'}
+        heading={servicesSection?.heading || 'Elite engineering & studio services.'}
         headingId="services-heading"
         intro={
-          servicesSection?.intro ||
-          'Start in two clicks with recommended defaults, or step through each card to tailor every detail — all right here.'
+          'Built directly by Samuel John-Ibro (chomkaTECH™) — AWS-Certified Cloud Architect, Principal Full-Stack & Mobile Builder, AI/Media Engineer, Security Specialist & Music Producer. From 24-hour micro-wins to mission-critical enterprise platforms, with live market-allocated smart pricing.'
         }
         aside={
           services.length > 0 ? (
@@ -779,8 +834,8 @@ export function ServicesSection({
                 </span>
                 <h3 className="fifa-question-title">Which service fits best?</h3>
                 <p className="fifa-question-sub">
-                  Hit <strong>Quick Start</strong> to use our recommended setup right away, or{' '}
-                  <strong>Customize</strong> to tweak every detail.
+                  Recommended defaults are ready below — tap any detail to scale from a{' '}
+                  <strong>Quick Micro Win</strong> up to <strong>Grand Enterprise</strong>, or pay right away.
                 </p>
               </div>
 
@@ -792,12 +847,16 @@ export function ServicesSection({
                 onChangeIndex={(nextIdx) => {
                   setServiceIdx(nextIdx)
                   setServiceDetailsOpen(false)
+                  setAllDetailsExpanded(false)
                 }}
                 renderCard={(svc, { isActive }) => {
                   const isCurSvc = svc.id === activeService.id
                   const priceLabel = isCurSvc && displayTotalMinor > 0
                     ? formatMinorMoney(displayTotalMinor, activeCur)
                     : describeServicePrice(svc, activeCur, fxRates)
+                  const svcMinMinor = Number(svc.minPriceMinor || 0)
+                  const svcMaxMinor = Number(svc.maxPriceMinor || 0)
+                  const hasRange = svcMinMinor > 0 && svcMaxMinor > svcMinMinor
                   return (
                     <div className={`fifa-option-card is-service-card${isActive ? ' is-active' : ''}`}>
                       <div className="fifa-card-top-badges">
@@ -813,7 +872,26 @@ export function ServicesSection({
                       {isActive && (
                         <div className="fifa-card-default-note">
                           <span>
-                            Default ready: <strong>{selectedPackage?.name || 'Standard'}</strong>
+                            {hasRange ? (
+                              <>
+                                Flexible scale:{' '}
+                                <strong>
+                                  {formatMinorMoney(
+                                    convertSignedMinor(svcMinMinor, svc.currency || 'USD', activeCur, fxRates),
+                                    activeCur
+                                  )}
+                                  {' – '}
+                                  {formatMinorMoney(
+                                    convertSignedMinor(svcMaxMinor, svc.currency || 'USD', activeCur, fxRates),
+                                    activeCur
+                                  )}
+                                </strong>
+                              </>
+                            ) : (
+                              <>
+                                Default ready: <strong>{selectedPackage?.name || 'Standard'}</strong>
+                              </>
+                            )}
                           </span>
                           <button
                             type="button"
@@ -849,12 +927,60 @@ export function ServicesSection({
                     </ul>
                   )}
                   <p className="fifa-details-peek-meta">
-                    All payment methods supported · Live local currency ({activeCur})
+                    Principal-level direct delivery by Samuel John-Ibro · Smart market &amp; resource allocated pricing ({activeCur})
                   </p>
                 </div>
               )}
 
-              {/* THE FIFA QUICK-MATCH DUAL ACTION BAR */}
+              {/* DEFAULT-VISIBLE COMPACT EXPANDABLE CUSTOMIZABLE DETAILS STRIP
+                  Shows every customizable detail immediately so users know exactly what can be tweaked! */}
+              {inlineCustomizableItems.length > 0 && (
+                <div className="fifa-inline-customizer" role="region" aria-label="Customizable service details">
+                  <div className="fifa-inline-customizer-head">
+                    <span className="fifa-inline-customizer-title">
+                      Customize any detail <small>(or keep defaults &amp; pay now)</small>
+                    </span>
+                    {inlineCustomizableItems.length > DEFAULT_INLINE_CHIPS && (
+                      <button
+                        type="button"
+                        className="fifa-inline-link"
+                        aria-expanded={allDetailsExpanded}
+                        onClick={() => setAllDetailsExpanded((v) => !v)}
+                      >
+                        {allDetailsExpanded
+                          ? 'Show fewer ▴'
+                          : `+ ${hiddenInlineCount} more detail${hiddenInlineCount > 1 ? 's' : ''} ▾`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="fifa-inline-detail-chips">
+                    {visibleInlineItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="fifa-inline-detail-chip"
+                        onClick={() => {
+                          setCustomStepIdx(item.stepIndex)
+                          setServiceDetailsOpen(false)
+                          setPhase('customize')
+                        }}
+                      >
+                        <span className="fifa-inline-chip-label">
+                          {item.label}
+                          {item.sub ? <em> {item.sub}</em> : null}
+                        </span>
+                        <span className="fifa-inline-chip-val-row">
+                          <strong>{item.value}</strong>
+                          <span className="fifa-inline-chip-edit" aria-hidden="true">✎</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* CLEAN ACTION BAR: Back | Quick Start & Pay */}
               <div className="fifa-action-bar">
                 <button
                   type="button"
@@ -862,25 +988,13 @@ export function ServicesSection({
                   onClick={() => {
                     setPhase('category')
                     setServiceDetailsOpen(false)
+                    setAllDetailsExpanded(false)
                   }}
                 >
                   ← Back
                 </button>
 
                 <div className="fifa-dual-actions">
-                  {customSteps.length > 0 && (
-                    <button
-                      type="button"
-                      className="secondary-button fifa-customize-btn"
-                      onClick={() => {
-                        setCustomStepIdx(0)
-                        setServiceDetailsOpen(false)
-                        setPhase('customize')
-                      }}
-                    >
-                      Customize Details ⚙
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="primary-button fifa-primary-cta"
@@ -1334,6 +1448,17 @@ export function ServicesSection({
               </div>
             </div>
           )}
+
+          {/* Subtle Principal Authority & Smart-Pricing Strip at the Base of the Dock */}
+          <div
+            className="fifa-authority-strip"
+            aria-label="Engineering credentials and pricing guarantee"
+          >
+            <span>✦ Direct Principal Engineer Delivery</span>
+            <span>⚡ Micro Tasks → Grand Enterprise Scale</span>
+            <span>📊 Live Resource &amp; Market Smart Pricing</span>
+            <span>🌍 Every Payment Method Accepted</span>
+          </div>
         </div>
       )}
 

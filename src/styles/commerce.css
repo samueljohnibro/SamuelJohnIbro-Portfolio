@@ -3138,3 +3138,137 @@
     text-align: center;
   }
 }
+
+/* Default-Visible Compact Expandable Customizable-Details Strip on Step 2 */
+.fifa-inline-customizer {
+  max-width: 760px;
+  width: 100%;
+  margin: -2px auto 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 155, 60, 0.24);
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fifa-inline-customizer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fifa-inline-customizer-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f3d085;
+}
+
+.fifa-inline-customizer-title small {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #a3a3a3;
+}
+
+.fifa-inline-detail-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 7px;
+}
+
+.fifa-inline-detail-chip {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 163, 163, 0.22);
+  background: rgba(12, 12, 18, 0.85);
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.fifa-inline-detail-chip:hover {
+  border-color: rgba(200, 155, 60, 0.82);
+  background: rgba(200, 155, 60, 0.12);
+  transform: translateY(-1px);
+}
+
+.fifa-inline-chip-label {
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #a3a3a3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fifa-inline-chip-label em {
+  font-style: normal;
+  text-transform: none;
+  color: #c9a763;
+}
+
+.fifa-inline-chip-val-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fifa-inline-chip-val-row strong {
+  font-size: 0.8rem;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fifa-inline-chip-edit {
+  font-size: 0.74rem;
+  color: #f3d085;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* Principal Authority & Smart-Pricing Footer Strip inside Wizard Shell */
+.fifa-authority-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 18px;
+  padding: 10px 16px;
+  border-top: 1px solid rgba(163, 163, 163, 0.12);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #bdbdbd;
+}
+
+.fifa-authority-strip span {
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .fifa-inline-detail-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fifa-authority-strip {
+    justify-content: flex-start;
+    gap: 5px 12px;
+    font-size: 0.69rem;
+  }
+}

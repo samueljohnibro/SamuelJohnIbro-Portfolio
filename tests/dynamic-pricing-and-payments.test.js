@@ -79,12 +79,18 @@ describe('Comprehensive Services Catalogue, Self-Learning Dynamic Pricing & Univ
     expect(pubData.services.length).toBe(SERVICES_CATALOG_SEED.length)
     expect(pubData.fx?.rates?.NGN).toBeGreaterThan(0)
 
-    // Every service has compiled positive prices, plain-English summary, and 3 packages
+    // Every service has compiled positive prices, plain-English summary, and full 5-tier Micro -> Grand Enterprise spectrum
     for (const svc of pubData.services) {
       expect(svc.basePriceMinor).toBeGreaterThan(0)
       expect(svc.plainEnglishSummary.length).toBeGreaterThan(15)
-      expect(svc.packages.length).toBeGreaterThanOrEqual(3)
+      expect(svc.packages.length).toBe(5)
       expect(svc.autoPricingEnabled).toBe(true)
+      const firstPkg = svc.packages[0]
+      const lastPkg = svc.packages[svc.packages.length - 1]
+      expect(firstPkg.priceMinor).toBeGreaterThan(0)
+      expect(lastPkg.priceMinor).toBeGreaterThan(firstPkg.priceMinor * 3)
+      expect(svc.minPriceMinor).toBe(firstPkg.priceMinor)
+      expect(svc.maxPriceMinor).toBe(lastPkg.priceMinor)
     }
 
     // All 32 resources and their allocations are pre-populated in Admin Resource Register

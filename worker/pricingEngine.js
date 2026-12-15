@@ -35,7 +35,7 @@ import {
 
 const PRICING_CONFIG_KEY = 'pricing_engine_config_v1'
 const FX_CACHE_KEY = 'fx_rates_cache_v2'
-const CATALOG_SEEDED_KEY = 'services_catalog_seeded_v2'
+const CATALOG_SEEDED_KEY = 'services_catalog_seeded_v3'
 
 export const DEFAULT_PRICING_ENGINE_CONFIG = {
   autoSyncEnabled: true,
@@ -831,10 +831,14 @@ export async function compileDynamicServicePrices(
           : currentBaseMinor > 0 && Number(pkg.price_minor || 0) > 0
             ? Number((Number(pkg.price_minor) / currentBaseMinor).toFixed(3))
             : fallbackMult
-      const nextPkgPrice = roundToFriendlyMinorPrice(
-        Math.round(compiledPriceMinor * inferredMult),
-        normalizeCurrency(pkg.currency || svcCurrency)
+      const pkgCur = normalizeCurrency(pkg.currency || svcCurrency)
+      const proportionalFloorMinor =
+        costFloorSvcMinor > 0 ? Math.round(costFloorSvcMinor * inferredMult) : 0
+      const rawTierTarget = Math.max(
+        proportionalFloorMinor,
+        Math.round(compiledPriceMinor * inferredMult)
       )
+      const nextPkgPrice = roundToFriendlyMinorPrice(rawTierTarget, pkgCur)
       return {
         id: pkg.id,
         name: pkg.name,
@@ -1048,9 +1052,12 @@ export async function seedComprehensiveServicesAndResourcesIfNeeded(
     stmts.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO service_categories (
+          `INSERT INTO service_categories (
             id, slug, name, description, icon, display_order, is_visible, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            description = excluded.description,
+            updated_at = excluded.updated_at`
         )
         .bind(
           cat.id,
@@ -1161,11 +1168,17 @@ export async function seedComprehensiveServicesAndResourcesIfNeeded(
       stmts.push(
         db
           .prepare(
-            `INSERT OR IGNORE INTO service_packages (
+            `INSERT INTO service_packages (
               id, service_id, name, slug, description, features_json, deliverables_json,
               delivery_time_label, revisions_label, currency, price_minor,
               is_available, is_recommended, display_order, created_at, updated_at, price_multiplier
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, 1, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, 1, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              display_order = excluded.display_order,
+              price_multiplier = CASE
+                WHEN service_packages.price_multiplier <= 0 THEN excluded.price_multiplier
+                ELSE service_packages.price_multiplier
+              END`
           )
           .bind(
             pkg.id,
