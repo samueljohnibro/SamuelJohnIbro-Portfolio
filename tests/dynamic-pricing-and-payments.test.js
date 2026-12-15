@@ -8,6 +8,7 @@ import {
 import {
   SERVICE_OPTION_TREES,
   buildDefaultOptionSelections,
+  flattenActiveOptionSteps,
   getServiceOptionTree,
   resolveActiveOptionNodes,
 } from '../src/data/serviceOptionTrees.js'
@@ -386,6 +387,26 @@ describe('Comprehensive Services Catalogue, Self-Learning Dynamic Pricing & Univ
     )
     expect(portfolioSwitch.selectedDetails.some((d) => d.choiceId === 'paid-booking')).toBe(false)
     expect(portfolioSwitch.optionTotalMinor).toBe(0)
+
+    // 2b. Sequential one-question-at-a-time flattener dynamically inserts/removes follow-up steps
+    const bookingSteps = flattenActiveOptionSteps(deepBooking.activeGroups)
+    expect(bookingSteps.map((s) => s.group.id)).toEqual([
+      'site-purpose',
+      'booking-payment',
+      'booking-alerts',
+      'content-readiness',
+      'site-extras',
+    ])
+    expect(bookingSteps[1].parentChoiceLabel).toBe('Bookings & Appointments')
+    expect(bookingSteps[2].parentChoiceLabel).toBe('Yes — collect deposit or fee')
+
+    const portfolioSteps = flattenActiveOptionSteps(portfolioSwitch.activeGroups)
+    expect(portfolioSteps.map((s) => s.group.id)).toEqual([
+      'site-purpose',
+      'page-count',
+      'content-readiness',
+      'site-extras',
+    ])
 
     // 3. End-to-end Worker API: GET /api/services includes optionGroups & POST /api/orders prices nested options server-side
     const { env } = createTestEnv()

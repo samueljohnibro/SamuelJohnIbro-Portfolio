@@ -1497,6 +1497,33 @@ export function resolveActiveOptionNodes(
 }
 
 /**
+ * Flatten the currently active nested option tree depth-first into an ordered sequence
+ * of one-question-at-a-time wizard steps. Only active branches appear, so sub-questions
+ * dynamically enter/leave the sequence based on the user's choices.
+ */
+export function flattenActiveOptionSteps(activeGroups = [], parentChoiceLabel = '') {
+  const steps = []
+  for (const group of activeGroups || []) {
+    steps.push({
+      kind: 'option',
+      id: `opt-${group.id}`,
+      group,
+      parentChoiceLabel,
+    })
+    if (Array.isArray(group.activeChildren) && group.activeChildren.length > 0) {
+      const primaryActive = group.choices.find((c) => group.activeChoiceIds.includes(c.id))
+      steps.push(
+        ...flattenActiveOptionSteps(
+          group.activeChildren,
+          primaryActive?.label || parentChoiceLabel
+        )
+      )
+    }
+  }
+  return steps
+}
+
+/**
  * Format selected option details into a clean multi-line summary for quotes & emails.
  */
 export function formatSelectedOptionsSummary(selectedDetails = []) {

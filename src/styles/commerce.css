@@ -2286,3 +2286,818 @@
     text-align: center;
   }
 }
+
+/* ==========================================================================
+   FIFA QUICK-MATCH STYLE SEQUENTIAL CARD CAROUSEL WIZARD
+   ========================================================================== */
+
+.fifa-wizard-shell {
+  margin-top: 16px;
+  border-radius: 20px;
+  border: 1px solid rgba(200, 155, 60, 0.28);
+  background: radial-gradient(
+      circle at 50% 0%,
+      rgba(200, 155, 60, 0.08) 0%,
+      rgba(16, 16, 22, 0.96) 58%,
+      rgba(10, 10, 14, 0.98) 100%
+    );
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  overflow: hidden;
+}
+
+.fifa-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid rgba(163, 163, 163, 0.12);
+  background: rgba(255, 255, 255, 0.02);
+  flex-wrap: wrap;
+}
+
+.fifa-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fifa-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9e9e9e;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fifa-crumb span {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e5e5;
+  font-size: 0.68rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fifa-crumb.is-done {
+  color: #d4d4d4;
+}
+
+.fifa-crumb.is-done:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.fifa-crumb.is-current {
+  color: #f3d085;
+  border-color: rgba(200, 155, 60, 0.45);
+  background: rgba(200, 155, 60, 0.12);
+  cursor: default;
+}
+
+.fifa-crumb.is-current span {
+  background: rgba(200, 155, 60, 0.9);
+  color: #0a0a0d;
+}
+
+.fifa-crumb-sep {
+  color: #5a5a5a;
+  font-size: 0.85rem;
+}
+
+.fifa-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.fifa-live-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 155, 60, 0.34);
+  background: rgba(200, 155, 60, 0.09);
+  font-size: 0.74rem;
+  color: #bcbcbc;
+}
+
+.fifa-live-pill strong {
+  color: #f3d085;
+  font-size: 0.82rem;
+}
+
+.fifa-search-toggle {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(163, 163, 163, 0.24);
+  background: rgba(255, 255, 255, 0.03);
+  color: #d4d4d4;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fifa-search-toggle:hover,
+.fifa-search-toggle.is-open {
+  border-color: rgba(200, 155, 60, 0.6);
+  color: #f3d085;
+}
+
+/* Optional Quick Search Strip */
+.fifa-quick-search-bar {
+  padding: 10px 18px 12px;
+  border-bottom: 1px solid rgba(163, 163, 163, 0.14);
+  background: rgba(0, 0, 0, 0.34);
+}
+
+.fifa-quick-search-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(200, 155, 60, 0.4);
+  background: #0b0b0f;
+  color: #ffffff;
+  font-size: 0.85rem;
+}
+
+.fifa-quick-search-input:focus {
+  outline: none;
+  border-color: #f3d085;
+}
+
+.fifa-quick-search-results {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fifa-search-hit {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(163, 163, 163, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fifa-search-hit:hover {
+  border-color: rgba(200, 155, 60, 0.6);
+  background: rgba(200, 155, 60, 0.12);
+}
+
+.fifa-search-hit strong {
+  display: block;
+  font-size: 0.84rem;
+}
+
+.fifa-search-hit small {
+  font-size: 0.72rem;
+  color: #a3a3a3;
+}
+
+.fifa-search-hit-price {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f3d085;
+  white-space: nowrap;
+}
+
+.fifa-search-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 4px;
+  font-size: 0.82rem;
+  color: #b5b5b5;
+}
+
+/* Main Step Stage */
+.fifa-step-body {
+  padding: 20px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fifa-question-head {
+  text-align: center;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.fifa-step-kicker-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.fifa-step-kicker {
+  display: inline-block;
+  font-size: 0.71rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #f3d085;
+}
+
+.fifa-branch-context {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(110, 20, 41, 0.36);
+  border: 1px solid rgba(200, 155, 60, 0.34);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #f5deb0;
+}
+
+.fifa-question-title {
+  margin: 5px 0 0;
+  font-size: clamp(1.22rem, 2.3vw, 1.56rem);
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.fifa-question-sub {
+  margin: 5px 0 0;
+  font-size: 0.86rem;
+  color: #b8b8b8;
+  line-height: 1.45;
+}
+
+/* Coverflow 3-Card Stage (Prev Left | Center Active | Next Right) */
+.fifa-carousel {
+  outline: none;
+  user-select: none;
+}
+
+.fifa-carousel-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 44px;
+}
+
+.fifa-nav-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  background: rgba(15, 15, 21, 0.92);
+  color: #f3d085;
+  font-size: 1.45rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.fifa-nav-arrow:hover:not(:disabled) {
+  border-color: #f3d085;
+  background: rgba(200, 155, 60, 0.22);
+  color: #ffffff;
+  transform: translateY(-50%) scale(1.06);
+}
+
+.fifa-nav-arrow:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.fifa-nav-prev {
+  left: 0;
+}
+
+.fifa-nav-next {
+  right: 0;
+}
+
+.fifa-carousel-track {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.32fr) minmax(0, 0.62fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.fifa-carousel-track.is-single {
+  grid-template-columns: minmax(0, 460px);
+  justify-content: center;
+}
+
+.fifa-carousel-track.is-single .fifa-card-slot.is-side {
+  display: none;
+}
+
+.fifa-card-slot {
+  min-width: 0;
+  display: flex;
+}
+
+.fifa-card-slot.is-center {
+  z-index: 3;
+}
+
+.fifa-center-shell {
+  width: 100%;
+  display: flex;
+  cursor: pointer;
+}
+
+.fifa-card-slot.is-side {
+  align-items: center;
+  overflow: hidden;
+}
+
+.fifa-side-clickable {
+  width: 100%;
+  display: flex;
+  cursor: pointer;
+  opacity: 0.44;
+  transform: scale(0.9);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.fifa-card-slot.is-left .fifa-side-clickable {
+  transform-origin: right center;
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.18) 0%, #000 58%);
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.18) 0%, #000 58%);
+}
+
+.fifa-card-slot.is-right .fifa-side-clickable {
+  transform-origin: left center;
+  mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.18) 0%, #000 58%);
+  -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.18) 0%, #000 58%);
+}
+
+.fifa-side-clickable:hover {
+  opacity: 0.78;
+  transform: scale(0.93);
+}
+
+.fifa-side-spacer {
+  width: 100%;
+}
+
+/* Individual Choice Card */
+.fifa-option-card {
+  width: 100%;
+  min-height: 176px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(163, 163, 163, 0.2);
+  background: linear-gradient(160deg, rgba(28, 28, 36, 0.94) 0%, rgba(14, 14, 19, 0.98) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.fifa-option-card.is-active {
+  border-color: rgba(200, 155, 60, 0.8);
+  background: linear-gradient(155deg, rgba(36, 30, 22, 0.96) 0%, rgba(18, 15, 22, 0.98) 100%);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(200, 155, 60, 0.24) inset;
+}
+
+.fifa-option-card.is-active:hover {
+  border-color: #f3d085;
+  transform: translateY(-2px);
+}
+
+.fifa-option-card.is-picked-multi {
+  border-color: rgba(134, 239, 172, 0.75);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(134, 239, 172, 0.25) inset;
+}
+
+.fifa-card-icon {
+  font-size: 2rem;
+  line-height: 1;
+  margin-bottom: 2px;
+}
+
+.fifa-card-top-badges {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fifa-pill-soft {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cccccc;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.fifa-pill-gold {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(200, 155, 60, 0.22);
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  color: #f3d085;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.fifa-pill-price {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #f3d085;
+  white-space: nowrap;
+}
+
+.fifa-card-title {
+  margin: 0;
+  font-size: clamp(1rem, 1.7vw, 1.2rem);
+  color: #ffffff;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.fifa-card-desc {
+  margin: 0;
+  font-size: 0.83rem;
+  color: #c2c2c2;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.fifa-card-mini-list {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.78rem;
+  color: #d6d6d6;
+  text-align: left;
+}
+
+.fifa-card-footer-tag {
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #a8a8a8;
+}
+
+.fifa-branch-hint {
+  color: #f3d085;
+}
+
+.fifa-multi-toggle-hint {
+  color: #86efac;
+}
+
+.fifa-card-default-note {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(163, 163, 163, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: #bcbcbc;
+}
+
+.fifa-card-default-note strong {
+  color: #ffffff;
+}
+
+/* Dots & Counter */
+.fifa-carousel-dots-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.fifa-carousel-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fifa-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: width 0.18s ease, background 0.18s ease;
+}
+
+.fifa-dot.is-active {
+  width: 22px;
+  background: #f3d085;
+}
+
+.fifa-carousel-counter {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #9e9e9e;
+  font-variant-numeric: tabular-nums;
+}
+
+.fifa-multi-status {
+  margin: -6px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #86efac;
+}
+
+/* On-Demand Service Deliverables Peek */
+.fifa-details-peek {
+  max-width: 520px;
+  margin: -4px auto 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(163, 163, 163, 0.18);
+  background: rgba(0, 0, 0, 0.36);
+  font-size: 0.8rem;
+  color: #d4d4d4;
+}
+
+.fifa-details-peek ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 5px 12px;
+}
+
+.fifa-details-peek-meta {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(163, 163, 163, 0.12);
+  font-size: 0.74rem;
+  color: #9e9e9e;
+}
+
+/* Action Bar */
+.fifa-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(163, 163, 163, 0.12);
+}
+
+.fifa-action-bar.is-centered {
+  justify-content: center;
+}
+
+.fifa-back-btn {
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 163, 163, 0.24);
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fifa-back-btn:hover {
+  border-color: rgba(200, 155, 60, 0.55);
+  color: #ffffff;
+}
+
+.fifa-dual-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.fifa-primary-cta {
+  padding: 11px 22px;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+
+.fifa-customize-btn,
+.fifa-skip-pay-btn {
+  padding: 10px 15px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.fifa-quiet-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: -6px;
+  font-size: 0.78rem;
+  color: #777777;
+}
+
+.fifa-inline-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f3d085;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fifa-inline-link:hover {
+  text-decoration: underline;
+}
+
+/* Final Summary Card */
+.fifa-summary-card {
+  max-width: 640px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(200, 155, 60, 0.42);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fifa-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fifa-summary-chip {
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 163, 163, 0.22);
+  background: rgba(15, 15, 21, 0.8);
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.fifa-summary-chip:hover {
+  border-color: rgba(200, 155, 60, 0.75);
+  background: rgba(200, 155, 60, 0.12);
+}
+
+.fifa-summary-chip small {
+  font-size: 0.67rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #a3a3a3;
+}
+
+.fifa-summary-chip strong {
+  font-size: 0.8rem;
+  color: #f3d085;
+}
+
+.fifa-summary-total-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(163, 163, 163, 0.16);
+  flex-wrap: wrap;
+}
+
+.fifa-summary-total-label {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #a3a3a3;
+}
+
+.fifa-summary-total-value {
+  display: inline-block;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #ffffff;
+  margin-right: 10px;
+}
+
+.fifa-summary-deposit {
+  font-size: 0.78rem;
+  color: #f3d085;
+  font-weight: 600;
+}
+
+.fifa-summary-eta {
+  font-size: 0.8rem;
+  color: #c8c8c8;
+}
+
+@media (max-width: 780px) {
+  .fifa-step-body {
+    padding: 16px 14px 16px;
+  }
+
+  .fifa-carousel-stage {
+    padding: 4px 34px;
+  }
+
+  .fifa-carousel-track {
+    grid-template-columns: minmax(0, 0.22fr) minmax(0, 1.56fr) minmax(0, 0.22fr);
+    gap: 8px;
+  }
+
+  .fifa-nav-arrow {
+    width: 32px;
+    height: 32px;
+    font-size: 1.25rem;
+  }
+
+  .fifa-option-card {
+    min-height: 164px;
+    padding: 14px 14px;
+  }
+
+  .fifa-card-slot.is-side .fifa-card-desc,
+  .fifa-card-slot.is-side .fifa-card-mini-list,
+  .fifa-card-slot.is-side .fifa-card-default-note,
+  .fifa-card-slot.is-side .fifa-card-footer-tag {
+    display: none;
+  }
+
+  .fifa-action-bar {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .fifa-dual-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fifa-back-btn {
+    text-align: center;
+  }
+}

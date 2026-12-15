@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { GUIDED_SERVICE_GOALS } from '../data/servicesCatalogSeed.js'
 import {
   buildDefaultOptionSelections,
+  flattenActiveOptionSteps,
   getServiceOptionTree,
   resolveActiveOptionNodes,
 } from '../data/serviceOptionTrees.js'
@@ -13,8 +13,8 @@ import {
   formatMinorMoney,
 } from '../data/servicesMeta.js'
 import { useAutoVisitorCurrency } from '../hooks/useAutoVisitorCurrency.js'
+import { ServiceCardCarousel } from './ServiceCardCarousel.jsx'
 import { ServiceCheckoutModal } from './ServiceCheckoutModal.jsx'
-import { ServiceOptionTreePicker } from './ServiceOptionTreePicker.jsx'
 import { SectionHeader } from './ui/SectionHeader.jsx'
 
 export function ServiceCard({
@@ -108,372 +108,27 @@ function convertSignedMinor(minor, fromCur, toCur, fxRates) {
   )
 }
 
-function FocusedServiceStudio({
-  service,
-  displayCurrency,
-  fxRates,
-  onStartCheckout,
-}) {
-  const packages = Array.isArray(service.packages) ? service.packages : []
-  const addons = Array.isArray(service.addons) ? service.addons : []
+function formatSignedDeltaLabel(deltaMinor, baseCur, displayCur, fxRates) {
+  const val = Number(deltaMinor || 0)
+  if (val === 0) return 'Included'
+  const sign = val < 0 ? '-' : '+'
+  const absConverted =
+    baseCur === displayCur
+      ? Math.abs(val)
+      : convertMinorMoney(Math.abs(val), baseCur, displayCur, fxRates, {
+          friendlyRound: true,
+        })
+  return `${sign}${formatMinorMoney(absConverted, displayCur)}`
+}
+
+function createDefaultConfigForService(service) {
+  const packages = Array.isArray(service?.packages) ? service.packages : []
   const optionTree = getServiceOptionTree(service)
-
-  const [selectedPackageId, setSelectedPackageId] = useState(
-    () => packages.find((p) => p.isRecommended)?.id || packages[0]?.id || ''
-  )
-  const [optionSelections, setOptionSelections] = useState(() =>
-    buildDefaultOptionSelections(optionTree)
-  )
-  const [selectedAddons, setSelectedAddons] = useState({})
-  const [detailsOpen, setDetailsOpen] = useState(false)
-  const [addonsOpen, setAddonsOpen] = useState(false)
-
-  const baseCur = service.currency || 'USD'
-  const activeCur = String(displayCurrency || baseCur).toUpperCase()
-  const selectedPackage = packages.find((p) => p.id === selectedPackageId) || null
-  const compatibleAddons = addons.filter(
-    (a) =>
-      !a.compatiblePackageIds?.length ||
-      !selectedPackage ||
-      a.compatiblePackageIds.includes(selectedPackage.id)
-  )
-
-  const baseUnitMinor = selectedPackage
-    ? Number(selectedPackage.priceMinor || 0)
-    : Number(service.basePriceMinor || service.minPriceMinor || 0)
-
-  const resolvedTree = resolveActiveOptionNodes(
-    optionTree,
-    optionSelections,
-    baseUnitMinor,
-    baseCur
-  )
-
-  const chosenAddonsList = compatibleAddons
-    .filter((a) => a.isRequired || selectedAddons[a.id])
-    .map((a) => ({ addon: a, quantity: Number(selectedAddons[a.id]?.quantity || 1) }))
-
-  const rawBreakdown = computeServiceOrderBreakdown({
-    service,
-    selectedPackage,
-    selectedAddons: chosenAddonsList,
-    selectedOptions: optionSelections,
-    quantity: 1,
-  })
-
-  const cvt = (m) => convertSignedMinor(m, rawBreakdown.currency, activeCur, fxRates)
-  const displayTotalMinor =
-    rawBreakdown.currency === activeCur
-      ? rawBreakdown.totalMinor
-      : Math.max(
-          0,
-          cvt(rawBreakdown.subtotalMinor) +
-            cvt(rawBreakdown.optionTotalMinor) +
-            cvt(rawBreakdown.addonTotalMinor) +
-            (rawBreakdown.taxMinor > 0 ? cvt(rawBreakdown.taxMinor) : 0)
-        )
-
-  const displayDepositMinor =
-    service.depositType === 'percent' && Number(service.depositValue || 0) > 0
-      ? Math.round((displayTotalMinor * Math.min(100, Number(service.depositValue))) / 100)
-      : service.depositType === 'fixed' && Number(service.depositValue || 0) > 0
-        ? Math.min(displayTotalMinor, cvt(service.depositValue))
-        : displayTotalMinor
-
-  const hasDepositOption =
-    service.depositType &&
-    service.depositType !== 'none' &&
-    displayDepositMinor > 0 &&
-    displayDepositMinor < displayTotalMinor
-
-  const handleSelectOption = (groupId, choiceId, isMulti) => {
-    setOptionSelections((prev) => {
-      const next = { ...prev }
-      if (isMulti) {
-        const current = Array.isArray(prev[groupId]) ? prev[groupId] : []
-        next[groupId] = current.includes(choiceId)
-          ? current.filter((id) => id !== choiceId)
-          : [...current, choiceId]
-      } else {
-        next[groupId] = choiceId
-      }
-      return next
-    })
+  return {
+    packageId: packages.find((p) => p.isRecommended)?.id || packages[0]?.id || '',
+    options: buildDefaultOptionSelections(optionTree),
+    addons: {},
   }
-
-  const handleToggleAddon = (addon) => {
-    if (addon.isRequired) return
-    setSelectedAddons((prev) => {
-      const next = { ...prev }
-      if (next[addon.id]) delete next[addon.id]
-      else next[addon.id] = { quantity: 1 }
-      return next
-    })
-  }
-
-  const isUnavailable = service.availabilityStatus === 'unavailable'
-  const selectedAddonCount = chosenAddonsList.length
-  const summaryParts = [
-    selectedPackage?.name,
-    ...resolvedTree.selectedDetails.map((d) => d.choiceLabel),
-    ...chosenAddonsList.map((a) => a.addon.name),
-  ].filter(Boolean)
-
-  const triggerCheckout = (mode, startAtDetails = false) => {
-    onStartCheckout({
-      service,
-      mode,
-      startAtDetails,
-      initialPackageId: selectedPackage?.id || '',
-      initialOptions: optionSelections,
-      initialAddons: selectedAddons,
-    })
-  }
-
-  return (
-    <div className="svc-spotlight-body">
-      {/* Focused Service Compact Header */}
-      <div className="svc-spotlight-head">
-        <div className="svc-spotlight-title-col">
-          <div className="svc-spotlight-meta-row">
-            <span className="service-category-pill">
-              {service.categoryName || 'Service'}
-            </span>
-            {(selectedPackage?.deliveryTimeLabel || service.deliveryTimeLabel) && (
-              <span className="svc-spotlight-eta">
-                ⏱ {selectedPackage?.deliveryTimeLabel || service.deliveryTimeLabel}
-              </span>
-            )}
-            {service.autoPricingEnabled && (
-              <span className="svc-live-market-dot" title="Price updates dynamically with market rates & real resource costs">
-                ● Live market pricing
-              </span>
-            )}
-          </div>
-          <h3 className="svc-spotlight-title">{service.title}</h3>
-          <p className="svc-spotlight-summary">
-            {service.plainEnglishSummary || service.shortDescription || service.tagline}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          className={`svc-details-toggle-btn${detailsOpen ? ' is-open' : ''}`}
-          aria-expanded={detailsOpen}
-          onClick={() => setDetailsOpen((o) => !o)}
-        >
-          {detailsOpen ? 'Hide details ▴' : 'More details ▾'}
-        </button>
-      </div>
-
-      {/* On-Demand Expandable Details (collapsed by default to keep space minimal) */}
-      {detailsOpen && (
-        <div className="svc-spotlight-details-drawer">
-          {service.detailedDescription && (
-            <p className="svc-details-long">{service.detailedDescription}</p>
-          )}
-          <div className="svc-details-columns">
-            {(selectedPackage?.deliverables?.length > 0 || service.deliverables?.length > 0) && (
-              <div>
-                <strong>What you get</strong>
-                <ul>
-                  {(selectedPackage?.deliverables?.length
-                    ? selectedPackage.deliverables
-                    : service.deliverables
-                  ).map((item, i) => (
-                    <li key={i}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <div>
-              <strong>Good to know</strong>
-              <ul>
-                {(selectedPackage?.revisionsLabel || service.revisionsLabel) && (
-                  <li>
-                    Revisions: {selectedPackage?.revisionsLabel || service.revisionsLabel}
-                  </li>
-                )}
-                {service.relatedSkillNames?.length > 0 && (
-                  <li>Tools & skills: {service.relatedSkillNames.slice(0, 6).join(', ')}</li>
-                )}
-                <li>
-                  All payment types accepted: Cards, Apple/Google Pay, Bank Transfer, Mobile Money, PayPal, Crypto & Invoice.
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Compact Inline Configurator: Tier + Nested Cascading Options + Collapsible Extras */}
-      <div className="svc-builder-stack">
-        {packages.length > 0 && (
-          <div className="svc-tier-block">
-            <div className="svc-opt-group-head">
-              <span className="svc-opt-group-label">Scope / Package</span>
-              {selectedPackage?.description && (
-                <span className="svc-tier-active-note">{selectedPackage.description}</span>
-              )}
-            </div>
-            <div className="svc-tier-pills" role="radiogroup" aria-label="Choose package scope">
-              {packages.map((pkg) => {
-                const isSelected = pkg.id === selectedPackage?.id
-                const pkgDisplayMinor = convertSignedMinor(
-                  pkg.priceMinor,
-                  pkg.currency || baseCur,
-                  activeCur,
-                  fxRates
-                )
-                return (
-                  <button
-                    key={pkg.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    className={`svc-tier-pill${isSelected ? ' is-selected' : ''}`}
-                    onClick={() => setSelectedPackageId(pkg.id)}
-                  >
-                    <span className="svc-tier-pill-top">
-                      <strong>{pkg.name}</strong>
-                      {pkg.isRecommended && <span className="svc-tier-star">Popular</span>}
-                    </span>
-                    <span className="svc-tier-pill-price">
-                      {formatMinorMoney(pkgDisplayMinor, activeCur)}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Nested Cascading Options (Option -> Sub-option -> Sub-sub-option where needed) */}
-        <ServiceOptionTreePicker
-          activeGroups={resolvedTree.activeGroups}
-          baseCurrency={baseCur}
-          displayCurrency={activeCur}
-          fxRates={fxRates}
-          onSelectChoice={handleSelectOption}
-        />
-
-        {/* Collapsible Optional Add-ons (keeps UI ultra-clean unless opened) */}
-        {compatibleAddons.length > 0 && (
-          <div className="svc-addons-accordion">
-            <button
-              type="button"
-              className={`svc-addons-toggle${addonsOpen || selectedAddonCount > 0 ? ' is-active' : ''}`}
-              aria-expanded={addonsOpen}
-              onClick={() => setAddonsOpen((o) => !o)}
-            >
-              <span>
-                {addonsOpen ? '▾' : '+'} Optional add-ons ({compatibleAddons.length})
-              </span>
-              {selectedAddonCount > 0 && (
-                <span className="svc-addons-badge">{selectedAddonCount} added</span>
-              )}
-            </button>
-
-            {addonsOpen && (
-              <div className="svc-addons-chips">
-                {compatibleAddons.map((addon) => {
-                  const checked = Boolean(addon.isRequired || selectedAddons[addon.id])
-                  const addonPriceLabel =
-                    addon.pricingModel === 'percentage'
-                      ? `+${(Number(addon.priceMinor || 0) / 100).toFixed(0)}%`
-                      : `+${formatMinorMoney(
-                          convertSignedMinor(
-                            addon.priceMinor,
-                            addon.currency || baseCur,
-                            activeCur,
-                            fxRates
-                          ),
-                          activeCur
-                        )}`
-                  return (
-                    <button
-                      key={addon.id}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      className={`svc-opt-pill${checked ? ' is-selected' : ''}`}
-                      onClick={() => handleToggleAddon(addon)}
-                    >
-                      <span className="svc-opt-pill-main">
-                        <span className="svc-opt-check" aria-hidden="true">
-                          {checked ? '✓' : '+'}
-                        </span>
-                        <span className="svc-opt-pill-label">{addon.name}</span>
-                      </span>
-                      <span className="svc-opt-pill-delta">{addonPriceLabel}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Compact Action Footer: Live Total + Breadcrumb Trail + 1-Click Pay / Quote / Call */}
-      <div className="svc-spotlight-footer">
-        <div className="svc-spotlight-total-col">
-          <div className="svc-spotlight-price-line">
-            <span className="svc-spotlight-total-label">Estimated Total</span>
-            <strong className="svc-spotlight-total-amount">
-              {displayTotalMinor > 0
-                ? formatMinorMoney(displayTotalMinor, activeCur)
-                : describeServicePrice(service, activeCur, fxRates)}
-            </strong>
-            {hasDepositOption && (
-              <span className="svc-spotlight-deposit-note">
-                or {formatMinorMoney(displayDepositMinor, activeCur)} deposit
-              </span>
-            )}
-          </div>
-          {summaryParts.length > 0 && (
-            <p className="svc-spotlight-trail" title={summaryParts.join(' · ')}>
-              {summaryParts.join(' · ')}
-            </p>
-          )}
-        </div>
-
-        <div className="svc-spotlight-actions">
-          <button
-            type="button"
-            className="svc-subtle-action-btn"
-            onClick={() => triggerCheckout('quote', false)}
-          >
-            Free Quote
-          </button>
-          <button
-            type="button"
-            className="svc-subtle-action-btn"
-            onClick={() => triggerCheckout('call', false)}
-          >
-            Book Call
-          </button>
-          <button
-            type="button"
-            className="primary-button svc-pay-cta"
-            disabled={isUnavailable}
-            onClick={() => triggerCheckout('order', true)}
-          >
-            {isUnavailable
-              ? 'Unavailable'
-              : `Continue to Pay ${
-                  displayTotalMinor > 0
-                    ? `(${formatMinorMoney(
-                        hasDepositOption ? displayDepositMinor : displayTotalMinor,
-                        activeCur
-                      )})`
-                    : ''
-                } →`}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 export function ServicesSection({
@@ -485,11 +140,20 @@ export function ServicesSection({
   onNavigate,
   onModalOpenChange,
 }) {
-  const [activeCategory, setActiveCategory] = useState('all')
-  const [focusedServiceId, setFocusedServiceId] = useState('')
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [helperOpen, setHelperOpen] = useState(false)
-  const [search, setSearch] = useState('')
+  // Sequence phases: 'category' -> 'service' -> 'customize' (1 question at a time) -> 'summary'
+  const [phase, setPhase] = useState('category')
+  const [categoryIdx, setCategoryIdx] = useState(0)
+  const [serviceIdx, setServiceIdx] = useState(0)
+  const [customStepIdx, setCustomStepIdx] = useState(0)
+  const [multiBrowseIdxByStep, setMultiBrowseIdxByStep] = useState({})
+  const [configByServiceId, setConfigByServiceId] = useState({})
+  const [serviceDetailsOpen, setServiceDetailsOpen] = useState(false)
+
+  // Optional collapsed quick search
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef(null)
+
   const {
     currency: displayCurrency,
     autoCurrency,
@@ -511,148 +175,282 @@ export function ServicesSection({
     initialAddons: null,
   })
 
-  const pickerWrapRef = useRef(null)
-  const searchInputRef = useRef(null)
-
   useEffect(() => {
     onModalOpenChange?.(modalState.open)
   }, [modalState.open, onModalOpenChange])
 
-  // Close floating combobox on outside click or Escape
-  useEffect(() => {
-    if (!pickerOpen) return undefined
-    const handlePointerDown = (e) => {
-      if (pickerWrapRef.current && !pickerWrapRef.current.contains(e.target)) {
-        setPickerOpen(false)
-      }
-    }
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setPickerOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [pickerOpen])
-
-  const resolvedCategories = useMemo(() => {
-    if (Array.isArray(categories) && categories.length > 0) {
-      return categories
-    }
-    const map = new Map()
-    for (const svc of services) {
-      if (!svc.categorySlug && !svc.categoryId) continue
-      const key = svc.categorySlug || svc.categoryId
-      if (!map.has(key)) {
-        map.set(key, {
-          id: svc.categoryId || key,
-          slug: svc.categorySlug || key,
-          name: svc.categoryName || 'Services',
-          icon: '',
-        })
-      }
-    }
-    return Array.from(map.values())
-  }, [categories, services])
-
-  const categoryIconMap = useMemo(() => {
-    const m = new Map()
-    for (const c of resolvedCategories) {
-      if (c.slug) m.set(c.slug, c.icon || '')
-      if (c.id) m.set(c.id, c.icon || '')
-    }
-    return m
-  }, [resolvedCategories])
-
-  const countsByCategory = useMemo(() => {
-    const map = new Map()
+  // Derive active categories with at least 1 published service
+  const activeCategories = useMemo(() => {
+    const counts = new Map()
     for (const svc of services) {
       const slug = svc.categorySlug || svc.categoryId || ''
-      if (slug) map.set(slug, (map.get(slug) || 0) + 1)
+      if (slug) counts.set(slug, (counts.get(slug) || 0) + 1)
     }
-    return map
-  }, [services])
 
-  const categoryServices = useMemo(() => {
-    if (activeCategory === 'all') return services
+    const source =
+      Array.isArray(categories) && categories.length > 0
+        ? categories
+        : Array.from(
+            new Map(
+              services
+                .filter((s) => s.categorySlug || s.categoryId)
+                .map((s) => [
+                  s.categorySlug || s.categoryId,
+                  {
+                    id: s.categoryId || s.categorySlug,
+                    slug: s.categorySlug || s.categoryId,
+                    name: s.categoryName || 'Services',
+                    description: '',
+                    icon: '✦',
+                  },
+                ])
+            ).values()
+          )
+
+    return source
+      .map((cat) => {
+        const key = cat.slug || cat.id
+        return { ...cat, key, serviceCount: counts.get(key) || 0 }
+      })
+      .filter((c) => c.serviceCount > 0)
+  }, [categories, services])
+
+  const safeCategoryIdx =
+    activeCategories.length > 0
+      ? Math.max(0, Math.min(activeCategories.length - 1, categoryIdx))
+      : 0
+  const currentCategory = activeCategories[safeCategoryIdx] || null
+
+  const servicesInCategory = useMemo(() => {
+    if (!currentCategory) return services
     return services.filter(
-      (svc) => svc.categorySlug === activeCategory || svc.categoryId === activeCategory
+      (s) =>
+        s.categorySlug === currentCategory.slug ||
+        s.categoryId === currentCategory.id
     )
-  }, [services, activeCategory])
+  }, [services, currentCategory])
 
-  const searchableServices = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return categoryServices
-    return services.filter((svc) =>
-      [
-        svc.title,
-        svc.tagline,
-        svc.plainEnglishSummary,
-        svc.shortDescription,
-        svc.categoryName,
-        ...(svc.deliverables || []),
-        ...(svc.relatedSkillNames || []),
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(q)
-    )
-  }, [categoryServices, services, search])
+  const safeServiceIdx =
+    servicesInCategory.length > 0
+      ? Math.max(0, Math.min(servicesInCategory.length - 1, serviceIdx))
+      : 0
+  const activeService = servicesInCategory[safeServiceIdx] || services[0] || null
 
-  const focusedService = useMemo(() => {
-    if (services.length === 0) return null
-    const exact = categoryServices.find((s) => s.id === focusedServiceId)
-    if (exact) return exact
-    const anyExact = services.find((s) => s.id === focusedServiceId)
-    if (anyExact && activeCategory === 'all') return anyExact
-    return categoryServices[0] || services[0]
-  }, [services, categoryServices, focusedServiceId, activeCategory])
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return []
+    return services
+      .filter((svc) =>
+        [
+          svc.title,
+          svc.tagline,
+          svc.plainEnglishSummary,
+          svc.shortDescription,
+          svc.categoryName,
+          ...(svc.deliverables || []),
+          ...(svc.relatedSkillNames || []),
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 6)
+  }, [services, searchQuery])
 
   if (servicesSection?.visible === false) {
     return null
   }
 
-  const focusedIndex = focusedService
-    ? Math.max(
-        0,
-        categoryServices.findIndex((s) => s.id === focusedService.id)
+  // Active service configuration (recommended defaults pre-selected!)
+  const activeConfig = activeService
+    ? configByServiceId[activeService.id] || createDefaultConfigForService(activeService)
+    : { packageId: '', options: {}, addons: {} }
+
+  const packages = Array.isArray(activeService?.packages) ? activeService.packages : []
+  const addons = Array.isArray(activeService?.addons) ? activeService.addons : []
+  const optionTree = getServiceOptionTree(activeService)
+  const baseCur = activeService?.currency || 'USD'
+  const activeCur = String(displayCurrency || baseCur).toUpperCase()
+
+  const selectedPackage =
+    packages.find((p) => p.id === activeConfig.packageId) ||
+    packages.find((p) => p.isRecommended) ||
+    packages[0] ||
+    null
+
+  const compatibleAddons = addons.filter(
+    (a) =>
+      !a.compatiblePackageIds?.length ||
+      !selectedPackage ||
+      a.compatiblePackageIds.includes(selectedPackage.id)
+  )
+
+  const baseUnitMinor = selectedPackage
+    ? Number(selectedPackage.priceMinor || 0)
+    : Number(activeService?.basePriceMinor || activeService?.minPriceMinor || 0)
+
+  const resolvedTree = resolveActiveOptionNodes(
+    optionTree,
+    activeConfig.options,
+    baseUnitMinor,
+    baseCur
+  )
+
+  const chosenAddonsList = compatibleAddons
+    .filter((a) => a.isRequired || activeConfig.addons?.[a.id])
+    .map((a) => ({
+      addon: a,
+      quantity: Number(activeConfig.addons?.[a.id]?.quantity || 1),
+    }))
+
+  const rawBreakdown = activeService
+    ? computeServiceOrderBreakdown({
+        service: activeService,
+        selectedPackage,
+        selectedAddons: chosenAddonsList,
+        selectedOptions: activeConfig.options,
+        quantity: 1,
+      })
+    : { currency: activeCur, subtotalMinor: 0, optionTotalMinor: 0, addonTotalMinor: 0, taxMinor: 0, totalMinor: 0, depositDueMinor: 0 }
+
+  const cvt = (m) => convertSignedMinor(m, rawBreakdown.currency, activeCur, fxRates)
+  const displayTotalMinor =
+    rawBreakdown.currency === activeCur
+      ? rawBreakdown.totalMinor
+      : Math.max(
+          0,
+          cvt(rawBreakdown.subtotalMinor) +
+            cvt(rawBreakdown.optionTotalMinor) +
+            cvt(rawBreakdown.addonTotalMinor) +
+            (rawBreakdown.taxMinor > 0 ? cvt(rawBreakdown.taxMinor) : 0)
+        )
+
+  const displayDepositMinor =
+    activeService?.depositType === 'percent' && Number(activeService.depositValue || 0) > 0
+      ? Math.round((displayTotalMinor * Math.min(100, Number(activeService.depositValue))) / 100)
+      : activeService?.depositType === 'fixed' && Number(activeService.depositValue || 0) > 0
+        ? Math.min(displayTotalMinor, cvt(activeService.depositValue))
+        : displayTotalMinor
+
+  const hasDepositOption = Boolean(
+    activeService?.depositType &&
+      activeService.depositType !== 'none' &&
+      displayDepositMinor > 0 &&
+      displayDepositMinor < displayTotalMinor
+  )
+
+  // Dynamic sequential steps for Customize mode (1 question per screen, active branches only!)
+  const customSteps = []
+  if (packages.length > 1) {
+    customSteps.push({
+      kind: 'package',
+      id: 'step-package',
+      title: 'Pick your level',
+      subtitle: 'Our recommended level is already picked — or slide left & right to switch.',
+    })
+  }
+  const flattenedOptionSteps = flattenActiveOptionSteps(resolvedTree.activeGroups)
+  for (const st of flattenedOptionSteps) {
+    customSteps.push({
+      ...st,
+      title: st.group.label,
+      subtitle:
+        st.group.mode === 'multi'
+          ? 'Tap any extras you want to include, or skip straight ahead.'
+          : 'Slide left or right to pick what fits best.',
+    })
+  }
+  if (compatibleAddons.length > 0) {
+    customSteps.push({
+      kind: 'addons',
+      id: 'step-addons',
+      title: 'Want any extra add-ons?',
+      subtitle: 'Totally optional — tap a card to add or remove it.',
+    })
+  }
+
+  const safeCustomIdx =
+    customSteps.length > 0
+      ? Math.max(0, Math.min(customSteps.length - 1, customStepIdx))
+      : 0
+  const activeCustomStep = customSteps[safeCustomIdx] || null
+
+  const updateActiveServiceConfig = (updater) => {
+    if (!activeService) return
+    setConfigByServiceId((prev) => {
+      const current = prev[activeService.id] || createDefaultConfigForService(activeService)
+      return {
+        ...prev,
+        [activeService.id]: updater(current),
+      }
+    })
+  }
+
+  const handleSelectPackage = (pkg) => {
+    updateActiveServiceConfig((cur) => ({ ...cur, packageId: pkg.id }))
+  }
+
+  const handleSelectSingleOption = (groupId, choiceId) => {
+    updateActiveServiceConfig((cur) => ({
+      ...cur,
+      options: { ...cur.options, [groupId]: choiceId },
+    }))
+  }
+
+  const handleToggleMultiOption = (groupId, choiceId) => {
+    updateActiveServiceConfig((cur) => {
+      const existing = Array.isArray(cur.options?.[groupId]) ? cur.options[groupId] : []
+      const nextList = existing.includes(choiceId)
+        ? existing.filter((id) => id !== choiceId)
+        : [...existing, choiceId]
+      return {
+        ...cur,
+        options: { ...cur.options, [groupId]: nextList },
+      }
+    })
+  }
+
+  const handleToggleAddon = (addon) => {
+    if (addon.isRequired) return
+    updateActiveServiceConfig((cur) => {
+      const nextAddons = { ...(cur.addons || {}) }
+      if (nextAddons[addon.id]) delete nextAddons[addon.id]
+      else nextAddons[addon.id] = { quantity: 1 }
+      return { ...cur, addons: nextAddons }
+    })
+  }
+
+  const handleJumpToSearchResult = (svc) => {
+    const catIdx = activeCategories.findIndex(
+      (c) => c.slug === svc.categorySlug || c.id === svc.categoryId
+    )
+    if (catIdx >= 0) {
+      setCategoryIdx(catIdx)
+      const list = services.filter(
+        (s) =>
+          s.categorySlug === activeCategories[catIdx].slug ||
+          s.categoryId === activeCategories[catIdx].id
       )
-    : 0
-
-  const handleCategoryChange = (nextCategory) => {
-    setActiveCategory(nextCategory)
-    setSearch('')
-    const matching =
-      nextCategory === 'all'
-        ? services
-        : services.filter(
-            (s) => s.categorySlug === nextCategory || s.categoryId === nextCategory
-          )
-    if (matching[0]) {
-      setFocusedServiceId(matching[0].id)
+      const idx = list.findIndex((s) => s.id === svc.id)
+      setServiceIdx(Math.max(0, idx))
     }
+    setSearchOpen(false)
+    setSearchQuery('')
+    setServiceDetailsOpen(false)
+    setPhase('service')
   }
 
-  const handlePickService = (svc) => {
-    setFocusedServiceId(svc.id)
-    setPickerOpen(false)
-    setHelperOpen(false)
-    setSearch('')
-  }
-
-  const handleStepService = (delta) => {
-    if (categoryServices.length <= 1) return
-    const nextIdx = (focusedIndex + delta + categoryServices.length) % categoryServices.length
-    setFocusedServiceId(categoryServices[nextIdx].id)
-  }
-
-  const handlePickGuidedGoal = (goal) => {
-    handleCategoryChange(goal.categorySlug)
-    setHelperOpen(false)
-    setPickerOpen(true)
-    setTimeout(() => searchInputRef.current?.focus(), 20)
+  const openCheckout = (mode = 'order', startAtDetails = true) => {
+    if (!activeService) return
+    setModalState({
+      open: true,
+      service: activeService,
+      mode,
+      startAtDetails: mode === 'order' ? startAtDetails : false,
+      initialPackageId: selectedPackage?.id || '',
+      initialOptions: activeConfig.options,
+      initialAddons: activeConfig.addons,
+    })
   }
 
   const openCustomQuoteModal = () => {
@@ -664,32 +462,13 @@ export function ServicesSection({
         title: 'Custom Service Request',
         categoryName: 'ANY PROJECT OR HELP',
         plainEnglishSummary:
-          'Tell me what you need in plain English and I will reply with a clear price and simple way to pay.',
+          'Tell me what you need in plain English and I will reply with a clear price and easy way to pay.',
       },
       mode: 'quote',
       startAtDetails: false,
       initialPackageId: '',
       initialOptions: null,
       initialAddons: null,
-    })
-  }
-
-  const handleStartCheckout = ({
-    service,
-    mode = 'order',
-    startAtDetails = false,
-    initialPackageId = '',
-    initialOptions = null,
-    initialAddons = null,
-  }) => {
-    setModalState({
-      open: true,
-      service,
-      mode,
-      startAtDetails,
-      initialPackageId,
-      initialOptions,
-      initialAddons,
     })
   }
 
@@ -705,9 +484,30 @@ export function ServicesSection({
     })
   }
 
-  const focusedIcon = focusedService
-    ? categoryIconMap.get(focusedService.categorySlug || focusedService.categoryId) || '✦'
-    : '✦'
+  const handleAdvanceCustom = () => {
+    if (safeCustomIdx + 1 < customSteps.length) {
+      setCustomStepIdx(safeCustomIdx + 1)
+    } else {
+      setPhase('summary')
+    }
+  }
+
+  const handleBackCustom = () => {
+    if (safeCustomIdx > 0) {
+      setCustomStepIdx(safeCustomIdx - 1)
+    } else {
+      setPhase('service')
+    }
+  }
+
+  const isServiceUnavailable = activeService?.availabilityStatus === 'unavailable'
+  const payAmountLabel =
+    displayTotalMinor > 0
+      ? formatMinorMoney(
+          hasDepositOption ? displayDepositMinor : displayTotalMinor,
+          activeCur
+        )
+      : ''
 
   return (
     <section
@@ -721,7 +521,7 @@ export function ServicesSection({
         headingId="services-heading"
         intro={
           servicesSection?.intro ||
-          'Pick a service, choose the exact details you want, and pay right here — compact, clear, and zero extra pages.'
+          'Start in two clicks with recommended defaults, or step through each card to tailor every detail — all right here.'
         }
         aside={
           services.length > 0 ? (
@@ -772,217 +572,754 @@ export function ServicesSection({
 
       {loading ? (
         <div className="services-empty-state">
-          <p>Loading services & live market prices…</p>
+          <p>Loading services &amp; live local prices…</p>
         </div>
       ) : services.length === 0 ? (
         <div className="services-empty-state">
           <p>No published services yet. Publish services from the Admin Dashboard to show them here.</p>
         </div>
       ) : (
-        <div className="svc-compact-dock" data-reveal="up">
-          {/* Compact 1-Row Smart Picker Bar (Category + Searchable Service Dropdown + Helper + Stepper) */}
-          <div className="svc-picker-bar">
-            <div className="svc-picker-field svc-picker-category">
-              <label htmlFor="svc-category-dropdown">Category</label>
-              <select
-                id="svc-category-dropdown"
-                className="svc-picker-select"
-                value={activeCategory}
-                onChange={(e) => handleCategoryChange(e.target.value)}
-              >
-                <option value="all">All Categories ({services.length})</option>
-                {resolvedCategories.map((cat) => {
-                  const key = cat.slug || cat.id
-                  const count = countsByCategory.get(key) || 0
-                  if (count === 0) return null
-                  return (
-                    <option key={cat.id || key} value={key}>
-                      {cat.icon ? `${cat.icon} ` : ''}
-                      {cat.name} ({count})
-                    </option>
-                  )
-                })}
-              </select>
-            </div>
-
-            <div className="svc-picker-field svc-picker-combobox" ref={pickerWrapRef}>
-              <label htmlFor="svc-service-combobox-btn">
-                Service ({categoryServices.length} available)
-              </label>
+        <div className="fifa-wizard-shell" data-reveal="up">
+          {/* Calm Top Breadcrumb & Quick-Search Bar */}
+          <div className="fifa-topbar">
+            <nav className="fifa-breadcrumb" aria-label="Service selection progress">
               <button
-                id="svc-service-combobox-btn"
                 type="button"
-                className={`svc-combobox-trigger${pickerOpen ? ' is-open' : ''}`}
-                aria-expanded={pickerOpen}
-                aria-haspopup="listbox"
+                className={`fifa-crumb${phase === 'category' ? ' is-current' : ' is-done'}`}
                 onClick={() => {
-                  const next = !pickerOpen
-                  setPickerOpen(next)
-                  setHelperOpen(false)
+                  setPhase('category')
+                  setServiceDetailsOpen(false)
+                }}
+              >
+                <span>1</span> Area
+                {phase !== 'category' && currentCategory ? `: ${currentCategory.name}` : ''}
+              </button>
+
+              {phase !== 'category' && (
+                <>
+                  <span className="fifa-crumb-sep" aria-hidden="true">›</span>
+                  <button
+                    type="button"
+                    className={`fifa-crumb${phase === 'service' ? ' is-current' : ' is-done'}`}
+                    onClick={() => {
+                      setPhase('service')
+                      setServiceDetailsOpen(false)
+                    }}
+                  >
+                    <span>2</span> Service
+                  </button>
+                </>
+              )}
+
+              {(phase === 'customize' || phase === 'summary') && (
+                <>
+                  <span className="fifa-crumb-sep" aria-hidden="true">›</span>
+                  <button
+                    type="button"
+                    className={`fifa-crumb${phase === 'customize' ? ' is-current' : ' is-done'}`}
+                    onClick={() => setPhase('customize')}
+                  >
+                    <span>3</span>{' '}
+                    {phase === 'customize'
+                      ? `Detail ${safeCustomIdx + 1}/${customSteps.length}`
+                      : 'Customized'}
+                  </button>
+                </>
+              )}
+
+              {phase === 'summary' && (
+                <>
+                  <span className="fifa-crumb-sep" aria-hidden="true">›</span>
+                  <span className="fifa-crumb is-current">
+                    <span>✓</span> Ready
+                  </span>
+                </>
+              )}
+            </nav>
+
+            <div className="fifa-topbar-right">
+              {phase !== 'category' && displayTotalMinor > 0 && (
+                <div className="fifa-live-pill" title="Live market-adjusted total in your currency">
+                  <span>Est.</span>
+                  <strong>{formatMinorMoney(displayTotalMinor, activeCur)}</strong>
+                </div>
+              )}
+              <button
+                type="button"
+                className={`fifa-search-toggle${searchOpen ? ' is-open' : ''}`}
+                aria-expanded={searchOpen}
+                onClick={() => {
+                  const next = !searchOpen
+                  setSearchOpen(next)
                   if (next) setTimeout(() => searchInputRef.current?.focus(), 20)
                 }}
               >
-                <span className="svc-combobox-current">
-                  <span className="svc-combobox-icon" aria-hidden="true">
-                    {focusedIcon}
-                  </span>
-                  <span className="svc-combobox-title">{focusedService?.title}</span>
-                </span>
-                <span className="svc-combobox-right">
-                  <span className="svc-combobox-price">
-                    {describeServicePrice(focusedService, displayCurrency, fxRates)}
-                  </span>
-                  <span className="svc-combobox-caret" aria-hidden="true">
-                    {pickerOpen ? '▴' : '▾'}
-                  </span>
-                </span>
+                {searchOpen ? '✕ Close' : '🔍 Find'}
               </button>
-
-              {pickerOpen && (
-                <div className="svc-combobox-popover" role="listbox" aria-label="Choose a service">
-                  <div className="svc-combobox-search-row">
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      className="svc-combobox-search"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Type to search all 31 services (website, app, AI, beats, AWS...)"
-                      aria-label="Search services"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        className="svc-combobox-clear"
-                        onClick={() => setSearch('')}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="svc-combobox-list">
-                    {searchableServices.length === 0 ? (
-                      <div className="svc-combobox-empty">
-                        <p>No matching service for &ldquo;{search}&rdquo;.</p>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() => {
-                            setPickerOpen(false)
-                            openCustomQuoteModal()
-                          }}
-                        >
-                          Request it as a Custom Service
-                        </button>
-                      </div>
-                    ) : (
-                      searchableServices.map((svc) => {
-                        const isFocused = svc.id === focusedService?.id
-                        const icon =
-                          categoryIconMap.get(svc.categorySlug || svc.categoryId) || '✦'
-                        return (
-                          <button
-                            key={svc.id}
-                            type="button"
-                            role="option"
-                            aria-selected={isFocused}
-                            className={`svc-combobox-option${isFocused ? ' is-selected' : ''}`}
-                            onClick={() => handlePickService(svc)}
-                          >
-                            <div className="svc-combobox-opt-left">
-                              <span className="svc-combobox-opt-icon" aria-hidden="true">
-                                {icon}
-                              </span>
-                              <div className="svc-combobox-opt-text">
-                                <strong>{svc.title}</strong>
-                                <span>
-                                  {svc.categoryName} ·{' '}
-                                  {svc.tagline || svc.plainEnglishSummary || svc.shortDescription}
-                                </span>
-                              </div>
-                            </div>
-                            <span className="svc-combobox-opt-price">
-                              {describeServicePrice(svc, displayCurrency, fxRates)}
-                            </span>
-                          </button>
-                        )
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="svc-picker-quick-controls">
-              <button
-                type="button"
-                className={`svc-helper-pill${helperOpen ? ' is-open' : ''}`}
-                aria-expanded={helperOpen}
-                onClick={() => {
-                  setHelperOpen((o) => !o)
-                  setPickerOpen(false)
-                }}
-              >
-                {helperOpen ? 'Close guide' : 'Not sure?'}
-              </button>
-              <div className="svc-stepper-pair" aria-label="Browse services">
-                <button
-                  type="button"
-                  className="svc-step-btn"
-                  aria-label="Previous service"
-                  disabled={categoryServices.length <= 1}
-                  onClick={() => handleStepService(-1)}
-                >
-                  ‹
-                </button>
-                <span className="svc-step-counter">
-                  {focusedIndex + 1}/{categoryServices.length}
-                </span>
-                <button
-                  type="button"
-                  className="svc-step-btn"
-                  aria-label="Next service"
-                  disabled={categoryServices.length <= 1}
-                  onClick={() => handleStepService(1)}
-                >
-                  ›
-                </button>
-              </div>
             </div>
           </div>
 
-          {/* Optional Compact Guided Goal Strip (collapsed by default -> zero extra vertical space) */}
-          {helperOpen && (
-            <div className="svc-compact-goal-bar">
-              <p className="svc-compact-goal-prompt">
-                Pick what sounds closest to what you want — I will narrow the list for you:
-              </p>
-              <div className="svc-compact-goal-grid">
-                {GUIDED_SERVICE_GOALS.map((goal) => (
-                  <button
-                    key={goal.id}
-                    type="button"
-                    className="svc-compact-goal-chip"
-                    onClick={() => handlePickGuidedGoal(goal)}
-                  >
-                    <span aria-hidden="true">{goal.icon}</span>
-                    <span>{goal.title}</span>
-                  </button>
-                ))}
+          {/* Optional Collapsible Quick-Jump Search Bar */}
+          {searchOpen && (
+            <div className="fifa-quick-search-bar">
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="fifa-quick-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Type what you want (e.g. website, phone app, AI, beats, AWS, tutoring...)"
+                aria-label="Search all services"
+              />
+              {searchQuery.trim() && (
+                <div className="fifa-quick-search-results">
+                  {searchMatches.length === 0 ? (
+                    <div className="fifa-search-empty">
+                      <span>No exact match for &ldquo;{searchQuery}&rdquo;.</span>
+                      <button
+                        type="button"
+                        className="fifa-inline-link"
+                        onClick={() => {
+                          setSearchOpen(false)
+                          openCustomQuoteModal()
+                        }}
+                      >
+                        Request it custom →
+                      </button>
+                    </div>
+                  ) : (
+                    searchMatches.map((svc) => (
+                      <button
+                        key={svc.id}
+                        type="button"
+                        className="fifa-search-hit"
+                        onClick={() => handleJumpToSearchResult(svc)}
+                      >
+                        <span>
+                          <strong>{svc.title}</strong>
+                          <small>{svc.categoryName}</small>
+                        </span>
+                        <span className="fifa-search-hit-price">
+                          {describeServicePrice(svc, activeCur, fxRates)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= PHASE 1: PICK A CATEGORY (1 QUESTION) ================= */}
+          {phase === 'category' && currentCategory && (
+            <div className="fifa-step-body">
+              <div className="fifa-question-head">
+                <span className="fifa-step-kicker">Step 1 of 2</span>
+                <h3 className="fifa-question-title">What would you like help with?</h3>
+                <p className="fifa-question-sub">
+                  Slide left or right to browse, then tap the card to continue.
+                </p>
+              </div>
+
+              <ServiceCardCarousel
+                items={activeCategories}
+                activeIndex={safeCategoryIdx}
+                ariaLabel="Choose a service category"
+                onChangeIndex={(nextIdx) => {
+                  setCategoryIdx(nextIdx)
+                  setServiceIdx(0)
+                }}
+                onActivateCenter={() => {
+                  setServiceIdx(0)
+                  setPhase('service')
+                }}
+                renderCard={(cat, { isActive }) => (
+                  <div className={`fifa-option-card${isActive ? ' is-active' : ''}`}>
+                    <div className="fifa-card-icon" aria-hidden="true">
+                      {cat.icon || '✦'}
+                    </div>
+                    <h4 className="fifa-card-title">{cat.name}</h4>
+                    {cat.description && (
+                      <p className="fifa-card-desc">{cat.description}</p>
+                    )}
+                    <div className="fifa-card-footer-tag">
+                      <span>{cat.serviceCount} services</span>
+                    </div>
+                  </div>
+                )}
+              />
+
+              <div className="fifa-action-bar is-centered">
+                <button
+                  type="button"
+                  className="primary-button fifa-primary-cta"
+                  onClick={() => {
+                    setServiceIdx(0)
+                    setPhase('service')
+                  }}
+                >
+                  Choose {currentCategory.name} →
+                </button>
               </div>
             </div>
           )}
 
-          {/* Focused Service Interactive Configurator */}
-          {focusedService && (
-            <FocusedServiceStudio
-              key={focusedService.id}
-              service={focusedService}
-              displayCurrency={displayCurrency}
-              fxRates={fxRates}
-              onStartCheckout={handleStartCheckout}
-            />
+          {/* ================= PHASE 2: PICK A SERVICE (QUICK START OR CUSTOMIZE!) ================= */}
+          {phase === 'service' && activeService && (
+            <div className="fifa-step-body">
+              <div className="fifa-question-head">
+                <span className="fifa-step-kicker">
+                  Step 2 of 2 · {currentCategory?.icon} {currentCategory?.name}
+                </span>
+                <h3 className="fifa-question-title">Which service fits best?</h3>
+                <p className="fifa-question-sub">
+                  Hit <strong>Quick Start</strong> to use our recommended setup right away, or{' '}
+                  <strong>Customize</strong> to tweak every detail.
+                </p>
+              </div>
+
+              <ServiceCardCarousel
+                items={servicesInCategory}
+                activeIndex={safeServiceIdx}
+                ariaLabel="Choose a service"
+                onChangeIndex={(nextIdx) => {
+                  setServiceIdx(nextIdx)
+                  setServiceDetailsOpen(false)
+                }}
+                renderCard={(svc, { isActive }) => {
+                  const isCurSvc = svc.id === activeService.id
+                  const priceLabel = isCurSvc && displayTotalMinor > 0
+                    ? formatMinorMoney(displayTotalMinor, activeCur)
+                    : describeServicePrice(svc, activeCur, fxRates)
+                  return (
+                    <div className={`fifa-option-card is-service-card${isActive ? ' is-active' : ''}`}>
+                      <div className="fifa-card-top-badges">
+                        <span className="fifa-pill-soft">
+                          {svc.deliveryTimeLabel ? `⏱ ${svc.deliveryTimeLabel}` : 'Ready to start'}
+                        </span>
+                        <span className="fifa-pill-price">{priceLabel}</span>
+                      </div>
+                      <h4 className="fifa-card-title">{svc.title}</h4>
+                      <p className="fifa-card-desc">
+                        {svc.plainEnglishSummary || svc.shortDescription || svc.tagline}
+                      </p>
+                      {isActive && (
+                        <div className="fifa-card-default-note">
+                          <span>
+                            Default ready: <strong>{selectedPackage?.name || 'Standard'}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            className="fifa-inline-link"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setServiceDetailsOpen((o) => !o)
+                            }}
+                          >
+                            {serviceDetailsOpen ? 'Hide info ▴' : 'What’s included ▾'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                }}
+              />
+
+              {/* Optional On-Demand Deliverables Preview (collapsed by default) */}
+              {serviceDetailsOpen && (
+                <div className="fifa-details-peek">
+                  {(selectedPackage?.deliverables?.length > 0 ||
+                    activeService.deliverables?.length > 0) && (
+                    <ul>
+                      {(selectedPackage?.deliverables?.length
+                        ? selectedPackage.deliverables
+                        : activeService.deliverables
+                      )
+                        .slice(0, 5)
+                        .map((item, idx) => (
+                          <li key={idx}>✓ {item}</li>
+                        ))}
+                    </ul>
+                  )}
+                  <p className="fifa-details-peek-meta">
+                    All payment methods supported · Live local currency ({activeCur})
+                  </p>
+                </div>
+              )}
+
+              {/* THE FIFA QUICK-MATCH DUAL ACTION BAR */}
+              <div className="fifa-action-bar">
+                <button
+                  type="button"
+                  className="fifa-back-btn"
+                  onClick={() => {
+                    setPhase('category')
+                    setServiceDetailsOpen(false)
+                  }}
+                >
+                  ← Back
+                </button>
+
+                <div className="fifa-dual-actions">
+                  {customSteps.length > 0 && (
+                    <button
+                      type="button"
+                      className="secondary-button fifa-customize-btn"
+                      onClick={() => {
+                        setCustomStepIdx(0)
+                        setServiceDetailsOpen(false)
+                        setPhase('customize')
+                      }}
+                    >
+                      Customize Details ⚙
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary-button fifa-primary-cta"
+                    disabled={isServiceUnavailable}
+                    onClick={() => openCheckout('order', true)}
+                  >
+                    {isServiceUnavailable
+                      ? 'Unavailable'
+                      : `Quick Start & Pay${payAmountLabel ? ` (${payAmountLabel})` : ''} →`}
+                  </button>
+                </div>
+              </div>
+
+              <div className="fifa-quiet-links">
+                <button
+                  type="button"
+                  className="fifa-inline-link"
+                  onClick={() => openCheckout('quote', false)}
+                >
+                  Ask for a Free Quote
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="fifa-inline-link"
+                  onClick={() => openCheckout('call', false)}
+                >
+                  Book a Quick Call
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================= PHASE 3: SEQUENTIAL CUSTOMIZATION (1 QUESTION AT A TIME) ================= */}
+          {phase === 'customize' && activeService && activeCustomStep && (
+            <div className="fifa-step-body">
+              <div className="fifa-question-head">
+                <div className="fifa-step-kicker-row">
+                  <span className="fifa-step-kicker">
+                    {activeService.title} · Question {safeCustomIdx + 1} of {customSteps.length}
+                  </span>
+                  {activeCustomStep.parentChoiceLabel && (
+                    <span className="fifa-branch-context">
+                      ↳ For &ldquo;{activeCustomStep.parentChoiceLabel}&rdquo;
+                    </span>
+                  )}
+                </div>
+                <h3 className="fifa-question-title">{activeCustomStep.title}</h3>
+                <p className="fifa-question-sub">{activeCustomStep.subtitle}</p>
+              </div>
+
+              {/* 3A. PACKAGE LEVEL CARDS */}
+              {activeCustomStep.kind === 'package' && (
+                <ServiceCardCarousel
+                  items={packages}
+                  activeIndex={Math.max(
+                    0,
+                    packages.findIndex((p) => p.id === selectedPackage?.id)
+                  )}
+                  ariaLabel="Pick your package level"
+                  onChangeIndex={(idx) => {
+                    const pkg = packages[idx]
+                    if (pkg) handleSelectPackage(pkg)
+                  }}
+                  onActivateCenter={handleAdvanceCustom}
+                  renderCard={(pkg, { isActive }) => {
+                    const pkgDisplay = convertSignedMinor(
+                      pkg.priceMinor,
+                      pkg.currency || baseCur,
+                      activeCur,
+                      fxRates
+                    )
+                    return (
+                      <div className={`fifa-option-card${isActive ? ' is-active' : ''}`}>
+                        <div className="fifa-card-top-badges">
+                          {pkg.isRecommended ? (
+                            <span className="fifa-pill-gold">★ Recommended</span>
+                          ) : (
+                            <span className="fifa-pill-soft">
+                              {pkg.deliveryTimeLabel || 'Option'}
+                            </span>
+                          )}
+                          <span className="fifa-pill-price">
+                            {formatMinorMoney(pkgDisplay, activeCur)}
+                          </span>
+                        </div>
+                        <h4 className="fifa-card-title">{pkg.name}</h4>
+                        {pkg.description && (
+                          <p className="fifa-card-desc">{pkg.description}</p>
+                        )}
+                        {Array.isArray(pkg.features) && pkg.features.length > 0 && (
+                          <ul className="fifa-card-mini-list">
+                            {pkg.features.slice(0, 3).map((f, i) => (
+                              <li key={i}>✓ {f}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )
+                  }}
+                />
+              )}
+
+              {/* 3B. NESTED OPTION GROUP CARDS (Single-select or Multi-select) */}
+              {activeCustomStep.kind === 'option' && (() => {
+                const group = activeCustomStep.group
+                const isMulti = group.mode === 'multi'
+                const choices = group.choices || []
+                const activeChoiceIdx = isMulti
+                  ? Math.max(
+                      0,
+                      Math.min(choices.length - 1, multiBrowseIdxByStep[activeCustomStep.id] || 0)
+                    )
+                  : Math.max(
+                      0,
+                      choices.findIndex((c) => group.activeChoiceIds.includes(c.id))
+                    )
+                const selectedMultiCount = isMulti ? group.activeChoiceIds.length : 0
+
+                return (
+                  <>
+                    <ServiceCardCarousel
+                      items={choices}
+                      activeIndex={activeChoiceIdx}
+                      ariaLabel={group.label}
+                      onChangeIndex={(idx) => {
+                        const ch = choices[idx]
+                        if (!ch) return
+                        if (isMulti) {
+                          setMultiBrowseIdxByStep((prev) => ({
+                            ...prev,
+                            [activeCustomStep.id]: idx,
+                          }))
+                        } else {
+                          handleSelectSingleOption(group.id, ch.id)
+                        }
+                      }}
+                      onActivateCenter={(ch) => {
+                        if (!ch) return
+                        if (isMulti) {
+                          handleToggleMultiOption(group.id, ch.id)
+                        } else {
+                          handleAdvanceCustom()
+                        }
+                      }}
+                      renderCard={(choice, { isActive }) => {
+                        const isPicked = group.activeChoiceIds.includes(choice.id)
+                        const deltaText = formatSignedDeltaLabel(
+                          choice.computedDeltaMinor,
+                          baseCur,
+                          activeCur,
+                          fxRates
+                        )
+                        return (
+                          <div
+                            className={`fifa-option-card${isActive ? ' is-active' : ''}${isMulti && isPicked ? ' is-picked-multi' : ''}`}
+                          >
+                            <div className="fifa-card-top-badges">
+                              {choice.defaultSelected && !isMulti ? (
+                                <span className="fifa-pill-gold">Default</span>
+                              ) : isMulti ? (
+                                <span className={isPicked ? 'fifa-pill-gold' : 'fifa-pill-soft'}>
+                                  {isPicked ? '✓ Added' : 'Optional'}
+                                </span>
+                              ) : (
+                                <span className="fifa-pill-soft">Choice</span>
+                              )}
+                              <span className="fifa-pill-price">{deltaText}</span>
+                            </div>
+
+                            <h4 className="fifa-card-title">{choice.label}</h4>
+                            {choice.note && (
+                              <p className="fifa-card-desc">{choice.note}</p>
+                            )}
+
+                            <div className="fifa-card-footer-tag">
+                              {isMulti ? (
+                                <span className="fifa-multi-toggle-hint">
+                                  {isPicked ? 'Tap card to remove' : 'Tap card to add +'}
+                                </span>
+                              ) : choice.hasChildren ? (
+                                <span className="fifa-branch-hint">
+                                  Unlocks tailored follow-up ›
+                                </span>
+                              ) : (
+                                <span>Ready to continue</span>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      }}
+                    />
+                    {isMulti && selectedMultiCount > 0 && (
+                      <p className="fifa-multi-status">
+                        {selectedMultiCount} extra{selectedMultiCount > 1 ? 's' : ''} added so far
+                      </p>
+                    )}
+                  </>
+                )
+              })()}
+
+              {/* 3C. OPTIONAL SERVICE ADD-ONS CARDS */}
+              {activeCustomStep.kind === 'addons' && (() => {
+                const browseIdx = Math.max(
+                  0,
+                  Math.min(
+                    compatibleAddons.length - 1,
+                    multiBrowseIdxByStep['step-addons'] || 0
+                  )
+                )
+                return (
+                  <>
+                    <ServiceCardCarousel
+                      items={compatibleAddons}
+                      activeIndex={browseIdx}
+                      ariaLabel="Optional service add-ons"
+                      onChangeIndex={(idx) =>
+                        setMultiBrowseIdxByStep((prev) => ({
+                          ...prev,
+                          'step-addons': idx,
+                        }))
+                      }
+                      onActivateCenter={(addon) => {
+                        if (addon) handleToggleAddon(addon)
+                      }}
+                      renderCard={(addon, { isActive }) => {
+                        const isAdded = Boolean(addon.isRequired || activeConfig.addons?.[addon.id])
+                        const priceText =
+                          addon.pricingModel === 'percentage'
+                            ? `+${(Number(addon.priceMinor || 0) / 100).toFixed(0)}%`
+                            : `+${formatMinorMoney(
+                                convertSignedMinor(
+                                  addon.priceMinor,
+                                  addon.currency || baseCur,
+                                  activeCur,
+                                  fxRates
+                                ),
+                                activeCur
+                              )}`
+                        return (
+                          <div
+                            className={`fifa-option-card${isActive ? ' is-active' : ''}${isAdded ? ' is-picked-multi' : ''}`}
+                          >
+                            <div className="fifa-card-top-badges">
+                              <span className={isAdded ? 'fifa-pill-gold' : 'fifa-pill-soft'}>
+                                {addon.isRequired
+                                  ? 'Required'
+                                  : isAdded
+                                    ? '✓ Added'
+                                    : 'Optional'}
+                              </span>
+                              <span className="fifa-pill-price">{priceText}</span>
+                            </div>
+                            <h4 className="fifa-card-title">{addon.name}</h4>
+                            {addon.description && (
+                              <p className="fifa-card-desc">{addon.description}</p>
+                            )}
+                            <div className="fifa-card-footer-tag">
+                              <span className="fifa-multi-toggle-hint">
+                                {addon.isRequired
+                                  ? 'Included automatically'
+                                  : isAdded
+                                    ? 'Tap card to remove'
+                                    : 'Tap card to add +'}
+                              </span>
+                            </div>
+                          </div>
+                        )
+                      }}
+                    />
+                    {chosenAddonsList.length > 0 && (
+                      <p className="fifa-multi-status">
+                        {chosenAddonsList.length} add-on{chosenAddonsList.length > 1 ? 's' : ''} added
+                      </p>
+                    )}
+                  </>
+                )
+              })()}
+
+              {/* Calm Bottom Navigation Bar: Back | Skip & Pay Now | Next */}
+              <div className="fifa-action-bar">
+                <button
+                  type="button"
+                  className="fifa-back-btn"
+                  onClick={handleBackCustom}
+                >
+                  ← Back
+                </button>
+
+                <div className="fifa-dual-actions">
+                  <button
+                    type="button"
+                    className="secondary-button fifa-skip-pay-btn"
+                    disabled={isServiceUnavailable}
+                    onClick={() => openCheckout('order', true)}
+                  >
+                    Skip &amp; Pay Now{payAmountLabel ? ` (${payAmountLabel})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button fifa-primary-cta"
+                    onClick={handleAdvanceCustom}
+                  >
+                    {safeCustomIdx + 1 < customSteps.length ? 'Next →' : 'Review Setup →'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= PHASE 4: READY TO KICK OFF SUMMARY ================= */}
+          {phase === 'summary' && activeService && (
+            <div className="fifa-step-body">
+              <div className="fifa-question-head">
+                <span className="fifa-step-kicker">All set!</span>
+                <h3 className="fifa-question-title">{activeService.title}</h3>
+                <p className="fifa-question-sub">
+                  Tap any choice below if you want to tweak it, or continue straight to payment.
+                </p>
+              </div>
+
+              <div className="fifa-summary-card">
+                <div className="fifa-summary-chips">
+                  {selectedPackage && (
+                    <button
+                      type="button"
+                      className="fifa-summary-chip"
+                      onClick={() => {
+                        setCustomStepIdx(0)
+                        setPhase('customize')
+                      }}
+                    >
+                      <small>Level</small>
+                      <strong>{selectedPackage.name}</strong>
+                    </button>
+                  )}
+
+                  {resolvedTree.selectedDetails.map((detail) => {
+                    const targetStepIdx = customSteps.findIndex(
+                      (s) => s.kind === 'option' && s.group?.id === detail.groupId
+                    )
+                    return (
+                      <button
+                        key={`${detail.groupId}-${detail.choiceId}`}
+                        type="button"
+                        className="fifa-summary-chip"
+                        onClick={() => {
+                          if (targetStepIdx >= 0) {
+                            setCustomStepIdx(targetStepIdx)
+                            setPhase('customize')
+                          }
+                        }}
+                      >
+                        <small>{detail.groupLabel}</small>
+                        <strong>{detail.choiceLabel}</strong>
+                      </button>
+                    )
+                  })}
+
+                  {chosenAddonsList.map(({ addon }) => {
+                    const addonIdx = customSteps.findIndex((s) => s.kind === 'addons')
+                    return (
+                      <button
+                        key={addon.id}
+                        type="button"
+                        className="fifa-summary-chip"
+                        onClick={() => {
+                          if (addonIdx >= 0) {
+                            setCustomStepIdx(addonIdx)
+                            setPhase('customize')
+                          }
+                        }}
+                      >
+                        <small>Add-on</small>
+                        <strong>{addon.name}</strong>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <div className="fifa-summary-total-row">
+                  <div>
+                    <span className="fifa-summary-total-label">
+                      Your Total ({activeCur})
+                    </span>
+                    <strong className="fifa-summary-total-value">
+                      {formatMinorMoney(displayTotalMinor, activeCur)}
+                    </strong>
+                    {hasDepositOption && (
+                      <span className="fifa-summary-deposit">
+                        or {formatMinorMoney(displayDepositMinor, activeCur)} deposit today
+                      </span>
+                    )}
+                  </div>
+                  <div className="fifa-summary-eta">
+                    {selectedPackage?.deliveryTimeLabel || activeService.deliveryTimeLabel
+                      ? `⏱ Ready in ${selectedPackage?.deliveryTimeLabel || activeService.deliveryTimeLabel}`
+                      : 'Live market-adjusted price'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="fifa-action-bar">
+                <button
+                  type="button"
+                  className="fifa-back-btn"
+                  onClick={() => {
+                    if (customSteps.length > 0) {
+                      setCustomStepIdx(customSteps.length - 1)
+                      setPhase('customize')
+                    } else {
+                      setPhase('service')
+                    }
+                  }}
+                >
+                  ← Tweak Details
+                </button>
+
+                <div className="fifa-dual-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => openCheckout('quote', false)}
+                  >
+                    Free Quote
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => openCheckout('call', false)}
+                  >
+                    Book Call
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button fifa-primary-cta"
+                    disabled={isServiceUnavailable}
+                    onClick={() => openCheckout('order', true)}
+                  >
+                    {isServiceUnavailable
+                      ? 'Unavailable'
+                      : `Pay Now${payAmountLabel ? ` (${payAmountLabel})` : ''} →`}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
