@@ -1,3 +1,5 @@
+import { getServiceOptionTree, resolveActiveOptionNodes } from './serviceOptionTrees.js'
+
 export const SERVICE_JOURNEY_TYPES = [
   { value: 'direct_purchase', label: 'Direct Purchase' },
   { value: 'quote_request', label: 'Request Quotation' },
@@ -260,14 +262,27 @@ export function computeServiceOrderBreakdown({
   service,
   selectedPackage = null,
   selectedAddons = [],
+  selectedOptions = null,
   quantity = 1,
   discountMinor = 0,
 }) {
   const qty = Math.max(1, Math.min(100, Math.floor(Number(quantity) || 1)))
+  const baseCur = selectedPackage?.currency || service?.currency || 'USD'
   const baseUnitMinor = selectedPackage
     ? Number(selectedPackage.priceMinor || 0)
     : Number(service?.basePriceMinor || service?.minPriceMinor || 0)
   const subtotalMinor = baseUnitMinor * qty
+
+  let optionTotalMinor = 0
+  let selectedOptionDetails = []
+  let optionLineItems = []
+  if (selectedOptions && typeof selectedOptions === 'object' && Object.keys(selectedOptions).length > 0) {
+    const optionTree = getServiceOptionTree(service)
+    const resolved = resolveActiveOptionNodes(optionTree, selectedOptions, subtotalMinor, baseCur)
+    optionTotalMinor = resolved.optionTotalMinor
+    selectedOptionDetails = resolved.selectedDetails
+    optionLineItems = resolved.optionLineItems
+  }
 
   let addonTotalMinor = 0
   const itemLines = [
@@ -282,6 +297,7 @@ export function computeServiceOrderBreakdown({
       unitPriceMinor: baseUnitMinor,
       lineTotalMinor: subtotalMinor,
     },
+    ...optionLineItems,
   ]
 
   for (const entry of selectedAddons) {
@@ -294,7 +310,7 @@ export function computeServiceOrderBreakdown({
     let lineTotal = unitMinor * addonQty
     if (addon.pricingModel === 'percentage') {
       // priceMinor stores basis points (e.g., 1500 = 15%)
-      lineTotal = Math.round((subtotalMinor * unitMinor) / 10000)
+      lineTotal = Math.round(((subtotalMinor + optionTotalMinor) * unitMinor) / 10000)
       unitMinor = lineTotal
     }
     addonTotalMinor += lineTotal
@@ -309,11 +325,12 @@ export function computeServiceOrderBreakdown({
     })
   }
 
+  const grossBeforeDiscount = Math.max(0, subtotalMinor + optionTotalMinor + addonTotalMinor)
   const cleanDiscount = Math.max(
     0,
-    Math.min(subtotalMinor + addonTotalMinor, Math.floor(Number(discountMinor) || 0))
+    Math.min(grossBeforeDiscount, Math.floor(Number(discountMinor) || 0))
   )
-  const taxableMinor = Math.max(0, subtotalMinor + addonTotalMinor - cleanDiscount)
+  const taxableMinor = Math.max(0, grossBeforeDiscount - cleanDiscount)
   const taxBps = Math.max(0, Number(service?.taxRateBps || 0))
   const taxMinor = taxBps > 0 ? Math.round((taxableMinor * taxBps) / 10000) : 0
   const totalMinor = taxableMinor + taxMinor
@@ -329,13 +346,15 @@ export function computeServiceOrderBreakdown({
   }
 
   return {
-    currency: selectedPackage?.currency || service?.currency || 'USD',
+    currency: baseCur,
     subtotalMinor,
+    optionTotalMinor,
     addonTotalMinor,
     discountMinor: cleanDiscount,
     taxMinor,
     totalMinor,
     depositDueMinor,
     items: itemLines,
+    selectedOptionDetails,
   }
 }

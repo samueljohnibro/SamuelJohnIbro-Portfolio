@@ -214,6 +214,21 @@ export function OrderTrackingPage({
                       <span>{formatMinorMoney(order.amountPaidMinor, order.currency)}</span>
                     </div>
                   </div>
+                  {Array.isArray(order.pricingSnapshot?.selectedOptions) &&
+                    order.pricingSnapshot.selectedOptions.length > 0 && (
+                      <div style={{ marginTop: 14 }}>
+                        <strong style={{ display: 'block', fontSize: '0.8rem', color: '#f3d085', marginBottom: 6 }}>
+                          Selected Service Options
+                        </strong>
+                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.82rem', color: '#d4d4d4', lineHeight: 1.6 }}>
+                          {order.pricingSnapshot.selectedOptions.map((opt, idx) => (
+                            <li key={`${opt.groupId}-${opt.choiceId}-${idx}`}>
+                              {opt.groupLabel}: <strong>{opt.choiceLabel}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                 </section>
 
                 {order.milestones?.length > 0 && (

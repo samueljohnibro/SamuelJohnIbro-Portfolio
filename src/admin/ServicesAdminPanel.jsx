@@ -1068,6 +1068,15 @@ export function ServicesAdminPanel({
                     {formatMinorMoney(ord.amountPaidMinor, ord.currency)} · Payment:{' '}
                     {ord.paymentStatus}
                   </div>
+                  {Array.isArray(ord.pricingSnapshot?.selectedOptions) &&
+                    ord.pricingSnapshot.selectedOptions.length > 0 && (
+                      <div style={{ fontSize: '0.75rem', color: '#e6c880', marginTop: 4 }}>
+                        Options:{' '}
+                        {ord.pricingSnapshot.selectedOptions
+                          .map((opt) => `${opt.groupLabel}: ${opt.choiceLabel}`)
+                          .join(' · ')}
+                      </div>
+                    )}
                 </div>
                 <select
                   className="admin-select"

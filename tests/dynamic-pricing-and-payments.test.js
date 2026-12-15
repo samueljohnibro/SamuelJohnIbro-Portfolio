@@ -6,6 +6,12 @@ import {
   parseBudgetTextToUsdMinor,
 } from '../worker/pricingEngine.js'
 import {
+  SERVICE_OPTION_TREES,
+  buildDefaultOptionSelections,
+  getServiceOptionTree,
+  resolveActiveOptionNodes,
+} from '../src/data/serviceOptionTrees.js'
+import {
   BUSINESS_RESOURCES_SEED,
   SERVICE_CATEGORIES_SEED,
   SERVICES_CATALOG_SEED,
@@ -331,5 +337,149 @@ describe('Comprehensive Services Catalogue, Self-Learning Dynamic Pricing & Univ
     ).json()
     expect(finalTrack.order.paymentStatus).toBe('paid')
     expect(finalTrack.order.orderStatus).toBe('confirmed')
+  })
+
+  it('provides recursive nested option trees for all 31 services, ignores inactive branches & prices nested choices deterministically on orders', async () => {
+    // 1. Every single seeded service has a tailored option tree
+    for (const svc of SERVICES_CATALOG_SEED) {
+      expect(SERVICE_OPTION_TREES[svc.id], `Missing option tree for ${svc.id}`).toBeTruthy()
+      const tree = getServiceOptionTree(svc)
+      expect(tree.length).toBeGreaterThan(0)
+      const defaults = buildDefaultOptionSelections(tree)
+      const resolved = resolveActiveOptionNodes(tree, defaults, 50000, 'USD')
+      expect(resolved.selectedDetails.length).toBeGreaterThan(0)
+    }
+
+    // 2. Switching a parent branch automatically drops hidden child choices (no ghost charges)
+    const siteTree = SERVICE_OPTION_TREES['svc-business-website']
+    const deepBooking = resolveActiveOptionNodes(
+      siteTree,
+      {
+        'site-purpose': 'booking-appointments',
+        'booking-payment': 'paid-booking',
+        'booking-alerts': 'email-whatsapp',
+        'page-count': '9-plus-pages', // belongs to company-portfolio branch -> MUST BE IGNORED
+        'content-readiness': 'ready-content',
+        'site-extras': ['domain-email'],
+      },
+      100000, // $1,000 base
+      'USD'
+    )
+    expect(deepBooking.selectedDetails.some((d) => d.choiceId === 'email-whatsapp')).toBe(true)
+    expect(deepBooking.selectedDetails.some((d) => d.choiceId === '9-plus-pages')).toBe(false)
+    expect(deepBooking.selectedDetails.find((d) => d.choiceId === 'email-whatsapp')?.depth).toBe(2)
+    expect(deepBooking.optionTotalMinor).toBeGreaterThan(40000)
+
+    // Switch back to company-portfolio -> hidden booking children must NOT be billed
+    const portfolioSwitch = resolveActiveOptionNodes(
+      siteTree,
+      {
+        'site-purpose': 'company-portfolio',
+        'page-count': '1-3-pages',
+        'booking-payment': 'paid-booking', // orphaned child -> MUST BE IGNORED
+        'booking-alerts': 'email-whatsapp', // orphaned grandchild -> MUST BE IGNORED
+        'content-readiness': 'ready-content',
+        'site-extras': [],
+      },
+      100000,
+      'USD'
+    )
+    expect(portfolioSwitch.selectedDetails.some((d) => d.choiceId === 'paid-booking')).toBe(false)
+    expect(portfolioSwitch.optionTotalMinor).toBe(0)
+
+    // 3. End-to-end Worker API: GET /api/services includes optionGroups & POST /api/orders prices nested options server-side
+    const { env } = createTestEnv()
+    const svcListRes = await worker.fetch(
+      new Request('https://sji.sjip.workers.dev/api/services'),
+      env,
+      ctx
+    )
+    expect(svcListRes.status).toBe(200)
+    const { services } = await svcListRes.json()
+    const websiteSvc = services.find((s) => s.id === 'svc-business-website')
+    expect(websiteSvc).toBeTruthy()
+    expect(Array.isArray(websiteSvc.optionGroups)).toBe(true)
+    expect(websiteSvc.optionGroups.length).toBeGreaterThanOrEqual(2)
+
+    const basePkg = websiteSvc.packages[0]
+    const plainOrderRes = await worker.fetch(
+      makeAdminRequest('/api/orders', {
+        method: 'POST',
+        body: {
+          serviceId: websiteSvc.id,
+          packageId: basePkg.id,
+          displayCurrency: 'USD',
+          customerName: 'Baseline Client',
+          customerEmail: 'base@example.com',
+          consentAccepted: true,
+        },
+      }),
+      env,
+      ctx
+    )
+    const { order: plainOrder } = await plainOrderRes.json()
+
+    const nestedOrderRes = await worker.fetch(
+      makeAdminRequest('/api/orders', {
+        method: 'POST',
+        body: {
+          serviceId: websiteSvc.id,
+          packageId: basePkg.id,
+          selectedOptions: {
+            'site-purpose': 'booking-appointments',
+            'booking-payment': 'paid-booking',
+            'booking-alerts': 'email-whatsapp',
+            'content-readiness': 'polish-copy',
+            'site-extras': ['domain-email', 'whatsapp-chat'],
+          },
+          displayCurrency: 'USD',
+          customerName: 'Custom Options Client',
+          customerEmail: 'nested@example.com',
+          consentAccepted: true,
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(nestedOrderRes.status).toBe(201)
+    const { order: nestedOrder } = await nestedOrderRes.json()
+    expect(nestedOrder.totalMinor).toBeGreaterThan(plainOrder.totalMinor)
+
+    // Verify private tracking snapshot persists exact nested options & option line items
+    const trackData = await (
+      await worker.fetch(
+        new Request(`https://sji.sjip.workers.dev/api/orders/track/${nestedOrder.trackingToken}`),
+        env,
+        ctx
+      )
+    ).json()
+    expect(
+      trackData.order.pricingSnapshot.selectedOptions.some((o) => o.choiceId === 'email-whatsapp')
+    ).toBe(true)
+    expect(trackData.order.items.some((item) => item.itemType === 'option')).toBe(true)
+
+    // 4. Custom quote enquiry also preserves selected options in requirements
+    const enqRes = await worker.fetch(
+      makeAdminRequest('/api/services/enquiries', {
+        method: 'POST',
+        body: {
+          enquiryType: 'quote',
+          serviceId: websiteSvc.id,
+          packageId: basePkg.id,
+          selectedOptions: {
+            'site-purpose': 'booking-appointments',
+            'booking-payment': 'paid-booking',
+            'booking-alerts': 'email-whatsapp',
+          },
+          customerName: 'Quote Client',
+          customerEmail: 'quote@example.com',
+          projectDescription: 'Looking to launch a booking website with WhatsApp reminders soon.',
+          consentAccepted: true,
+        },
+      }),
+      env,
+      ctx
+    )
+    expect(enqRes.status).toBe(201)
   })
 })

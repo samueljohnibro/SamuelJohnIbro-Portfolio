@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  buildDefaultOptionSelections,
+  getServiceOptionTree,
+  resolveActiveOptionNodes,
+} from '../data/serviceOptionTrees.js'
+import {
   DEFAULT_FX_RATES,
   SUPPORTED_CURRENCIES,
   computeServiceOrderBreakdown,
@@ -8,6 +13,7 @@ import {
   formatMinorMoney,
 } from '../data/servicesMeta.js'
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js'
+import { ServiceOptionTreePicker } from './ServiceOptionTreePicker.jsx'
 
 const PAYMENT_METHOD_CARDS = [
   {
@@ -79,6 +85,10 @@ function CopyRow({ label, value }) {
 export function ServiceCheckoutModal({
   service,
   initialMode = 'order', // 'order' | 'quote' | 'call'
+  startAtDetails = false,
+  initialPackageId = '',
+  initialOptions = null,
+  initialAddons = null,
   displayCurrency = 'USD',
   onChangeCurrency,
   fxRates = DEFAULT_FX_RATES,
@@ -98,16 +108,30 @@ export function ServiceCheckoutModal({
 
   const packages = useMemo(() => service?.packages || [], [service])
   const addons = useMemo(() => service?.addons || [], [service])
+  const optionTree = getServiceOptionTree(service)
   const isCustomGeneralQuote = !service?.id
 
   const [mode, setMode] = useState(() => (isCustomGeneralQuote ? 'quote' : initialMode))
-  const [step, setStep] = useState(1) // 1 = Option, 2 = Details, 3 = Payment, 4 = Done / Instructions
+  const [step, setStep] = useState(() =>
+    !isCustomGeneralQuote && initialMode === 'order' && startAtDetails ? 2 : 1
+  ) // 1 = Option, 2 = Details, 3 = Payment, 4 = Done / Instructions
   const [showFullDetails, setShowFullDetails] = useState(false)
 
   const [selectedPackageId, setSelectedPackageId] = useState(
-    () => packages.find((p) => p.isRecommended)?.id || packages[0]?.id || ''
+    () =>
+      initialPackageId ||
+      packages.find((p) => p.isRecommended)?.id ||
+      packages[0]?.id ||
+      ''
   )
-  const [selectedAddons, setSelectedAddons] = useState({})
+  const [selectedOptions, setSelectedOptions] = useState(() =>
+    initialOptions && typeof initialOptions === 'object'
+      ? { ...buildDefaultOptionSelections(optionTree), ...initialOptions }
+      : buildDefaultOptionSelections(optionTree)
+  )
+  const [selectedAddons, setSelectedAddons] = useState(() =>
+    initialAddons && typeof initialAddons === 'object' ? { ...initialAddons } : {}
+  )
   const [quantity, setQuantity] = useState(1)
   const [paymentArrangement, setPaymentArrangement] = useState(() =>
     service?.depositType && service.depositType !== 'none' ? 'deposit' : 'full'
@@ -246,11 +270,23 @@ export function ServiceCheckoutModal({
     [addons, selectedPackage]
   )
 
+  const baseUnitForOptions = selectedPackage
+    ? Number(selectedPackage.priceMinor || 0) * Math.max(1, quantity)
+    : Number(service?.basePriceMinor || service?.minPriceMinor || 0) * Math.max(1, quantity)
+
+  const resolvedOptionTree = resolveActiveOptionNodes(
+    optionTree,
+    selectedOptions,
+    baseUnitForOptions,
+    baseCur
+  )
+
   const displayBreakdown = (() => {
     if (!service) {
       return {
         currency: activeCur,
         subtotalMinor: 0,
+        optionTotalMinor: 0,
         addonTotalMinor: 0,
         taxMinor: 0,
         totalMinor: 0,
@@ -264,25 +300,38 @@ export function ServiceCheckoutModal({
       service,
       selectedPackage,
       selectedAddons: chosen,
+      selectedOptions,
       quantity,
     })
     if (raw.currency === activeCur) return raw
 
-    const cvt = (m) => convertMinorMoney(m, raw.currency, activeCur, fxRates, { friendlyRound: true })
-    const subtotalMinor = cvt(raw.subtotalMinor)
-    const addonTotalMinor = cvt(raw.addonTotalMinor)
-    const taxMinor = raw.taxMinor > 0 ? cvt(raw.taxMinor) : 0
-    const totalMinor = subtotalMinor + addonTotalMinor + taxMinor
+    const cvtSigned = (m) => {
+      const val = Number(m || 0)
+      if (val === 0) return 0
+      const sign = val < 0 ? -1 : 1
+      return (
+        sign *
+        convertMinorMoney(Math.abs(val), raw.currency, activeCur, fxRates, {
+          friendlyRound: true,
+        })
+      )
+    }
+    const subtotalMinor = cvtSigned(raw.subtotalMinor)
+    const optionTotalMinor = cvtSigned(raw.optionTotalMinor)
+    const addonTotalMinor = cvtSigned(raw.addonTotalMinor)
+    const taxMinor = raw.taxMinor > 0 ? cvtSigned(raw.taxMinor) : 0
+    const totalMinor = Math.max(0, subtotalMinor + optionTotalMinor + addonTotalMinor + taxMinor)
     const depositDueMinor =
       service.depositType === 'percent' && Number(service.depositValue || 0) > 0
         ? Math.round((totalMinor * Math.min(100, Number(service.depositValue))) / 100)
         : service.depositType === 'fixed' && Number(service.depositValue || 0) > 0
-          ? Math.min(totalMinor, cvt(service.depositValue))
+          ? Math.min(totalMinor, cvtSigned(service.depositValue))
           : totalMinor
 
     return {
       currency: activeCur,
       subtotalMinor,
+      optionTotalMinor,
       addonTotalMinor,
       taxMinor,
       totalMinor,
@@ -340,6 +389,21 @@ export function ServiceCheckoutModal({
     'coinbase_commerce',
     'nowpayments',
   ].includes(resolvedProviderKey)
+
+  const handleSelectOption = (groupId, choiceId, isMulti) => {
+    setSelectedOptions((prev) => {
+      const next = { ...prev }
+      if (isMulti) {
+        const current = Array.isArray(prev[groupId]) ? prev[groupId] : []
+        next[groupId] = current.includes(choiceId)
+          ? current.filter((id) => id !== choiceId)
+          : [...current, choiceId]
+      } else {
+        next[groupId] = choiceId
+      }
+      return next
+    })
+  }
 
   const handleToggleAddon = (addon) => {
     setSelectedAddons((prev) => {
@@ -399,6 +463,7 @@ export function ServiceCheckoutModal({
           serviceId: service.id,
           packageId: selectedPackage?.id || '',
           addons: addonIds,
+          selectedOptions,
           quantity,
           displayCurrency: activeCur,
           paymentArrangement,
@@ -540,6 +605,7 @@ export function ServiceCheckoutModal({
           serviceId: service?.id || '',
           packageId: selectedPackage?.id || '',
           addonIds: Object.keys(selectedAddons),
+          selectedOptions,
           customerName: customerName.trim(),
           customerEmail: customerEmail.trim(),
           customerPhone: customerPhone.trim(),
@@ -857,6 +923,19 @@ export function ServiceCheckoutModal({
                 </div>
               )}
 
+              {resolvedOptionTree.activeGroups.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <h3 className="checkout-subhead">Customize the exact details you want:</h3>
+                  <ServiceOptionTreePicker
+                    activeGroups={resolvedOptionTree.activeGroups}
+                    baseCurrency={baseCur}
+                    displayCurrency={activeCur}
+                    fxRates={fxRates}
+                    onSelectChoice={handleSelectOption}
+                  />
+                </div>
+              )}
+
               {compatibleAddons.length > 0 && (
                 <div style={{ marginTop: 14 }}>
                   <h3 className="checkout-subhead">Optional extras (tap any you want):</h3>
@@ -907,6 +986,29 @@ export function ServiceCheckoutModal({
           {/* ================= MODE: ORDER — STEP 2 (YOUR INFO) ================= */}
           {mode === 'order' && step === 2 && (
             <form className="commerce-form" onSubmit={handleContinueToStep3} noValidate>
+              <div className="checkout-selection-recap">
+                <div className="checkout-selection-recap-copy">
+                  <strong>
+                    {selectedPackage ? `${selectedPackage.name} · ` : ''}
+                    {formatMinorMoney(displayBreakdown.totalMinor, activeCur)}
+                  </strong>
+                  {resolvedOptionTree.summaryText && (
+                    <span>{resolvedOptionTree.summaryText}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="checkout-details-toggle"
+                  style={{ marginTop: 0 }}
+                  onClick={() => {
+                    setStep(1)
+                    setFeedback(null)
+                  }}
+                >
+                  Change options
+                </button>
+              </div>
+
               <p className="checkout-helper-note">
                 Just tell us where to send your confirmation and updates. Takes 30 seconds.
               </p>
@@ -1051,6 +1153,21 @@ export function ServiceCheckoutModal({
                   </span>
                   <span>{formatMinorMoney(displayBreakdown.subtotalMinor, activeCur)}</span>
                 </div>
+                {resolvedOptionTree.selectedDetails.length > 0 && (
+                  <div className="commerce-summary-line">
+                    <span>
+                      Tailored Options ({resolvedOptionTree.summaryText})
+                    </span>
+                    <span>
+                      {displayBreakdown.optionTotalMinor === 0
+                        ? 'Included'
+                        : `${displayBreakdown.optionTotalMinor < 0 ? '-' : '+'}${formatMinorMoney(
+                            Math.abs(displayBreakdown.optionTotalMinor),
+                            activeCur
+                          )}`}
+                    </span>
+                  </div>
+                )}
                 {displayBreakdown.addonTotalMinor > 0 && (
                   <div className="commerce-summary-line">
                     <span>Selected Extras</span>

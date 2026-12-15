@@ -5,6 +5,11 @@
 
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
+  formatSelectedOptionsSummary,
+  getServiceOptionTree,
+  resolveActiveOptionNodes,
+} from '../src/data/serviceOptionTrees.js'
+import {
   SUPPORTED_CURRENCY_CODES,
   VALID_AVAILABILITY_STATUSES,
   VALID_JOURNEY_TYPES,
@@ -457,6 +462,7 @@ function serializeService(
     displayOrder: Number(row.display_order || 0),
     packages: admin ? packages : packages.filter((p) => p.isAvailable),
     addons: admin ? addons : addons.filter((a) => a.isAvailable),
+    optionGroups: getServiceOptionTree({ id: row.id, slug: row.slug }),
     autoPricingEnabled: Boolean(row.auto_pricing_enabled),
     pricingCompiledAt: row.pricing_compiled_at || '',
     publishedAt: row.published_at || '',
@@ -793,16 +799,33 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
 
     const serviceId = cleanSingleLine(body?.serviceId, 64)
     let serviceTitle = 'General Service Enquiry'
+    let matchedSvc = null
     if (serviceId) {
       const svc = await env.DB.prepare(
-        `SELECT id, title FROM services
+        `SELECT id, slug, title FROM services
          WHERE id = ? AND publication_status = 'published' AND is_visible = 1 AND deleted_at = ''`
       )
         .bind(serviceId)
         .first()
       if (!svc) return jsonResponse({ error: 'Selected service is unavailable.' }, 400)
       serviceTitle = svc.title
+      matchedSvc = svc
     }
+
+    let formattedOptionsNote = ''
+    if (matchedSvc && body?.selectedOptions && typeof body.selectedOptions === 'object') {
+      const tree = getServiceOptionTree(matchedSvc)
+      const resolved = resolveActiveOptionNodes(tree, body.selectedOptions, 0, 'USD')
+      formattedOptionsNote = formatSelectedOptionsSummary(resolved.selectedDetails)
+    }
+    const rawRequirements = cleanMultiline(body?.requirementsText, 2400)
+    const combinedRequirements = [
+      formattedOptionsNote ? `Selected Options:\n${formattedOptionsNote}` : '',
+      rawRequirements,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 3000)
 
     const packageId = cleanSingleLine(body?.packageId, 64)
     if (packageId && serviceId) {
@@ -851,7 +874,7 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
         cleanSingleLine(body?.customerPhone, 40),
         cleanSingleLine(body?.company, 120),
         projectDescription,
-        cleanMultiline(body?.requirementsText, 3000),
+        combinedRequirements,
         cleanSingleLine(body?.budgetRange, 80),
         cleanSingleLine(body?.preferredTimeline, 100),
         ipHash,
@@ -1148,10 +1171,16 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
       addons: availableAddons,
     })
 
+    const selectedOptionsPayload =
+      body?.selectedOptions && typeof body.selectedOptions === 'object' && !Array.isArray(body.selectedOptions)
+        ? body.selectedOptions
+        : null
+
     const baseBreakdown = computeServiceOrderBreakdown({
       service: serviceObj,
       selectedPackage,
       selectedAddons: validatedAddons,
+      selectedOptions: selectedOptionsPayload,
       quantity: body?.quantity || 1,
     })
 
@@ -1166,8 +1195,17 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
     ) {
       const fx = await getLiveFxRates(env, { allowNetwork: false })
       const fromCur = normalizeCurrency(baseBreakdown.currency)
-      const cvt = (minor) =>
-        convertMinorMoney(minor, fromCur, reqDisplayCur, fx.rates, { friendlyRound: true })
+      const cvt = (minor) => {
+        const val = Number(minor || 0)
+        if (val === 0) return 0
+        const sign = val < 0 ? -1 : 1
+        return (
+          sign *
+          convertMinorMoney(Math.abs(val), fromCur, reqDisplayCur, fx.rates, {
+            friendlyRound: true,
+          })
+        )
+      }
       const convertedItems = baseBreakdown.items.map((item) => {
         const lineTotal = cvt(item.lineTotalMinor)
         const unitPrice = item.quantity > 0 ? Math.round(lineTotal / item.quantity) : lineTotal
@@ -1178,13 +1216,19 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
         }
       })
       const convertedSubtotal = convertedItems
-        .filter((i) => i.itemType !== 'addon')
+        .filter((i) => i.itemType === 'package' || i.itemType === 'service')
+        .reduce((s, i) => s + i.lineTotalMinor, 0)
+      const convertedOptionTotal = convertedItems
+        .filter((i) => i.itemType === 'option')
         .reduce((s, i) => s + i.lineTotalMinor, 0)
       const convertedAddon = convertedItems
         .filter((i) => i.itemType === 'addon')
         .reduce((s, i) => s + i.lineTotalMinor, 0)
       const convertedDiscount = cvt(baseBreakdown.discountMinor)
-      const taxable = Math.max(0, convertedSubtotal + convertedAddon - convertedDiscount)
+      const taxable = Math.max(
+        0,
+        convertedSubtotal + convertedOptionTotal + convertedAddon - convertedDiscount
+      )
       const taxBps = Math.max(0, Number(serviceObj.taxRateBps || 0))
       const convertedTax = taxBps > 0 ? Math.round((taxable * taxBps) / 10000) : 0
       const convertedTotal = taxable + convertedTax
@@ -1200,12 +1244,17 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
       breakdown = {
         currency: reqDisplayCur,
         subtotalMinor: convertedSubtotal,
+        optionTotalMinor: convertedOptionTotal,
         addonTotalMinor: convertedAddon,
         discountMinor: convertedDiscount,
         taxMinor: convertedTax,
         totalMinor: convertedTotal,
         depositDueMinor: convertedDeposit,
         items: convertedItems,
+        selectedOptionDetails: (baseBreakdown.selectedOptionDetails || []).map((d) => ({
+          ...d,
+          deltaMinor: cvt(d.deltaMinor),
+        })),
       }
       fxSnapshot = {
         fromCurrency: fromCur,
@@ -1241,6 +1290,8 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
       serviceSlug: serviceObj.slug,
       pricingModel: serviceObj.pricingModel,
       packageName: selectedPackage?.name || null,
+      selectedOptions: breakdown.selectedOptionDetails || [],
+      optionTotalMinor: Number(breakdown.optionTotalMinor || 0),
       currency: breakdown.currency,
       baseCurrency: baseBreakdown.currency,
       baseCurrencyTotalMinor: baseBreakdown.totalMinor,
