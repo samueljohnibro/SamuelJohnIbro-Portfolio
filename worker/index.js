@@ -163,9 +163,10 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-14-concise-seo-copy-v23'
+const PUBLIC_CACHE_VERSION = '2026-12-15-slideshow-ready-history-v24'
 const MEDIA_EDGE_CACHE_VERSION = 'v1'
 const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
+const MAX_VIDEO_OPEN_ENDED_RANGE_BYTES = 1024 * 1024
 const FRAME_CHECK_CACHE_TTL_MS = 15 * 60 * 1000
 const FRAME_CHECK_ERROR_CACHE_TTL_MS = 30 * 1000
 const frameCheckCache = new Map()
@@ -2527,7 +2528,7 @@ function sanitizeFilename(name) {
   return base || 'upload'
 }
 
-function parseByteRange(rangeHeader, totalBytes) {
+export function parseByteRange(rangeHeader, totalBytes, maxOpenEndedBytes = null) {
   if (!rangeHeader || !rangeHeader.startsWith('bytes=')) {
     return null
   }
@@ -2540,6 +2541,7 @@ function parseByteRange(rangeHeader, totalBytes) {
 
   let start
   let end
+  let isOpenEnded = false
   if (startStr === '') {
     const suffix = Number(endStr)
     if (!Number.isFinite(suffix) || suffix <= 0) return null
@@ -2547,7 +2549,12 @@ function parseByteRange(rangeHeader, totalBytes) {
     end = totalBytes - 1
   } else {
     start = Number(startStr)
-    end = endStr === '' ? totalBytes - 1 : Number(endStr)
+    if (endStr === '') {
+      isOpenEnded = true
+      end = totalBytes - 1
+    } else {
+      end = Number(endStr)
+    }
   }
 
   if (
@@ -2560,10 +2567,19 @@ function parseByteRange(rangeHeader, totalBytes) {
     return { invalid: true }
   }
 
+  let resolvedEnd = Math.min(end, totalBytes - 1)
+  if (
+    isOpenEnded &&
+    Number.isInteger(maxOpenEndedBytes) &&
+    maxOpenEndedBytes > 0
+  ) {
+    resolvedEnd = Math.min(resolvedEnd, start + maxOpenEndedBytes - 1)
+  }
+
   return {
     invalid: false,
     start,
-    end: Math.min(end, totalBytes - 1),
+    end: resolvedEnd,
   }
 }
 
@@ -2678,7 +2694,14 @@ async function handleServeMedia(request, env, mediaId, ctx = null) {
     headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
   }
 
-  const parsedRange = parseByteRange(rangeHeader, totalBytes)
+  const isVideoMedia = String(file.mime_type || '')
+    .toLowerCase()
+    .startsWith('video/')
+  const parsedRange = parseByteRange(
+    rangeHeader,
+    totalBytes,
+    isVideoMedia ? MAX_VIDEO_OPEN_ENDED_RANGE_BYTES : null
+  )
 
   if (parsedRange?.invalid) {
     return new Response('Range Not Satisfiable', {
