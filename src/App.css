@@ -6295,6 +6295,29 @@ main {
   margin-top: 28px;
 }
 
+.reviews-expand-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(163, 163, 163, 0.14);
+}
+
+.reviews-expand-status {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.reviews-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .review-card {
   position: relative;
   z-index: 1;

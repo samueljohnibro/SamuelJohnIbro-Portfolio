@@ -12,6 +12,10 @@ import {
   useImageBrokenCheck,
 } from '../utils/imageFallback.js'
 import {
+  defaultCryptoRandom,
+  drawNextRandomReview,
+} from '../utils/reviewDisplay.js'
+import {
   ProjectCommentAvatar,
   ProjectReviewList,
 } from './ProjectReviewsWidgets.jsx'
@@ -300,19 +304,68 @@ const BUBBLE_FADE_OUT_MS = 680
 const BUBBLE_BREAK_MIN_MS = 12000
 const BUBBLE_BREAK_JITTER_MS = 6000
 const BUBBLE_HOVER_GRACE_MS = 750
+const BUBBLE_LAST_FIRST_STORAGE_KEY = 'sji_preview_bubble_last_first_v1'
+const lastInitialBubbleIdByProject = new Map()
+
+function readPreviousInitialBubbleId(projectId) {
+  if (!projectId) return null
+  if (lastInitialBubbleIdByProject.has(projectId)) {
+    return lastInitialBubbleIdByProject.get(projectId)
+  }
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(BUBBLE_LAST_FIRST_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed[projectId] === 'string'
+    ) {
+      lastInitialBubbleIdByProject.set(projectId, parsed[projectId])
+      return parsed[projectId]
+    }
+  } catch {
+    // Ignore storage restriction errors in private contexts
+  }
+  return null
+}
+
+function writePreviousInitialBubbleId(projectId, reviewId) {
+  if (!projectId || !reviewId) return
+  lastInitialBubbleIdByProject.set(projectId, reviewId)
+  if (typeof window === 'undefined') return
+  try {
+    const raw = window.sessionStorage.getItem(BUBBLE_LAST_FIRST_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    const next = parsed && typeof parsed === 'object' ? { ...parsed } : {}
+    next[projectId] = reviewId
+    window.sessionStorage.setItem(
+      BUBBLE_LAST_FIRST_STORAGE_KEY,
+      JSON.stringify(next)
+    )
+  } catch {
+    // Ignore storage restriction errors in private contexts
+  }
+}
 
 /**
- * Periodically surfaces random reviews for the currently expanded project
- * in the middle of the interactive preview viewport as a soft floating bubble.
+ * Periodically surfaces reviews in a Fisher-Yates randomized order for the
+ * currently expanded project in the middle of the interactive preview viewport
+ * as a soft floating bubble.
  */
-function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
+function ProjectPreviewReviewBubble({
+  projectReviews = [],
+  onDrawNextReview,
+  onOpenAllReviews,
+}) {
   const [bubble, setBubble] = useState(null)
   const timersRef = useRef([])
-  const lastIdRef = useRef(null)
   const hoveredRef = useRef(false)
   const popoverOpenRef = useRef(false)
   const pendingLeaveRef = useRef(false)
   const bubbleKeyRef = useRef(0)
+
+  const hasReviews = projectReviews.length > 0
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) {
@@ -320,14 +373,6 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
     }
     timersRef.current = []
   }, [])
-
-  const pickRandomReview = useCallback(() => {
-    if (!projectReviews.length) return null
-    if (projectReviews.length === 1) return projectReviews[0]
-    const pool = projectReviews.filter((r) => r.id !== lastIdRef.current)
-    const candidates = pool.length > 0 ? pool : projectReviews
-    return candidates[Math.floor(Math.random() * candidates.length)]
-  }, [projectReviews])
 
   const scheduleNextCycleRef = useRef(null)
 
@@ -338,7 +383,8 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
     const cleanupId = window.setTimeout(() => {
       setBubble(null)
       const gapMs =
-        BUBBLE_BREAK_MIN_MS + Math.floor(Math.random() * BUBBLE_BREAK_JITTER_MS)
+        BUBBLE_BREAK_MIN_MS +
+        Math.floor(defaultCryptoRandom() * BUBBLE_BREAK_JITTER_MS)
       const nextId = window.setTimeout(() => {
         scheduleNextCycleRef.current?.()
       }, gapMs)
@@ -348,9 +394,8 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
   }, [clearTimers])
 
   const showRandomBubble = useCallback(() => {
-    const nextReview = pickRandomReview()
+    const nextReview = onDrawNextReview?.()
     if (!nextReview) return
-    lastIdRef.current = nextReview.id
     bubbleKeyRef.current += 1
     pendingLeaveRef.current = false
     setBubble({
@@ -367,14 +412,14 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
       }
     }, BUBBLE_VISIBLE_DURATION_MS)
     timersRef.current.push(holdId)
-  }, [dismissBubble, pickRandomReview])
+  }, [dismissBubble, onDrawNextReview])
 
   useEffect(() => {
     scheduleNextCycleRef.current = showRandomBubble
   }, [showRandomBubble])
 
   useEffect(() => {
-    if (typeof window === 'undefined' || projectReviews.length === 0) {
+    if (typeof window === 'undefined' || !hasReviews) {
       return undefined
     }
 
@@ -386,7 +431,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
     return () => {
       clearTimers()
     }
-  }, [clearTimers, projectReviews, showRandomBubble])
+  }, [clearTimers, hasReviews, showRandomBubble])
 
   const handleMouseEnter = () => {
     hoveredRef.current = true
@@ -423,8 +468,12 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
 
   if (!bubble || !bubble.review) return null
 
-  const { review, phase, key } = bubble
-  const metaParts = [review.reviewerRole, review.relationship].filter(Boolean)
+  const liveReview =
+    projectReviews.find((item) => item?.id === bubble.review.id) || bubble.review
+  const { phase, key } = bubble
+  const metaParts = [liveReview.reviewerRole, liveReview.relationship].filter(
+    Boolean
+  )
 
   return (
     <div
@@ -437,7 +486,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
         className={`project-review-bubble is-${phase}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        aria-label={`Review by ${review.reviewerName}`}
+        aria-label={`Review by ${liveReview.reviewerName}`}
       >
         <div className="project-review-bubble-top">
           <span className="project-review-bubble-kicker">
@@ -446,7 +495,7 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
           </span>
 
           <div className="project-review-bubble-top-right">
-            <StarDisplay rating={review.rating} size="sm" />
+            <StarDisplay rating={liveReview.rating} size="sm" />
             <button
               type="button"
               className="project-review-bubble-dismiss"
@@ -459,22 +508,22 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
         </div>
 
         <p className="project-review-bubble-quote">
-          &ldquo;{review.comment}&rdquo;
+          &ldquo;{liveReview.comment}&rdquo;
         </p>
 
         <div className="project-review-bubble-author">
           <ProjectCommentAvatar
-            review={review}
+            review={liveReview}
             size="xs"
             className="project-review-bubble-avatar"
             onPopoverVisibilityChange={handlePopoverVisibilityChange}
           />
           <div className="project-review-bubble-author-text">
             <div className="project-review-bubble-name-row">
-              <strong>{review.reviewerName}</strong>
-              {review.verified && (
+              <strong>{liveReview.reviewerName}</strong>
+              {liveReview.verified && (
                 <span className="project-comment-verified">
-                  ✓ {review.verifiedLabel || 'Verified'}
+                  ✓ {liveReview.verifiedLabel || 'Verified'}
                 </span>
               )}
             </div>
@@ -490,7 +539,8 @@ function ProjectPreviewReviewBubble({ projectReviews = [], onOpenAllReviews }) {
               className="project-review-bubble-all-btn"
               onClick={(e) => {
                 e.stopPropagation()
-                dismissBubble()
+                clearTimers()
+                setBubble(null)
                 onOpenAllReviews()
               }}
             >
@@ -537,6 +587,12 @@ export function ProjectPreviewModal({
   const closeButtonRef = useRef(null)
   const settleTimerRef = useRef(null)
   const settleRafRef = useRef(null)
+  const bubbleDeckRef = useRef({
+    queueIds: [],
+    lastShownId: null,
+    recordedFirst: false,
+  })
+  const projectReviewsRef = useRef([])
 
   const cachedProbe = targetUrl ? getCachedEmbedResult(targetUrl) : null
   const activeProbe =
@@ -631,6 +687,35 @@ export function ProjectPreviewModal({
   }, [projectReviews])
 
   const manageableById = useManageableReviews(projectReviews)
+
+  useEffect(() => {
+    projectReviewsRef.current = projectReviews
+  }, [projectReviews])
+
+  const drawNextBubbleReview = useCallback(() => {
+    const currentReviews = projectReviewsRef.current || []
+    if (!currentReviews.length) return null
+    const deck = bubbleDeckRef.current
+    const previousInitialId =
+      !deck.recordedFirst && !deck.lastShownId
+        ? readPreviousInitialBubbleId(project.id)
+        : null
+    const { review, nextQueueIds, nextLastShownId } = drawNextRandomReview(
+      currentReviews,
+      {
+        queueIds: deck.queueIds,
+        lastShownId: deck.lastShownId,
+        avoidFirstId: previousInitialId,
+      }
+    )
+    deck.queueIds = nextQueueIds
+    deck.lastShownId = nextLastShownId
+    if (review && !deck.recordedFirst) {
+      deck.recordedFirst = true
+      writePreviousInitialBubbleId(project.id, review.id)
+    }
+    return review
+  }, [project.id])
 
   useModalFocusTrap({
     isOpen: Boolean(project),
@@ -856,6 +941,7 @@ export function ProjectPreviewModal({
             {projectReviews.length > 0 && !showReviewsPanel && (
               <ProjectPreviewReviewBubble
                 projectReviews={projectReviews}
+                onDrawNextReview={drawNextBubbleReview}
                 onOpenAllReviews={() => setShowReviewsPanel(true)}
               />
             )}

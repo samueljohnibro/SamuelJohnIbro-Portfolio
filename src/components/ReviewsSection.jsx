@@ -4,6 +4,10 @@ import {
   formatReviewDate,
 } from '../data/reviewsMeta.js'
 import { useManageableReviews } from '../hooks/useManageableReviews.js'
+import {
+  DEFAULT_COLLAPSED_REVIEWS_LIMIT,
+  getVisibleReviewsWindow,
+} from '../utils/reviewDisplay.js'
 import { ReviewAuthorAvatar } from './ReviewAuthorAvatar.jsx'
 import { StarDisplay } from './StarRating.jsx'
 import { useConfirmDialog } from './confirmDialogContext.js'
@@ -25,8 +29,11 @@ export function ReviewsSection({
 }) {
   const [sortBy, setSortBy] = useState('featured')
   const [ratingFilter, setRatingFilter] = useState(null)
+  const [expandedScopeKey, setExpandedScopeKey] = useState(null)
   const { confirmDialog } = useConfirmDialog()
   const manageableById = useManageableReviews(reviews)
+  const filterScopeKey = `${activeFilter}|${ratingFilter ?? 'any'}|${sortBy}`
+  const reviewsExpanded = expandedScopeKey === filterScopeKey
 
   const totalCount = Number(summary?.totalCount || 0)
   const averageRating = Number(summary?.averageRating || 0)
@@ -67,6 +74,15 @@ export function ReviewsSection({
     })
     return sorted
   }, [reviews, activeFilter, ratingFilter, sortBy])
+
+  const reviewsWindow = useMemo(
+    () =>
+      getVisibleReviewsWindow(filteredReviews, {
+        expanded: reviewsExpanded,
+        collapsedLimit: DEFAULT_COLLAPSED_REVIEWS_LIMIT,
+      }),
+    [filteredReviews, reviewsExpanded]
+  )
 
   const activeFilterProject =
     activeFilter !== 'all' && activeFilter !== 'overall'
@@ -318,8 +334,9 @@ export function ReviewsSection({
           </div>
         </div>
       ) : (
-        <div className="reviews-grid">
-          {filteredReviews.map((review) => {
+        <>
+          <div id="reviews-cards-grid" className="reviews-grid">
+            {reviewsWindow.visibleItems.map((review) => {
             const isOverall =
               review.targetType === 'overall' || review.targetId === 'overall'
             const paragraphs = String(review.comment || '')
@@ -469,7 +486,41 @@ export function ReviewsSection({
               </article>
             )
           })}
-        </div>
+          </div>
+
+          {reviewsWindow.hasOverflow && (
+            <div className="reviews-expand-bar" data-reveal="soft">
+              <span className="reviews-expand-status">
+                Showing {reviewsWindow.visibleItems.length} of{' '}
+                {reviewsWindow.totalCount} reviews
+              </span>
+              <button
+                type="button"
+                className="secondary-button reviews-expand-btn"
+                aria-expanded={reviewsWindow.isExpanded}
+                aria-controls="reviews-cards-grid"
+                onClick={() => {
+                  const nextExpanded = !reviewsWindow.isExpanded
+                  setExpandedScopeKey(nextExpanded ? filterScopeKey : null)
+                  if (!nextExpanded && typeof document !== 'undefined') {
+                    document
+                      .getElementById('reviews')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                }}
+              >
+                <span>
+                  {reviewsWindow.isExpanded
+                    ? `Hide list (Show ${reviewsWindow.collapsedLimit})`
+                    : `Expand list (+${reviewsWindow.hiddenCount} more)`}
+                </span>
+                <span aria-hidden="true">
+                  {reviewsWindow.isExpanded ? '↑' : '↓'}
+                </span>
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   )

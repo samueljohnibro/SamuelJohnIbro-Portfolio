@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import worker from '../worker/index.js'
 import {
@@ -8,6 +11,12 @@ import {
   normalizeProfileLinks,
   repairStoredProfiles,
 } from '../src/data/reviewsMeta.js'
+import {
+  DEFAULT_COLLAPSED_REVIEWS_LIMIT,
+  buildRandomReviewQueue,
+  drawNextRandomReview,
+  getVisibleReviewsWindow,
+} from '../src/utils/reviewDisplay.js'
 import {
   decodeEmbeddedProfileImageUrl,
   extractInstagramEmbedImageCandidates,
@@ -1312,5 +1321,157 @@ describe('Username-First Profile Routing & Normalization', () => {
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+})
+
+describe('Interactive Project Review Pop-up Randomization & Reviews Section Windowing', () => {
+  const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+  const makeSampleReviews = (count) =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `rev-${idx + 1}`,
+      reviewerName: `Reviewer ${idx + 1}`,
+      rating: 5,
+      comment: `Sample review number ${idx + 1}`,
+      // Latest first: rev-1 is newest, rev-N is oldest
+      createdAt: new Date(Date.UTC(2026, 11, 20 - idx, 12, 0, 0)).toISOString(),
+      featured: idx === 0,
+    }))
+
+  it('builds randomized review pop-up queues that include every review once and never follow latest-to-earliest order for 3+ reviews', () => {
+    const sample = makeSampleReviews(4)
+    const latestToEarliestIds = sample.map((r) => r.id)
+    const firstPositionHits = new Set()
+
+    for (let trial = 0; trial < 250; trial += 1) {
+      const queue = buildRandomReviewQueue(sample)
+      const ids = queue.map((r) => r.id)
+
+      expect(ids).toHaveLength(sample.length)
+      expect(new Set(ids).size).toBe(sample.length)
+      expect(ids).not.toEqual(latestToEarliestIds)
+      firstPositionHits.add(ids[0])
+    }
+
+    // Across 250 trials, every review should naturally appear first at least once
+    expect(firstPositionHits.size).toBe(sample.length)
+  })
+
+  it('breaks out of latest-to-earliest order even under a degenerate constant RNG while still respecting avoidFirstId', () => {
+    const sample = makeSampleReviews(3)
+    const latestToEarliestIds = sample.map((r) => r.id)
+
+    for (const stubVal of [0, 0.5, 0.999999]) {
+      for (const avoidId of [null, 'rev-1', 'rev-2', 'rev-3']) {
+        const queue = buildRandomReviewQueue(sample, {
+          avoidFirstId: avoidId,
+          randomFn: () => stubVal,
+        })
+        const ids = queue.map((r) => r.id)
+        expect(ids).toHaveLength(3)
+        expect(new Set(ids).size).toBe(3)
+        expect(ids).not.toEqual(latestToEarliestIds)
+        if (avoidId) {
+          expect(ids[0]).not.toBe(avoidId)
+        }
+      }
+    }
+  })
+
+  it('draws through full randomized cycles without repeating consecutive reviews across cycle boundaries', () => {
+    const sample = makeSampleReviews(4)
+    let queueIds = []
+    let lastShownId = null
+    const seenHistory = []
+
+    for (let draw = 0; draw < 12; draw += 1) {
+      const res = drawNextRandomReview(sample, {
+        queueIds,
+        lastShownId,
+        avoidFirstId: draw === 0 ? 'rev-1' : null,
+      })
+      expect(res.review).toBeTruthy()
+      if (lastShownId) {
+        expect(res.review.id).not.toBe(lastShownId)
+      }
+      if (draw === 0) {
+        expect(res.review.id).not.toBe('rev-1')
+      }
+      seenHistory.push(res.review.id)
+      queueIds = res.nextQueueIds
+      lastShownId = res.nextLastShownId
+    }
+
+    // Each round of 4 draws must cover all 4 unique reviews exactly once
+    expect(new Set(seenHistory.slice(0, 4)).size).toBe(4)
+    expect(new Set(seenHistory.slice(4, 8)).size).toBe(4)
+    expect(new Set(seenHistory.slice(8, 12)).size).toBe(4)
+  })
+
+  it('handles 0, 1, and 2 reviews cleanly in random pop-up draws', () => {
+    expect(buildRandomReviewQueue([])).toEqual([])
+    const single = makeSampleReviews(1)
+    expect(buildRandomReviewQueue(single)).toEqual(single)
+
+    const pair = makeSampleReviews(2)
+    const flippedFromLatest = buildRandomReviewQueue(pair, {
+      avoidFirstId: 'rev-1',
+    })
+    expect(flippedFromLatest.map((r) => r.id)).toEqual(['rev-2', 'rev-1'])
+
+    const flippedFromOldest = buildRandomReviewQueue(pair, {
+      avoidFirstId: 'rev-2',
+    })
+    expect(flippedFromOldest.map((r) => r.id)).toEqual(['rev-1', 'rev-2'])
+  })
+
+  it('windows Reviews section to top 4 reviews with expand and hide state matching Credentials', () => {
+    expect(DEFAULT_COLLAPSED_REVIEWS_LIMIT).toBe(4)
+
+    const shortList = makeSampleReviews(3)
+    const noOverflow = getVisibleReviewsWindow(shortList, { expanded: false })
+    expect(noOverflow.hasOverflow).toBe(false)
+    expect(noOverflow.visibleItems).toHaveLength(3)
+    expect(noOverflow.hiddenCount).toBe(0)
+    expect(noOverflow.isExpanded).toBe(false)
+
+    const longList = makeSampleReviews(9)
+    const collapsed = getVisibleReviewsWindow(longList, { expanded: false })
+    expect(collapsed.hasOverflow).toBe(true)
+    expect(collapsed.visibleItems.map((r) => r.id)).toEqual([
+      'rev-1',
+      'rev-2',
+      'rev-3',
+      'rev-4',
+    ])
+    expect(collapsed.hiddenCount).toBe(5)
+    expect(collapsed.totalCount).toBe(9)
+    expect(collapsed.isExpanded).toBe(false)
+
+    const expanded = getVisibleReviewsWindow(longList, { expanded: true })
+    expect(expanded.hasOverflow).toBe(true)
+    expect(expanded.visibleItems).toHaveLength(9)
+    expect(expanded.hiddenCount).toBe(0)
+    expect(expanded.isExpanded).toBe(true)
+  })
+
+  it('wires randomized bubble deck in ProjectPreview.jsx and expand/hide controls in ReviewsSection.jsx', () => {
+    const previewSource = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/ProjectPreview.jsx'),
+      'utf8'
+    )
+    const reviewsSectionSource = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/ReviewsSection.jsx'),
+      'utf8'
+    )
+    const appCss = fs.readFileSync(path.join(ROOT_DIR, 'src/App.css'), 'utf8')
+
+    expect(previewSource).toContain('drawNextRandomReview')
+    expect(previewSource).toContain('readPreviousInitialBubbleId')
+    expect(reviewsSectionSource).toContain('getVisibleReviewsWindow')
+    expect(reviewsSectionSource).toContain('reviews-expand-bar')
+    expect(reviewsSectionSource).toContain('Hide list (Show')
+    expect(reviewsSectionSource).toContain('Expand list (+')
+    expect(appCss).toContain('.reviews-expand-bar')
   })
 })
