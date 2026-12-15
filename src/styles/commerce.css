@@ -2637,7 +2637,9 @@
   position: relative;
   width: 100%;
   min-height: 224px;
-  overflow: hidden;
+  padding: 18px 0;
+  overflow-x: clip;
+  overflow-y: visible;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2646,6 +2648,21 @@
   -webkit-tap-highlight-color: transparent;
   mask-image: linear-gradient(to right, transparent 0%, #000 9%, #000 91%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 9%, #000 91%, transparent 100%);
+}
+
+/* In-flow invisible sizer keeps viewport tall enough for the tallest card on every screen size */
+.fifa-height-sizer {
+  width: var(--fifa-card-w);
+  display: grid;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.fifa-height-sizer-cell {
+  grid-area: 1 / 1;
+  display: flex;
+  min-width: 0;
 }
 
 .fifa-carousel-viewport.is-single {
@@ -2815,6 +2832,17 @@
   gap: 10px;
   font-size: 0.76rem;
   color: #bcbcbc;
+  text-align: left;
+}
+
+.fifa-card-default-note > span {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.fifa-card-default-note .fifa-inline-link {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .fifa-card-default-note strong {
@@ -3072,6 +3100,7 @@
     --fifa-card-w: 74%;
     --fifa-card-gap: 12px;
     min-height: 210px;
+    padding: 14px 0;
     mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
     -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
   }

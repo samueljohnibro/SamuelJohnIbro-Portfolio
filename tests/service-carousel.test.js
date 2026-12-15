@@ -96,5 +96,10 @@ describe('Always-Sliding Interactive Service Card Carousel Physics & Touch Guara
     expect(carouselSrc).toContain('onPointerMove={handlePointerMove}')
     expect(carouselSrc).toContain('onPointerUp={finishPointerGesture}')
     expect(carouselSrc).toContain('setPointerCapture')
+
+    // Tall cards must NEVER be clipped top or bottom (in-flow sizer + overflow-y: visible + vertical padding)
+    expect(carouselSrc).toContain('fifa-height-sizer')
+    expect(css).toMatch(/\.fifa-carousel-viewport\s*\{[\s\S]*?overflow-y:\s*visible/)
+    expect(css).toMatch(/\.fifa-height-sizer\s*\{[\s\S]*?display:\s*grid/)
   })
 })

@@ -287,6 +287,20 @@ export function ServiceCardCarousel({
           ref={viewportRef}
           className={`fifa-carousel-viewport${count === 1 ? ' is-single' : ''}${isDragging ? ' is-dragging' : ''}`}
         >
+          {/* Invisible in-flow CSS Grid sizer guarantees the viewport is ALWAYS tall enough
+              for the tallest card in this carousel with zero top/bottom clipping and zero vertical jump. */}
+          <div className="fifa-height-sizer" aria-hidden="true" inert>
+            {items.map((item, idx) => (
+              <div key={item?.id || item?.slug || idx} className="fifa-height-sizer-cell">
+                {renderCard(item, {
+                  position: 'center',
+                  isActive: true,
+                  index: idx,
+                })}
+              </div>
+            ))}
+          </div>
+
           {renderedSlots.map((slot) => {
             const itemIdx = canWrap ? ((slot % count) + count) % count : slot
             const item = items[itemIdx]
