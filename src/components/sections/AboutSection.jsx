@@ -1,5 +1,11 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import {
+  normalizeAssetUrl,
+  useImageBrokenCheck,
+} from '../../utils/imageFallback.js'
 import { renderRichText } from '../../utils/richText.jsx'
+
+const DEFAULT_ABOUT_PORTRAIT_FALLBACK = '/assets/samuel-profile.png'
 
 export function AboutSection({
   about,
@@ -9,6 +15,40 @@ export function AboutSection({
   location = '',
 }) {
   const [aboutWebpFailed, setAboutWebpFailed] = useState(false)
+  const [failedPrimaryUrl, setFailedPrimaryUrl] = useState('')
+  const [fallbackFailed, setFallbackFailed] = useState(false)
+  const imgRef = useRef(null)
+
+  const rawImageSrc = normalizeAssetUrl(about?.image?.src || '')
+  const isDefaultPortrait = rawImageSrc === DEFAULT_ABOUT_PORTRAIT_FALLBACK
+  const usePictureWebp = Boolean(isDefaultPortrait && !aboutWebpFailed)
+  const effectiveSrc = !rawImageSrc
+    ? ''
+    : failedPrimaryUrl === rawImageSrc
+      ? !isDefaultPortrait && !fallbackFailed
+        ? DEFAULT_ABOUT_PORTRAIT_FALLBACK
+        : ''
+      : rawImageSrc
+
+  const handleImageBroken = useCallback(() => {
+    if (usePictureWebp) {
+      setAboutWebpFailed(true)
+      return
+    }
+    if (effectiveSrc && effectiveSrc === rawImageSrc && failedPrimaryUrl !== rawImageSrc) {
+      setFailedPrimaryUrl(rawImageSrc)
+      return
+    }
+    if (effectiveSrc === DEFAULT_ABOUT_PORTRAIT_FALLBACK) {
+      setFallbackFailed(true)
+    }
+  }, [effectiveSrc, failedPrimaryUrl, rawImageSrc, usePictureWebp])
+
+  useImageBrokenCheck(
+    imgRef,
+    usePictureWebp ? '/assets/samuel-profile.webp' : effectiveSrc,
+    handleImageBroken
+  )
 
   if (about?.visible === false) {
     return null
@@ -49,6 +89,10 @@ export function AboutSection({
       detail: 'Verified location',
     },
   ].filter(Boolean)
+
+  const portraitAlt =
+    about.image?.alt ||
+    `${brandName} — Software Engineer & Founder of chomkaTECH™`
 
   return (
     <section
@@ -91,47 +135,43 @@ export function AboutSection({
           )}
         </div>
 
-        {about.image?.src && (
+        {effectiveSrc && (
           <div className="about-image" data-reveal="soft">
-            {about.image.src === '/assets/samuel-profile.png' &&
-            !aboutWebpFailed ? (
+            {usePictureWebp ? (
               <picture>
                 <source
                   srcSet="/assets/samuel-profile.webp"
                   type="image/webp"
                 />
                 <img
-                  src={about.image.src}
-                  alt={
-                    about.image.alt ||
-                    `${brandName} — Software Engineer & Founder of chomkaTECH™`
-                  }
+                  ref={imgRef}
+                  src={DEFAULT_ABOUT_PORTRAIT_FALLBACK}
+                  alt={portraitAlt}
                   width={720}
                   height={779}
                   loading="lazy"
                   decoding="async"
-                  onError={() => setAboutWebpFailed(true)}
+                  onError={handleImageBroken}
                 />
               </picture>
             ) : (
               <img
-                src={about.image.src}
-                alt={
-                  about.image.alt ||
-                  `${brandName} — Software Engineer & Founder of chomkaTECH™`
-                }
+                ref={imgRef}
+                src={effectiveSrc}
+                alt={portraitAlt}
                 width={
-                  about.image.src === '/assets/samuel-profile.png'
+                  effectiveSrc === DEFAULT_ABOUT_PORTRAIT_FALLBACK
                     ? 720
                     : undefined
                 }
                 height={
-                  about.image.src === '/assets/samuel-profile.png'
+                  effectiveSrc === DEFAULT_ABOUT_PORTRAIT_FALLBACK
                     ? 779
                     : undefined
                 }
                 loading="lazy"
                 decoding="async"
+                onError={handleImageBroken}
               />
             )}
           </div>

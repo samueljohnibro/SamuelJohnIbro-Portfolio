@@ -1,8 +1,13 @@
+import { SKILL_SVG_PATHS } from './skillLogoPaths.js'
+
 /**
- * Skill logo mapping, bright dark-theme color overrides, and deduplication.
+ * Skill logo mapping, bright dark-theme color overrides, inline SVG data URIs,
+ * and logo-identity deduplication.
  *
  * Maps a normalised skill display name (lowercase, trimmed) → Simple Icons slug.
- * Logo URL is built as: https://cdn.simpleicons.org/{slug}/{brightHex}
+ * Uses bundled local SVG path data (data:image/svg+xml) with explicit bright
+ * dark-background hex colours so every logo renders instantaneously with zero
+ * external CDN failures, rate limits, or broken image placeholders in any browser.
  *
  * Passing an explicit high-contrast hex colour ensures dark/black brand logos
  * (GitHub, Vercel, OpenJDK/Java, Next.js, Express, Rust, SQLite, Prisma, etc.)
@@ -13,6 +18,7 @@
  *   1. Find its slug at https://simpleicons.org (the icon slug)
  *   2. Add an entry to SKILL_SLUG_MAP: 'display name' → 'slug'
  *   3. Add a bright dark-background hex colour (without '#') to SLUG_BRIGHT_COLOR_MAP
+ *   4. Add its 24x24 SVG path string to SKILL_SVG_PATHS in skillLogoPaths.js
  */
 export const SKILL_SLUG_MAP = {
   // Languages
@@ -269,6 +275,30 @@ export const SLUG_BRIGHT_COLOR_MAP = {
 export const DEFAULT_BRIGHT_LOGO_COLOR = 'F5F5F5'
 
 const CDN_BASE = 'https://cdn.simpleicons.org'
+const INLINE_LOGO_URI_CACHE = new Map()
+
+/**
+ * Builds a cross-browser-safe inline SVG data URI for a bundled Simple Icons slug.
+ *
+ * @param {string} slug
+ * @param {string} hexColor - 6-char hex color without '#'
+ * @returns {string}
+ */
+export function buildSkillLogoUrl(slug, hexColor) {
+  const color = hexColor || DEFAULT_BRIGHT_LOGO_COLOR
+  const pathData = SKILL_SVG_PATHS[slug]
+  if (!pathData) {
+    return `${CDN_BASE}/${slug}/${color}`
+  }
+  const cacheKey = `${slug}:${color}`
+  const cached = INLINE_LOGO_URI_CACHE.get(cacheKey)
+  if (cached) return cached
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#${color}"><path d="${pathData}"/></svg>`
+  const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  INLINE_LOGO_URI_CACHE.set(cacheKey, uri)
+  return uri
+}
 
 /**
  * Normalise a skill display name for lookup.
@@ -305,7 +335,7 @@ export function getSkillLogoColor(slug) {
 }
 
 /**
- * Returns the full bright Simple Icons CDN URL for a skill name, or null if unknown.
+ * Returns the full bright inline SVG data URI (or CDN fallback) for a skill name, or null if unknown.
  *
  * @param {string} skillName - Display name of the skill (any casing).
  * @returns {string|null}
@@ -314,7 +344,7 @@ export function getSkillLogoUrl(skillName) {
   const slug = getSkillLogoSlug(skillName)
   if (!slug) return null
   const color = getSkillLogoColor(slug)
-  return `${CDN_BASE}/${slug}/${color}`
+  return buildSkillLogoUrl(slug, color)
 }
 
 /**
@@ -334,7 +364,7 @@ export function getSkillLogo(skillName) {
     skill: cleanSkill,
     slug,
     color,
-    url: `${CDN_BASE}/${slug}/${color}`,
+    url: buildSkillLogoUrl(slug, color),
   }
 }
 

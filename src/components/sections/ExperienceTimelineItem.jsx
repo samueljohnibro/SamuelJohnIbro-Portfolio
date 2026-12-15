@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import '../../styles/experience.css'
 import {
   formatBreakRange,
@@ -9,6 +9,10 @@ import {
 } from '../../data/experienceMeta.js'
 import { renderRichText } from '../../utils/richText.jsx'
 import { buildFaviconCandidates } from '../../data/defaultPortfolio.js'
+import {
+  normalizeAssetUrl,
+  useImageBrokenCheck,
+} from '../../utils/imageFallback.js'
 import { FaviconCandidateImg } from '../ProjectLogo.jsx'
 
 function getOrgInitials(name = '') {
@@ -31,6 +35,20 @@ export function ExperienceTimelineItem({
   isPreviewMode = false,
 }) {
   const [projectSortMode, setProjectSortMode] = useState('curated')
+  const [failedOrgLogoUrl, setFailedOrgLogoUrl] = useState('')
+  const orgLogoRef = useRef(null)
+  const cleanOrgLogoUrl = normalizeAssetUrl(experience?.organizationLogoUrl)
+  const showOrgLogo = Boolean(
+    cleanOrgLogoUrl && failedOrgLogoUrl !== cleanOrgLogoUrl
+  )
+  const handleOrgLogoBroken = useCallback(() => {
+    if (cleanOrgLogoUrl) setFailedOrgLogoUrl(cleanOrgLogoUrl)
+  }, [cleanOrgLogoUrl])
+  useImageBrokenCheck(
+    orgLogoRef,
+    showOrgLogo ? cleanOrgLogoUrl : '',
+    handleOrgLogoBroken
+  )
   const rawProjects = experience?.projects
   const sortedProjects = useMemo(() => {
     if (!Array.isArray(rawProjects)) return []
@@ -109,12 +127,14 @@ export function ExperienceTimelineItem({
         <div className="experience-card-header">
           <div className="experience-identity">
             <div className="experience-org-mark" aria-hidden="true">
-              {experience.organizationLogoUrl ? (
+              {showOrgLogo ? (
                 <img
-                  src={experience.organizationLogoUrl}
+                  ref={orgLogoRef}
+                  src={cleanOrgLogoUrl}
                   alt=""
                   loading="lazy"
                   decoding="async"
+                  onError={handleOrgLogoBroken}
                 />
               ) : (
                 <span>

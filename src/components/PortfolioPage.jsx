@@ -922,6 +922,9 @@ export function PortfolioPage({
             width="44"
             height="28"
             decoding="async"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none'
+            }}
           />
           <span className="brand-text">
             <span className="brand-name">{brandName}</span>

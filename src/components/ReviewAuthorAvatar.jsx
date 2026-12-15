@@ -4,6 +4,7 @@ import {
   getReviewerInitials,
   repairStoredProfiles,
 } from '../data/reviewsMeta.js'
+import { useImageBrokenCheck } from '../utils/imageFallback.js'
 import { PlatformIcon } from './ProfilePlatformBadge.jsx'
 
 export function ReviewAuthorAvatar({
@@ -18,11 +19,22 @@ export function ReviewAuthorAvatar({
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
   const closeTimerRef = useRef(null)
+  const avatarImgRef = useRef(null)
 
   const profiles = repairStoredProfiles(review?.profiles).profiles
   const hasProfiles = profiles.length > 0
-  const showImage = Boolean(
-    review?.avatarUrl && failedAvatarUrl !== review.avatarUrl
+  const avatarUrl = review?.avatarUrl || ''
+  const showImage = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl)
+  const handleAvatarBroken = useCallback(() => {
+    if (avatarUrl) {
+      setFailedAvatarUrl(avatarUrl)
+    }
+  }, [avatarUrl])
+  useImageBrokenCheck(
+    avatarImgRef,
+    showImage ? avatarUrl : '',
+    handleAvatarBroken,
+    { rejectTinyPlaceholder: true }
   )
   const initials = getReviewerInitials(review?.reviewerName)
 
@@ -114,13 +126,22 @@ export function ReviewAuthorAvatar({
 
   const avatarVisual = showImage ? (
     <img
+      ref={avatarImgRef}
       src={review.avatarUrl}
       alt={review.reviewerName}
       className="review-author-avatar-img"
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailedAvatarUrl(review.avatarUrl)}
+      onLoad={(e) => {
+        if (
+          e.currentTarget.naturalWidth <= 1 &&
+          e.currentTarget.naturalHeight <= 1
+        ) {
+          handleAvatarBroken()
+        }
+      }}
+      onError={handleAvatarBroken}
     />
   ) : (
     <span className="review-author-avatar-initials" aria-hidden="true">

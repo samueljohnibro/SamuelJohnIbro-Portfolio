@@ -544,11 +544,7 @@ export function ChomkaNationWordmark() {
       aria-label="Chomka Nation"
     >
       {imageFailed ? (
-        <img
-          src="/assets/chomka-nation-logo.jpg"
-          alt="Chomka Nation"
-          className="chomka-nation-fallback"
-        />
+        <span className="chomka-nation-text-fallback">CHOMKA NATION</span>
       ) : (
         <canvas
           ref={canvasRef}

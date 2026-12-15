@@ -35,6 +35,7 @@ import {
   shuffleCarouselItems,
   updateMediaStatus,
 } from '../utils/trainingCarouselEngine.js'
+import { normalizeAssetUrl } from '../utils/imageFallback.js'
 
 const VIDEO_METADATA_SETTLE_MS = 350
 const VIDEO_BUFFER_POLL_MS = 100
@@ -533,7 +534,7 @@ export function TrainingCarousel({ mediaItems = [] }) {
           if (!active) return
           commitMediaStatus(item.id, MEDIA_STATUS.ERROR)
         }
-        img.src = item.src
+        img.src = normalizeAssetUrl(item.src)
         preloadedImages.push(img)
 
         if (img.complete && img.naturalWidth > 0) {
@@ -1565,23 +1566,33 @@ export function TrainingCarousel({ mediaItems = [] }) {
                   ) : null
                 ) : item.type === 'image' ? (
                   isWarming ? (
-                    <img
-                      ref={(el) => {
-                        if (el) {
-                          imageRefs.current[item.id] = el
-                        } else {
-                          delete imageRefs.current[item.id]
-                        }
-                      }}
-                      src={item.src}
-                      alt={item.alt}
-                      draggable="false"
-                      loading="eager"
-                      decoding="async"
-                      onError={() => {
-                        commitMediaStatus(item.id, MEDIA_STATUS.ERROR)
-                      }}
-                    />
+                    engineState.readyMap[item.id] === MEDIA_STATUS.ERROR ? (
+                      <div
+                        className="training-slide-fallback"
+                        role="img"
+                        aria-label={item.alt || 'Training showcase visual'}
+                      >
+                        <span>{item.alt || 'Training showcase'}</span>
+                      </div>
+                    ) : (
+                      <img
+                        ref={(el) => {
+                          if (el) {
+                            imageRefs.current[item.id] = el
+                          } else {
+                            delete imageRefs.current[item.id]
+                          }
+                        }}
+                        src={normalizeAssetUrl(item.src)}
+                        alt={item.alt}
+                        draggable="false"
+                        loading="eager"
+                        decoding="async"
+                        onError={() => {
+                          commitMediaStatus(item.id, MEDIA_STATUS.ERROR)
+                        }}
+                      />
+                    )
                   ) : null
                 ) : (
                   <div className="training-video-container">
@@ -1594,8 +1605,12 @@ export function TrainingCarousel({ mediaItems = [] }) {
                             delete videoRefs.current[item.id]
                           }
                         }}
-                        src={item.src}
-                        poster={posterById[item.id] || item.poster || undefined}
+                        src={normalizeAssetUrl(item.src)}
+                        poster={
+                          posterById[item.id] ||
+                          normalizeAssetUrl(item.poster) ||
+                          undefined
+                        }
                         muted
                         playsInline
                         preload="metadata"

@@ -8,6 +8,10 @@ import {
   getCachedEmbedResult,
 } from '../utils/frameSupport.js'
 import {
+  normalizeAssetUrl,
+  useImageBrokenCheck,
+} from '../utils/imageFallback.js'
+import {
   ProjectCommentAvatar,
   ProjectReviewList,
 } from './ProjectReviewsWidgets.jsx'
@@ -29,7 +33,18 @@ export function ProjectSitePreview({
   onExpand,
 }) {
   const cleanUrl = String(url || '').trim()
-  const hasPoster = Boolean(previewImage)
+  const cleanPosterUrl = normalizeAssetUrl(previewImage)
+  const [failedPosterUrl, setFailedPosterUrl] = useState('')
+  const posterImgRef = useRef(null)
+  const hasPoster = Boolean(cleanPosterUrl && failedPosterUrl !== cleanPosterUrl)
+  const handlePosterBroken = useCallback(() => {
+    if (cleanPosterUrl) setFailedPosterUrl(cleanPosterUrl)
+  }, [cleanPosterUrl])
+  useImageBrokenCheck(
+    posterImgRef,
+    hasPoster ? cleanPosterUrl : '',
+    handlePosterBroken
+  )
   const [deviceBlockedFrames, setDeviceBlockedFrames] = useState(false)
   const framesSupported = !deviceBlockedFrames
   const [shouldLoadFrame, setShouldLoadFrame] = useState(false)
@@ -239,11 +254,13 @@ export function ProjectSitePreview({
         >
           {hasPoster && (
             <img
-              src={previewImage}
+              ref={posterImgRef}
+              src={cleanPosterUrl}
               alt={`${title} platform preview`}
               loading="lazy"
               decoding="async"
               className="project-preview-image"
+              onError={handlePosterBroken}
             />
           )}
 
@@ -496,7 +513,20 @@ export function ProjectPreviewModal({
   deletingReviewId = null,
 }) {
   const targetUrl = String(project.liveUrl || '').trim()
-  const hasPoster = Boolean(project.previewImage)
+  const cleanModalPosterUrl = normalizeAssetUrl(project.previewImage)
+  const [failedModalPosterUrl, setFailedModalPosterUrl] = useState('')
+  const modalPosterImgRef = useRef(null)
+  const hasPoster = Boolean(
+    cleanModalPosterUrl && failedModalPosterUrl !== cleanModalPosterUrl
+  )
+  const handleModalPosterBroken = useCallback(() => {
+    if (cleanModalPosterUrl) setFailedModalPosterUrl(cleanModalPosterUrl)
+  }, [cleanModalPosterUrl])
+  useImageBrokenCheck(
+    modalPosterImgRef,
+    hasPoster ? cleanModalPosterUrl : '',
+    handleModalPosterBroken
+  )
   const framesSupported = doesDeviceSupportLiveFrames()
 
   const [viewportMode, setViewportMode] = useState('desktop')
@@ -719,13 +749,17 @@ export function ProjectPreviewModal({
           >
             {showPosterOnly ? (
               <div className="project-modal-poster-stage">
-                <div className="project-modal-poster-media">
-                  <img
-                    src={project.previewImage}
-                    alt={`${project.title} platform preview`}
-                    className="project-modal-poster-img"
-                  />
-                </div>
+                {hasPoster && (
+                  <div className="project-modal-poster-media">
+                    <img
+                      ref={modalPosterImgRef}
+                      src={cleanModalPosterUrl}
+                      alt={`${project.title} platform preview`}
+                      className="project-modal-poster-img"
+                      onError={handleModalPosterBroken}
+                    />
+                  </div>
+                )}
                 <div className="project-modal-poster-content">
                   {project.tagline && (
                     <p className="project-modal-poster-tagline">
@@ -787,9 +821,11 @@ export function ProjectPreviewModal({
                     aria-hidden={isFrameReady}
                   >
                     <img
-                      src={project.previewImage}
+                      ref={modalPosterImgRef}
+                      src={cleanModalPosterUrl}
                       alt={`${project.title} platform preview`}
                       className="project-modal-loading-poster-img"
+                      onError={handleModalPosterBroken}
                     />
                     {!isFrameReady && (
                       <div className="project-modal-loading-pill">

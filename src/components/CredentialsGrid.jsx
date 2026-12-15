@@ -17,6 +17,7 @@ function CredentialCard({ cred, onOpenCredential }) {
   const [measured, setMeasured] = useState(null)
   const [pdfRender, setPdfRender] = useState(null)
   const [shouldRenderPdf, setShouldRenderPdf] = useState(null)
+  const [failedVisualSrc, setFailedVisualSrc] = useState('')
   const cardRef = useRef(null)
 
   const {
@@ -302,6 +303,26 @@ function CredentialCard({ cred, onOpenCredential }) {
                   <span className="credential-media-skeleton" aria-hidden="true" />
                 </button>
               )
+            ) : failedVisualSrc === visualIdentitySrc ? (
+              <button
+                type="button"
+                className="credential-pdf-card"
+                onClick={(e) => onOpenCredential(cred, e.currentTarget)}
+                aria-label={`Inspect ${displayTitle} credential`}
+              >
+                <span className="credential-pdf-top">
+                  <span className="credential-pdf-badge">
+                    {isPdf ? 'CERT' : 'CRED'}
+                  </span>
+                  <span className="credential-pdf-expand" aria-hidden="true">
+                    ⤢
+                  </span>
+                </span>
+                <span className="credential-pdf-meta">
+                  <strong>{isPdf ? 'View Certificate' : 'View Credential'}</strong>
+                  <span>Details</span>
+                </span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -324,6 +345,7 @@ function CredentialCard({ cred, onOpenCredential }) {
                   }
                   className="credential-media-img"
                   onImageReady={inspectImage}
+                  onImageError={() => setFailedVisualSrc(visualIdentitySrc)}
                 />
               </button>
             )}
