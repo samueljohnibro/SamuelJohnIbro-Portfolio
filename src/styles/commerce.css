@@ -633,11 +633,22 @@
    Same-Page Easy Service Picker & 3-Step Checkout Modal
    ========================================================= */
 
+.services-section {
+  overflow-anchor: none;
+}
+
+.services-section .section-header-aside {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .services-header-aside {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .services-currency-picker {
@@ -646,16 +657,33 @@
   gap: 8px;
   padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(200, 155, 60, 0.32);
-  background: rgba(18, 18, 18, 0.85);
+  border: 1px solid rgba(200, 155, 60, 0.34);
+  background: rgba(18, 18, 18, 0.88);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .services-currency-picker label {
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+  flex-shrink: 1;
+}
+
+.services-currency-control-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
 }
 
 .services-currency-select,
@@ -664,17 +692,22 @@
   border-radius: 999px;
   background: rgba(10, 10, 10, 0.9);
   color: #f3d085;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 700;
   padding: 5px 10px;
   cursor: pointer;
   font-family: inherit;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .services-currency-picker .services-currency-select {
   border: 0;
   padding: 2px 4px;
   background: transparent;
+  width: auto;
+  max-width: 148px;
 }
 
 .services-easy-strip {
@@ -1389,12 +1422,6 @@
 .svc-compact-custom-btn {
   padding: 8px 14px;
   font-size: 0.8rem;
-}
-
-.services-currency-control-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .svc-currency-auto-reset {
@@ -2305,6 +2332,7 @@
     0 24px 64px rgba(0, 0, 0, 0.62),
     0 0 0 1px rgba(255, 255, 255, 0.04) inset;
   overflow: hidden;
+  overflow-anchor: none;
 }
 
 .fifa-topbar {
@@ -3088,27 +3116,124 @@
 }
 
 @media (max-width: 780px) {
+  /* Full-screen mobile fit: keep entire Services section visible top-to-bottom on phones */
+  .services-section {
+    width: calc(100% - 24px);
+    padding: 18px 0 24px;
+    scroll-margin-top: calc(var(--navbar-height) + 6px);
+  }
+
+  .services-section .section-header {
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .services-section .section-header-main {
+    flex: 1 1 100%;
+  }
+
+  .services-section h2 {
+    margin-top: 6px;
+    font-size: clamp(1.42rem, 6.2vw, 1.9rem);
+    line-height: 1.08;
+  }
+
+  .services-section .section-intro {
+    margin-top: 6px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .services-section .section-header-aside {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .services-header-aside {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .services-currency-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 5px 10px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+
+  .services-currency-picker label {
+    font-size: 0.64rem;
+    max-width: 96px;
+  }
+
+  .services-currency-picker .services-currency-select {
+    font-size: 0.78rem;
+    max-width: 118px;
+  }
+
+  .svc-compact-custom-btn {
+    padding: 7px 11px;
+    font-size: 0.74rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .fifa-wizard-shell {
+    margin-top: 10px;
+    border-radius: 16px;
+  }
+
+  .fifa-topbar {
+    padding: 8px 11px;
+    gap: 6px;
+  }
+
+  .fifa-crumb {
+    font-size: 0.7rem;
+    padding: 3px 8px;
+    max-width: 155px;
+  }
+
   .fifa-step-body {
-    padding: 16px 12px 16px;
+    padding: 12px 10px 12px;
+    gap: 10px;
+  }
+
+  .fifa-question-title {
+    font-size: 1.08rem;
+    margin-top: 3px;
+  }
+
+  .fifa-question-sub {
+    font-size: 0.76rem;
+    margin-top: 3px;
+    line-height: 1.35;
   }
 
   .fifa-carousel-stage {
-    padding: 4px 12px;
+    padding: 2px 6px;
   }
 
   .fifa-carousel-viewport {
-    --fifa-card-w: 74%;
-    --fifa-card-gap: 12px;
-    min-height: 210px;
-    padding: 14px 0;
+    --fifa-card-w: 76%;
+    --fifa-card-gap: 10px;
+    min-height: 148px;
+    padding: 10px 0;
     mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
     -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
   }
 
   .fifa-nav-arrow {
-    width: 34px;
-    height: 34px;
-    font-size: 1.3rem;
+    width: 32px;
+    height: 32px;
+    font-size: 1.25rem;
   }
 
   .fifa-nav-prev {
@@ -3120,21 +3245,98 @@
   }
 
   .fifa-option-card {
-    min-height: 168px;
-    padding: 14px 14px;
+    min-height: 136px;
+    padding: 12px 13px;
+    gap: 5px;
+    border-radius: 14px;
+  }
+
+  .fifa-card-icon {
+    font-size: 1.6rem;
+    margin-bottom: 0;
+  }
+
+  .fifa-card-title {
+    font-size: 0.96rem;
+  }
+
+  .fifa-card-desc {
+    font-size: 0.76rem;
+    line-height: 1.35;
+    -webkit-line-clamp: 2;
+  }
+
+  .fifa-carousel-dots-row {
+    margin-top: 6px;
+  }
+
+  .fifa-inline-customizer {
+    padding: 8px 9px;
+    gap: 6px;
+  }
+
+  .fifa-inline-detail-chip {
+    padding: 6px 8px;
+  }
+
+  .fifa-inline-chip-label {
+    font-size: 0.61rem;
+  }
+
+  .fifa-inline-chip-val-row strong {
+    font-size: 0.74rem;
   }
 
   .fifa-action-bar {
-    flex-direction: column-reverse;
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 8px;
+    gap: 8px;
   }
 
   .fifa-dual-actions {
-    flex-direction: column;
-    align-items: stretch;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 1;
+    gap: 6px;
   }
 
   .fifa-back-btn {
+    padding: 8px 11px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .fifa-primary-cta {
+    padding: 9px 14px;
+    font-size: 0.8rem;
+  }
+
+  .fifa-skip-pay-btn {
+    padding: 8px 10px;
+    font-size: 0.74rem;
+  }
+
+  .fifa-quiet-links {
+    margin-top: -2px;
+    font-size: 0.74rem;
+  }
+}
+
+@media (max-width: 345px) {
+  .services-header-aside {
+    flex-wrap: wrap;
+  }
+
+  .services-currency-picker {
+    width: 100%;
+  }
+
+  .svc-compact-custom-btn {
+    width: 100%;
     text-align: center;
   }
 }

@@ -155,6 +155,9 @@ export function ServicesSection({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef(null)
+  const sectionRef = useRef(null)
+  const wizardRef = useRef(null)
+  const prevStepKeyRef = useRef('category:0')
 
   const {
     currency: displayCurrency,
@@ -180,6 +183,45 @@ export function ServicesSection({
   useEffect(() => {
     onModalOpenChange?.(modalState.open)
   }, [modalState.open, onModalOpenChange])
+
+  // Keep the active question calmly framed from top to bottom whenever the user moves
+  // to another question, without ever jumping on initial page load or if already in full view.
+  const activeStepKey = `${phase}:${customStepIdx}`
+  useEffect(() => {
+    if (prevStepKeyRef.current === activeStepKey) return
+    prevStepKeyRef.current = activeStepKey
+    if (typeof window === 'undefined') return
+
+    const frame = requestAnimationFrame(() => {
+      const wizardEl = wizardRef.current
+      const sectionEl = sectionRef.current
+      if (!wizardEl || !sectionEl) return
+
+      const navEl = document.querySelector('.navbar, .site-nav, header[role="banner"]')
+      const navHeight = navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 72
+      const topClearance = navHeight + 8
+      const availableHeight = Math.max(320, window.innerHeight - topClearance - 8)
+
+      const wRect = wizardEl.getBoundingClientRect()
+      const sRect = sectionEl.getBoundingClientRect()
+      const isWizardFullyVisible =
+        wRect.top >= topClearance - 4 && wRect.bottom <= window.innerHeight - 4
+
+      if (isWizardFullyVisible) return
+
+      let targetScrollY
+      if (sRect.height <= availableHeight + 24) {
+        targetScrollY = window.scrollY + sRect.top - topClearance
+      } else {
+        targetScrollY = window.scrollY + wRect.top - topClearance
+      }
+      window.scrollTo({
+        top: Math.max(0, Math.round(targetScrollY)),
+        behavior: 'smooth',
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeStepKey])
 
   // Derive active categories with at least 1 published service
   const activeCategories = useMemo(() => {
@@ -569,6 +611,7 @@ export function ServicesSection({
 
   return (
     <section
+      ref={sectionRef}
       id="services"
       className="section services-section"
       aria-labelledby="services-heading"
@@ -599,7 +642,7 @@ export function ServicesSection({
                       <option key={cur.code} value={cur.code}>
                         {cur.code === autoCurrency && locationLabel
                           ? `${cur.label} · Auto`
-                          : `${cur.label} — ${cur.name}`}
+                          : cur.label}
                       </option>
                     ))}
                   </select>
@@ -636,7 +679,7 @@ export function ServicesSection({
           <p>No published services yet. Publish services from the Admin Dashboard to show them here.</p>
         </div>
       ) : (
-        <div className="fifa-wizard-shell" data-reveal="up">
+        <div ref={wizardRef} className="fifa-wizard-shell" data-reveal="up">
           {/* Calm Top Breadcrumb & Quick-Search Bar */}
           <div className="fifa-topbar">
             <nav className="fifa-breadcrumb" aria-label="Service selection progress">

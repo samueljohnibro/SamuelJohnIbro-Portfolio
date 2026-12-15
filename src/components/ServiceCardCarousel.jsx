@@ -40,6 +40,7 @@ export function ServiceCardCarousel({
   const [isDragging, setIsDragging] = useState(false)
   const [pitchPx, setPitchPx] = useState(380)
 
+  const stageRef = useRef(null)
   const viewportRef = useRef(null)
   const gestureRef = useRef({
     active: false,
@@ -78,6 +79,59 @@ export function ServiceCardCarousel({
       window.removeEventListener('resize', syncPitch)
     }
   }, [])
+
+  // Lock vertical page scrolling on mobile/touchscreen desktops the instant horizontal swiping starts
+  useEffect(() => {
+    const stageEl = stageRef.current
+    if (!stageEl || count <= 1) return undefined
+
+    let touchOriginX = 0
+    let touchOriginY = 0
+    let touchLockedAxis = null
+
+    const onTouchStart = (e) => {
+      const t = e.touches?.[0]
+      if (!t) return
+      touchOriginX = t.clientX
+      touchOriginY = t.clientY
+      touchLockedAxis = null
+    }
+
+    const onTouchMove = (e) => {
+      const t = e.touches?.[0]
+      if (!t) return
+      if (gestureRef.current.lockedAxis === 'x' || touchLockedAxis === 'x') {
+        if (e.cancelable) e.preventDefault()
+        return
+      }
+      if (touchLockedAxis === 'y') return
+
+      const absX = Math.abs(t.clientX - touchOriginX)
+      const absY = Math.abs(t.clientY - touchOriginY)
+      if (absX < 5 && absY < 5) return
+      if (absX >= absY * 0.75) {
+        touchLockedAxis = 'x'
+        if (e.cancelable) e.preventDefault()
+      } else if (absY > absX * 1.4) {
+        touchLockedAxis = 'y'
+      }
+    }
+
+    const onTouchEnd = () => {
+      touchLockedAxis = null
+    }
+
+    stageEl.addEventListener('touchstart', onTouchStart, { passive: true })
+    stageEl.addEventListener('touchmove', onTouchMove, { passive: false })
+    stageEl.addEventListener('touchend', onTouchEnd, { passive: true })
+    stageEl.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    return () => {
+      stageEl.removeEventListener('touchstart', onTouchStart)
+      stageEl.removeEventListener('touchmove', onTouchMove)
+      stageEl.removeEventListener('touchend', onTouchEnd)
+      stageEl.removeEventListener('touchcancel', onTouchEnd)
+    }
+  }, [count])
 
   if (count === 0) return null
 
@@ -153,8 +207,8 @@ export function ServiceCardCarousel({
       const absX = Math.abs(dx)
       const absY = Math.abs(dy)
       if (absX < 5 && absY < 5) return
-      if (absY > absX * 1.25) {
-        // User is scrolling the page vertically — yield immediately
+      if (absY > absX * 1.4) {
+        // Deliberate vertical page scroll — yield immediately
         g.lockedAxis = 'y'
         g.active = false
         return
@@ -263,6 +317,7 @@ export function ServiceCardCarousel({
       onKeyDown={handleKeyDown}
     >
       <div
+        ref={stageRef}
         className="fifa-carousel-stage"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

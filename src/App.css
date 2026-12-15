@@ -51,7 +51,8 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: calc(var(--navbar-height) + 20px);
+  scroll-padding-top: calc(var(--navbar-height) + 16px);
+  scroll-snap-type: y proximity;
   background-color: var(--bg);
 }
 
@@ -1385,6 +1386,8 @@ main {
   border-top: 1px solid rgba(163, 163, 163, 0.14);
   position: relative;
   z-index: 1;
+  scroll-snap-align: start;
+  scroll-margin-top: calc(var(--navbar-height) + 12px);
 }
 
 .section::before {
@@ -1438,6 +1441,8 @@ main {
 
 .section-header-aside {
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .section-meta-badge {

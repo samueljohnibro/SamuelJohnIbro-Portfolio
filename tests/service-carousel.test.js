@@ -101,5 +101,13 @@ describe('Always-Sliding Interactive Service Card Carousel Physics & Touch Guara
     expect(carouselSrc).toContain('fifa-height-sizer')
     expect(css).toMatch(/\.fifa-carousel-viewport\s*\{[\s\S]*?overflow-y:\s*visible/)
     expect(css).toMatch(/\.fifa-height-sizer\s*\{[\s\S]*?display:\s*grid/)
+
+    // Mobile vertical scroll-lock during horizontal card swipe + responsive currency bar + soft section fixation
+    const appCss = fs.readFileSync(path.join(ROOT_DIR, 'src/App.css'), 'utf8')
+    expect(carouselSrc).toContain("addEventListener('touchmove', onTouchMove, { passive: false })")
+    expect(appCss).toMatch(/html\s*\{[\s\S]*?scroll-snap-type:\s*y\s+proximity/)
+    expect(appCss).toMatch(/\.section\s*\{[\s\S]*?scroll-snap-align:\s*start/)
+    expect(css).toMatch(/\.services-currency-picker\s*\{[\s\S]*?max-width:\s*100%[\s\S]*?overflow:\s*hidden/)
+    expect(css).toMatch(/\.fifa-wizard-shell\s*\{[\s\S]*?overflow-anchor:\s*none/)
   })
 })
