@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   PAYMENT_ARRANGEMENTS,
   computeServiceOrderBreakdown,
+  convertMinorMoney,
   describeServicePrice,
   formatMinorMoney,
 } from '../data/servicesMeta.js'
+import { useAutoVisitorCurrency } from '../hooks/useAutoVisitorCurrency.js'
 import { SpaceBackground } from './SpaceBackground.jsx'
 import { SiteFooter } from './sections/SiteFooter.jsx'
 
@@ -60,6 +62,14 @@ export function ServiceDetailPage({
   const [submitting, setSubmitting] = useState(false)
   const [feedback, setFeedback] = useState(null)
   const [createdOrder, setCreatedOrder] = useState(null)
+  const {
+    currency: displayCurrency,
+    autoCurrency,
+    locationLabel,
+    fxRates,
+    orderedCurrencies,
+    setManualCurrency: setDisplayCurrency,
+  } = useAutoVisitorCurrency()
 
   useEffect(() => {
     fetch('/api/payments/providers')
@@ -105,17 +115,39 @@ export function ServiceDetailPage({
     [addons, selectedPackage]
   )
 
-  const breakdown = useMemo(() => {
+  const breakdown = (() => {
     const chosen = compatibleAddons
       .filter((a) => a.isRequired || selectedAddons[a.id])
       .map((a) => ({ addon: a, quantity: Number(selectedAddons[a.id]?.quantity || 1) }))
-    return computeServiceOrderBreakdown({
+    const raw = computeServiceOrderBreakdown({
       service,
       selectedPackage,
       selectedAddons: chosen,
       quantity,
     })
-  }, [service, selectedPackage, compatibleAddons, selectedAddons, quantity])
+    if (raw.currency === displayCurrency) return raw
+    const cvt = (m) =>
+      convertMinorMoney(m, raw.currency, displayCurrency, fxRates, { friendlyRound: true })
+    const subtotalMinor = cvt(raw.subtotalMinor)
+    const addonTotalMinor = cvt(raw.addonTotalMinor)
+    const taxMinor = raw.taxMinor > 0 ? cvt(raw.taxMinor) : 0
+    const totalMinor = subtotalMinor + addonTotalMinor + taxMinor
+    const depositDueMinor =
+      service?.depositType === 'percent' && Number(service.depositValue || 0) > 0
+        ? Math.round((totalMinor * Math.min(100, Number(service.depositValue))) / 100)
+        : service?.depositType === 'fixed' && Number(service.depositValue || 0) > 0
+          ? Math.min(totalMinor, cvt(service.depositValue))
+          : totalMinor
+    return {
+      ...raw,
+      currency: displayCurrency,
+      subtotalMinor,
+      addonTotalMinor,
+      taxMinor,
+      totalMinor,
+      depositDueMinor,
+    }
+  })()
 
   if (!service) {
     return (
@@ -317,6 +349,7 @@ export function ServiceDetailPage({
           packageId: selectedPackage?.id || '',
           addons: addonIds,
           quantity,
+          displayCurrency,
           paymentArrangement,
           customerName,
           customerEmail,
@@ -344,7 +377,7 @@ export function ServiceDetailPage({
         })
         const payData = await payRes.json().catch(() => ({}))
         if (payRes.ok && payData?.payment?.checkoutUrl) {
-          window.location.href = payData.payment.checkoutUrl
+          window.location.assign(payData.payment.checkoutUrl)
           return
         }
         if (!payRes.ok) {
@@ -520,13 +553,22 @@ export function ServiceDetailPage({
           <aside className="detail-panel" aria-label="Service configuration and booking">
             <div className="service-card-top" style={{ marginBottom: 12 }}>
               <span className="service-category-pill">
-                {describeServicePrice(service)}
+                {describeServicePrice(service, displayCurrency, fxRates)}
               </span>
-              {service.deliveryTimeLabel && (
-                <span className="credential-meta-chip">
-                  Est. {service.deliveryTimeLabel}
-                </span>
-              )}
+              <select
+                className="services-currency-select"
+                aria-label="Choose display currency"
+                value={displayCurrency}
+                onChange={(e) => setDisplayCurrency(e.target.value)}
+              >
+                {orderedCurrencies.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code === autoCurrency && locationLabel
+                      ? `${c.label} · Auto (${locationLabel})`
+                      : `${c.label} — ${c.name}`}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {service.pricingNotes && (
@@ -579,7 +621,16 @@ export function ServiceDetailPage({
                           {pkg.name} {pkg.isRecommended ? '★' : ''}
                         </strong>
                         <span className="package-option-price">
-                          {formatMinorMoney(pkg.priceMinor, pkg.currency)}
+                          {formatMinorMoney(
+                            convertMinorMoney(
+                              pkg.priceMinor,
+                              pkg.currency || service.currency || 'USD',
+                              displayCurrency,
+                              fxRates,
+                              { friendlyRound: true }
+                            ),
+                            displayCurrency
+                          )}
                         </span>
                       </div>
                       {pkg.description && (
@@ -627,7 +678,16 @@ export function ServiceDetailPage({
                       <span style={{ color: '#f3d085', fontWeight: 700, fontSize: '0.82rem' }}>
                         {addon.pricingModel === 'percentage'
                           ? `+${(addon.priceMinor / 100).toFixed(1)}%`
-                          : `+${formatMinorMoney(addon.priceMinor, addon.currency)}`}
+                          : `+${formatMinorMoney(
+                              convertMinorMoney(
+                                addon.priceMinor,
+                                addon.currency || service.currency || 'USD',
+                                displayCurrency,
+                                fxRates,
+                                { friendlyRound: true }
+                              ),
+                              displayCurrency
+                            )}`}
                       </span>
                     </div>
                   )

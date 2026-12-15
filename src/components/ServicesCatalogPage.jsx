@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { DEFAULT_FX_RATES, SUPPORTED_CURRENCIES } from '../data/servicesMeta.js'
+import { useMemo, useState } from 'react'
+import { useAutoVisitorCurrency } from '../hooks/useAutoVisitorCurrency.js'
 import { ServiceCheckoutModal } from './ServiceCheckoutModal.jsx'
 import { ServiceCard } from './ServicesSection.jsx'
 import { SpaceBackground } from './SpaceBackground.jsx'
@@ -15,22 +15,17 @@ export function ServicesCatalogPage({
 }) {
   const [activeCategory, setActiveCategory] = useState('all')
   const [search, setSearch] = useState('')
-  const [displayCurrency, setDisplayCurrency] = useState('USD')
-  const [fxRates, setFxRates] = useState(DEFAULT_FX_RATES)
+  const {
+    currency: displayCurrency,
+    autoCurrency,
+    isManualOverride,
+    locationLabel,
+    fxRates,
+    orderedCurrencies,
+    setManualCurrency: setDisplayCurrency,
+    resetToAutoCurrency,
+  } = useAutoVisitorCurrency()
   const [modalState, setModalState] = useState({ open: false, service: null, mode: 'order' })
-
-  useEffect(() => {
-    let active = true
-    fetch('/api/services/pricing-meta', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.fx?.rates) setFxRates(data.fx.rates)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -118,12 +113,23 @@ export function ServicesCatalogPage({
               value={displayCurrency}
               onChange={(e) => setDisplayCurrency(e.target.value)}
             >
-              {SUPPORTED_CURRENCIES.map((c) => (
+              {orderedCurrencies.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.label}
+                  {c.code === autoCurrency && locationLabel
+                    ? `${c.label} · Auto (${locationLabel})`
+                    : `${c.label} — ${c.name}`}
                 </option>
               ))}
             </select>
+            {isManualOverride && (
+              <button
+                type="button"
+                className="svc-currency-auto-reset"
+                onClick={resetToAutoCurrency}
+              >
+                Auto ({autoCurrency})
+              </button>
+            )}
 
             <label className="sr-only" htmlFor="services-catalog-search">
               Search services

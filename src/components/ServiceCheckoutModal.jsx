@@ -354,17 +354,28 @@ export function ServiceCheckoutModal({
       if (selectedOnlineGateway && p[selectedOnlineGateway]?.configured) {
         return selectedOnlineGateway
       }
-      if (activeCur === 'NGN' && p.paystack?.configured) return 'paystack'
+      if (['NGN', 'GHS', 'KES', 'ZAR', 'XOF'].includes(activeCur) && p.paystack?.configured) {
+        return 'paystack'
+      }
+      if (
+        ['NGN', 'GHS', 'KES', 'ZAR', 'UGX', 'TZS', 'RWF', 'XOF', 'XAF', 'EGP', 'ZMW'].includes(activeCur) &&
+        p.flutterwave?.configured
+      ) {
+        return 'flutterwave'
+      }
       if (p.stripe?.configured) return 'stripe'
       if (p.flutterwave?.configured) return 'flutterwave'
       if (p.paystack?.configured) return 'paystack'
       return ''
     }
     if (selectedMethodCard === 'mobile_money') {
-      if (p.flutterwave?.configured && ['NGN', 'KES', 'GHS', 'ZAR'].includes(activeCur)) {
+      if (
+        p.flutterwave?.configured &&
+        ['NGN', 'KES', 'GHS', 'ZAR', 'UGX', 'TZS', 'RWF', 'XOF', 'XAF', 'ZMW'].includes(activeCur)
+      ) {
         return 'flutterwave'
       }
-      if (p.paystack?.configured && ['NGN', 'GHS', 'KES', 'ZAR'].includes(activeCur)) {
+      if (p.paystack?.configured && ['NGN', 'GHS', 'KES', 'ZAR', 'XOF'].includes(activeCur)) {
         return 'paystack'
       }
       return 'mobile_money'
@@ -715,7 +726,7 @@ export function ServiceCheckoutModal({
                 >
                   {SUPPORTED_CURRENCIES.map((c) => (
                     <option key={c.code} value={c.code}>
-                      {c.label}
+                      {c.label} — {c.name}
                     </option>
                   ))}
                 </select>

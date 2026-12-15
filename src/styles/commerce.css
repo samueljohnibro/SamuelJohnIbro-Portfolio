@@ -1391,6 +1391,29 @@
   font-size: 0.8rem;
 }
 
+.services-currency-control-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.svc-currency-auto-reset {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  background: rgba(200, 155, 60, 0.14);
+  color: #f3d085;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.svc-currency-auto-reset:hover {
+  border-color: rgba(200, 155, 60, 0.85);
+  background: rgba(200, 155, 60, 0.24);
+}
+
 .svc-compact-dock {
   margin-top: 16px;
   border-radius: 18px;

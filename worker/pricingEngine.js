@@ -10,6 +10,7 @@
  * Historical orders remain 100% immutable via their locked pricing_snapshot_json.
  */
 
+import { detectVisitorLocaleFromRequest } from '../src/data/geoCurrency.js'
 import {
   BUSINESS_RESOURCES_SEED,
   SERVICE_CATEGORIES_SEED,
@@ -33,7 +34,7 @@ import {
 } from './shared.js'
 
 const PRICING_CONFIG_KEY = 'pricing_engine_config_v1'
-const FX_CACHE_KEY = 'fx_rates_cache_v1'
+const FX_CACHE_KEY = 'fx_rates_cache_v2'
 const CATALOG_SEEDED_KEY = 'services_catalog_seeded_v2'
 
 export const DEFAULT_PRICING_ENGINE_CONFIG = {
@@ -1403,28 +1404,45 @@ export async function runScheduledPricingSync(env) {
 }
 
 /**
- * Public pricing metadata & learning signal routes.
+ * Public pricing metadata, edge visitor geolocation -> currency detection & learning signal routes.
+ * Always served with `Cache-Control: private, no-store` so visitor geolocation never leaks across users.
  */
 export async function handlePublicPricingRoutes(request, env, url) {
   const path = url.pathname
-  if (path !== '/api/services/pricing-meta' && path !== '/api/services/signal') {
+  if (
+    path !== '/api/services/pricing-meta' &&
+    path !== '/api/visitor/locale' &&
+    path !== '/api/services/signal'
+  ) {
     return null
   }
   await ensurePricingEngineSchema(env.DB)
 
-  if (path === '/api/services/pricing-meta' && request.method === 'GET') {
+  if (
+    (path === '/api/services/pricing-meta' || path === '/api/visitor/locale') &&
+    request.method === 'GET'
+  ) {
+    const visitor = detectVisitorLocaleFromRequest(request)
     const [fx, config] = await Promise.all([
       getLiveFxRates(env, { allowNetwork: true }),
       readPricingEngineConfig(env.DB),
     ])
-    return jsonResponse({
-      fx,
-      pricingEngine: {
-        autoSyncEnabled: config.autoSyncEnabled,
-        strategy: config.strategy,
-        lastSyncAt: config.lastSyncAt,
+    return jsonResponse(
+      {
+        visitor,
+        fx,
+        pricingEngine: {
+          autoSyncEnabled: config.autoSyncEnabled,
+          strategy: config.strategy,
+          lastSyncAt: config.lastSyncAt,
+        },
       },
-    })
+      200,
+      {
+        'Cache-Control': 'private, no-store, max-age=0',
+        Vary: 'CF-IPCountry, Accept-Language',
+      }
+    )
   }
 
   if (path === '/api/services/signal' && request.method === 'POST') {

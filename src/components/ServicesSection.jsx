@@ -7,12 +7,12 @@ import {
 } from '../data/serviceOptionTrees.js'
 import {
   DEFAULT_FX_RATES,
-  SUPPORTED_CURRENCIES,
   computeServiceOrderBreakdown,
   convertMinorMoney,
   describeServicePrice,
   formatMinorMoney,
 } from '../data/servicesMeta.js'
+import { useAutoVisitorCurrency } from '../hooks/useAutoVisitorCurrency.js'
 import { ServiceCheckoutModal } from './ServiceCheckoutModal.jsx'
 import { ServiceOptionTreePicker } from './ServiceOptionTreePicker.jsx'
 import { SectionHeader } from './ui/SectionHeader.jsx'
@@ -490,9 +490,16 @@ export function ServicesSection({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [helperOpen, setHelperOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const [displayCurrency, setDisplayCurrency] = useState('USD')
-  const [fetchedFxRates, setFetchedFxRates] = useState(null)
-  const fxRates = initialFxRates || fetchedFxRates || DEFAULT_FX_RATES
+  const {
+    currency: displayCurrency,
+    autoCurrency,
+    isManualOverride,
+    locationLabel,
+    fxRates,
+    orderedCurrencies,
+    setManualCurrency: setDisplayCurrency,
+    resetToAutoCurrency,
+  } = useAutoVisitorCurrency({ initialFxRates })
 
   const [modalState, setModalState] = useState({
     open: false,
@@ -506,22 +513,6 @@ export function ServicesSection({
 
   const pickerWrapRef = useRef(null)
   const searchInputRef = useRef(null)
-
-  useEffect(() => {
-    if (initialFxRates) return undefined
-    let active = true
-    fetch('/api/services/pricing-meta', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.fx?.rates) {
-          setFetchedFxRates(data.fx.rates)
-        }
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [initialFxRates])
 
   useEffect(() => {
     onModalOpenChange?.(modalState.open)
@@ -736,19 +727,36 @@ export function ServicesSection({
           services.length > 0 ? (
             <div className="services-header-aside">
               <div className="services-currency-picker">
-                <label htmlFor="services-currency-select">Currency</label>
-                <select
-                  id="services-currency-select"
-                  className="services-currency-select"
-                  value={displayCurrency}
-                  onChange={(e) => setDisplayCurrency(e.target.value)}
-                >
-                  {SUPPORTED_CURRENCIES.map((cur) => (
-                    <option key={cur.code} value={cur.code}>
-                      {cur.label}
-                    </option>
-                  ))}
-                </select>
+                <label htmlFor="services-currency-select">
+                  {locationLabel ? `📍 ${locationLabel}` : 'Currency'}
+                </label>
+                <div className="services-currency-control-row">
+                  <select
+                    id="services-currency-select"
+                    className="services-currency-select"
+                    value={displayCurrency}
+                    onChange={(e) => setDisplayCurrency(e.target.value)}
+                    aria-label="Choose display currency"
+                  >
+                    {orderedCurrencies.map((cur) => (
+                      <option key={cur.code} value={cur.code}>
+                        {cur.code === autoCurrency && locationLabel
+                          ? `${cur.label} · Auto`
+                          : `${cur.label} — ${cur.name}`}
+                      </option>
+                    ))}
+                  </select>
+                  {isManualOverride && (
+                    <button
+                      type="button"
+                      className="svc-currency-auto-reset"
+                      title={`Switch back to auto-detected local currency (${autoCurrency})`}
+                      onClick={resetToAutoCurrency}
+                    >
+                      Auto ({autoCurrency})
+                    </button>
+                  )}
+                </div>
               </div>
               <button
                 type="button"

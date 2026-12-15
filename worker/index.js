@@ -170,7 +170,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-15-compact-nested-service-options-v26'
+const PUBLIC_CACHE_VERSION = '2026-12-15-auto-geo-currency-v27'
 const MEDIA_EDGE_CACHE_VERSION = 'v1'
 const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
 const MAX_VIDEO_OPEN_ENDED_RANGE_BYTES = 1024 * 1024
@@ -3556,6 +3556,7 @@ async function handleApi(request, env, url, ctx) {
     env.DB &&
     (path.startsWith('/api/credentials') ||
       path.startsWith('/api/services') ||
+      path === '/api/visitor/locale' ||
       path.startsWith('/api/orders') ||
       path.startsWith('/api/payments') ||
       path.startsWith('/api/webhooks/payments'))

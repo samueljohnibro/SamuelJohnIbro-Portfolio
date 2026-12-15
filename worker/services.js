@@ -3,6 +3,7 @@
  * Enquiries/Quotations, Consultation Scheduling, Guest Orders & Secure Token Tracking.
  */
 
+import { detectVisitorLocaleFromRequest } from '../src/data/geoCurrency.js'
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
   formatSelectedOptionsSummary,
@@ -703,6 +704,7 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
   await ensureServicesSchema(env.DB)
 
   if (path === '/api/services' && request.method === 'GET') {
+    const visitor = detectVisitorLocaleFromRequest(request)
     const [res, fx, pricingCfg] = await Promise.all([
       readPublicServices(env.DB, {
         featuredOnly: url.searchParams.get('featured') === '1',
@@ -713,14 +715,22 @@ export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
       readPricingEngineConfig(env.DB),
     ])
     maybeTriggerBackgroundPricingSync(env, ctx)
-    return jsonResponse({
-      ...res,
-      fx,
-      pricingMeta: {
-        autoSyncEnabled: pricingCfg.autoSyncEnabled,
-        lastSyncAt: pricingCfg.lastSyncAt,
+    return jsonResponse(
+      {
+        ...res,
+        visitor,
+        fx,
+        pricingMeta: {
+          autoSyncEnabled: pricingCfg.autoSyncEnabled,
+          lastSyncAt: pricingCfg.lastSyncAt,
+        },
       },
-    })
+      200,
+      {
+        'Cache-Control': 'private, no-store, max-age=0',
+        Vary: 'CF-IPCountry, Accept-Language',
+      }
+    )
   }
 
   // Availability check for consultations

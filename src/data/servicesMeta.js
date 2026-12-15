@@ -1,4 +1,11 @@
+import {
+  WORLD_CURRENCIES,
+  WORLD_DEFAULT_FX_RATES,
+  ZERO_DECIMAL_CURRENCIES,
+} from './geoCurrency.js'
 import { getServiceOptionTree, resolveActiveOptionNodes } from './serviceOptionTrees.js'
+
+export { ZERO_DECIMAL_CURRENCIES }
 
 export const SERVICE_JOURNEY_TYPES = [
   { value: 'direct_purchase', label: 'Direct Purchase' },
@@ -39,33 +46,15 @@ export const PAYMENT_ARRANGEMENTS = [
 
 export const VALID_PAYMENT_ARRANGEMENTS = new Set(PAYMENT_ARRANGEMENTS.map((p) => p.value))
 
-export const SUPPORTED_CURRENCIES = [
-  { code: 'USD', symbol: '$', label: 'USD ($)', name: 'US Dollar' },
-  { code: 'NGN', symbol: '₦', label: 'NGN (₦)', name: 'Nigerian Naira' },
-  { code: 'GBP', symbol: '£', label: 'GBP (£)', name: 'British Pound' },
-  { code: 'EUR', symbol: '€', label: 'EUR (€)', name: 'Euro' },
-  { code: 'CAD', symbol: 'C$', label: 'CAD (C$)', name: 'Canadian Dollar' },
-  { code: 'GHS', symbol: '₵', label: 'GHS (₵)', name: 'Ghanaian Cedi' },
-  { code: 'KES', symbol: 'KSh', label: 'KES (KSh)', name: 'Kenyan Shilling' },
-  { code: 'ZAR', symbol: 'R', label: 'ZAR (R)', name: 'South African Rand' },
-]
+export const SUPPORTED_CURRENCIES = WORLD_CURRENCIES
 
 export const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code))
 
 /**
  * Fallback USD-base exchange rates used only when live FX API has not been cached yet.
- * Live rates are automatically refreshed from open.er-api.com and cached in D1.
+ * Live rates for all supported world currencies are refreshed from open.er-api.com and cached in D1.
  */
-export const DEFAULT_FX_RATES = {
-  USD: 1,
-  NGN: 1550,
-  GBP: 0.79,
-  EUR: 0.92,
-  CAD: 1.38,
-  GHS: 15.2,
-  KES: 129.5,
-  ZAR: 18.2,
-}
+export const DEFAULT_FX_RATES = WORLD_DEFAULT_FX_RATES
 
 export const AVAILABILITY_STATUSES = [
   { value: 'available', label: 'Available' },
@@ -115,8 +104,8 @@ export function canTransitionOrderStatus(fromStatus, toStatus) {
 }
 
 /**
- * Round a major-unit price to clean, human-friendly market numbers
- * (e.g. $45, $120, $350, $1,250, ₦75,000) so dynamic pricing never shows awkward cents.
+ * Round a major-unit price to clean, human-friendly market numbers across all world currencies
+ * (e.g. $45, £120, €350, ¥18,500, ₹9,500, ₦75,000, Rp 2,500,000) so dynamic pricing never shows awkward cents.
  */
 export function roundToFriendlyMinorPrice(rawMinor, currency = 'USD') {
   const cur = String(currency || 'USD').toUpperCase()
@@ -133,12 +122,35 @@ export function roundToFriendlyMinorPrice(rawMinor, currency = 'USD') {
     if (rawMajor < 10000) step = 500
     else if (rawMajor < 100000) step = 1000
     else step = 5000
+  } else if (cur === 'IDR' || cur === 'VND') {
+    if (rawMajor < 500000) step = 10000
+    else if (rawMajor < 5000000) step = 50000
+    else step = 100000
+  } else if (
+    ZERO_DECIMAL_CURRENCIES.has(cur) ||
+    cur === 'ARS' ||
+    cur === 'PKR' ||
+    cur === 'LKR'
+  ) {
+    if (rawMajor < 5000) step = 100
+    else if (rawMajor < 50000) step = 500
+    else if (rawMajor < 250000) step = 1000
+    else if (rawMajor < 1000000) step = 5000
+    else step = 10000
+  } else if (rawMajor >= 50000) {
+    step = rawMajor >= 250000 ? 5000 : 1000
+  } else if (rawMajor >= 10000) {
+    step = 250
+  } else if (rawMajor >= 2000) {
+    step = 50
+  } else if (rawMajor >= 500) {
+    step = 25
+  } else if (rawMajor >= 100) {
+    step = 10
+  } else if (rawMajor >= 15) {
+    step = 5
   } else {
-    if (rawMajor < 100) step = 5
-    else if (rawMajor < 500) step = 10
-    else if (rawMajor < 2000) step = 25
-    else if (rawMajor < 10000) step = 50
-    else step = 100
+    step = 1
   }
 
   return Math.max(step, Math.round(rawMajor / step) * step) * 100
@@ -168,16 +180,19 @@ export function convertMinorMoney(
 
 export function formatMinorMoney(amountMinor, currency = 'USD') {
   const cur = String(currency || 'USD').toUpperCase()
-  const val = Number(amountMinor || 0) / 100
+  const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.has(cur)
+  const val = isZeroDecimal
+    ? Math.round(Number(amountMinor || 0) / 100)
+    : Number(amountMinor || 0) / 100
   try {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: cur,
-      minimumFractionDigits: Number(amountMinor || 0) % 100 === 0 ? 0 : 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: isZeroDecimal || Number(amountMinor || 0) % 100 === 0 ? 0 : 2,
+      maximumFractionDigits: isZeroDecimal ? 0 : 2,
     }).format(val)
   } catch {
-    return `${cur} ${val.toFixed(2)}`
+    return `${cur} ${isZeroDecimal ? Math.round(val).toLocaleString('en-US') : val.toFixed(2)}`
   }
 }
 

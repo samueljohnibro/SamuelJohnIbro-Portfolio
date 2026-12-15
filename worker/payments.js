@@ -9,6 +9,7 @@
  * - Enforces webhook HMAC/official signature verification, amount/currency matching, and idempotent event handling.
  */
 
+import { ZERO_DECIMAL_CURRENCIES } from '../src/data/geoCurrency.js'
 import { sendTransactionalEmail } from './email.js'
 import { recordPricingLearningSignal } from './pricingEngine.js'
 import { recordAuditLog, requirePermission, storeMediaBufferInDb } from './security.js'
@@ -28,6 +29,22 @@ import {
 
 const PAYMENT_VAULT_CONFIG_KEY = 'payment_vault_v1'
 const ALLOWED_RECEIPT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf'])
+const PAYPAL_SUPPORTED_CURRENCIES = new Set([
+  'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'SEK', 'NOK', 'DKK',
+  'PLN', 'BRL', 'MXN', 'SGD', 'HKD', 'NZD', 'ILS', 'PHP', 'THB', 'MYR',
+  'TWD', 'CZK', 'HUF',
+])
+const PAYPAL_ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'HUF', 'TWD'])
+
+/**
+ * Stripe expects whole major units for zero-decimal currencies (e.g. JPY, KRW, XOF, UGX, RWF, VND, CLP),
+ * while our internal storage uses major * 100 consistently across all currencies.
+ */
+export function toStripeUnitAmount(amountMinor, currency = 'USD') {
+  const cur = String(currency || 'USD').toUpperCase()
+  const clean = Math.max(0, Math.round(Number(amountMinor || 0)))
+  return ZERO_DECIMAL_CURRENCIES.has(cur) ? Math.round(clean / 100) : clean
+}
 
 const DEFAULT_DIRECT_PROFILES = {
   bankTransfer: {
@@ -1013,7 +1030,10 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       )
       params.set('cancel_url', `${returnBaseUrl}?payment=cancelled`)
       params.set('line_items[0][price_data][currency]', order.currency.toLowerCase())
-      params.set('line_items[0][price_data][unit_amount]', String(dueMinor))
+      params.set(
+        'line_items[0][price_data][unit_amount]',
+        String(toStripeUnitAmount(dueMinor, order.currency))
+      )
       params.set('line_items[0][price_data][product_data][name]', `Order ${order.order_reference}`)
       params.set('line_items[0][quantity]', '1')
       params.set('metadata[orderId]', order.id)
@@ -1138,6 +1158,26 @@ export async function handlePublicPaymentRoutes(request, env, url) {
         return jsonResponse({ error: err.message }, 502)
       }
 
+      // PayPal Orders v2 supports 23 settlement currencies; if order is in another local currency (e.g. NGN/GHS/KES),
+      // settle transparently in its locked USD base equivalent so PayPal checkout always works worldwide.
+      let paypalCurrency = String(order.currency || 'USD').toUpperCase()
+      let paypalAmountMinor = dueMinor
+      if (!PAYPAL_SUPPORTED_CURRENCIES.has(paypalCurrency)) {
+        const snap = parseJsonObjectSafe(order.pricing_snapshot_json, {})
+        const baseUsdTotal = Number(snap?.baseCurrencyTotalMinor || 0)
+        const orderTotal = Number(order.total_minor || 0)
+        if (baseUsdTotal > 0 && orderTotal > 0) {
+          paypalAmountMinor = Math.max(100, Math.round((dueMinor / orderTotal) * baseUsdTotal))
+        } else {
+          const fxRate = Number(snap?.fxSnapshot?.rate || 0)
+          paypalAmountMinor = fxRate > 0 ? Math.max(100, Math.round(dueMinor / fxRate)) : dueMinor
+        }
+        paypalCurrency = 'USD'
+      }
+      const paypalValueStr = PAYPAL_ZERO_DECIMAL_CURRENCIES.has(paypalCurrency)
+        ? String(Math.round(paypalAmountMinor / 100))
+        : (paypalAmountMinor / 100).toFixed(2)
+
       const res = await fetch(`${auth.baseUrl}/v2/checkout/orders`, {
         method: 'POST',
         headers: {
@@ -1152,8 +1192,8 @@ export async function handlePublicPaymentRoutes(request, env, url) {
               reference_id: order.order_reference,
               custom_id: paymentId,
               amount: {
-                currency_code: order.currency,
-                value: (dueMinor / 100).toFixed(2),
+                currency_code: paypalCurrency,
+                value: paypalValueStr,
               },
             },
           ],
