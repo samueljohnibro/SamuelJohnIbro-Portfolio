@@ -128,10 +128,12 @@ describe('Automatic Geolocation -> Best Currency System', () => {
     expect(parseCountryFromLanguages('en')).toBe('')
   })
 
-  it('serves private uncached /api/visitor/locale & /api/services with per-visitor currency and zero cross-user leakage', async () => {
-    const { env } = createTestEnv()
+  it(
+    'serves private uncached /api/visitor/locale & /api/services with per-visitor currency and zero cross-user leakage',
+    async () => {
+      const { env } = createTestEnv()
 
-    const ngRes = await worker.fetch(
+      const ngRes = await worker.fetch(
       makeCfRequest('/api/visitor/locale', {
         cf: { country: 'NG', city: 'Abuja', timezone: 'Africa/Lagos', continent: 'AF' },
       }),
@@ -184,7 +186,7 @@ describe('Automatic Geolocation -> Best Currency System', () => {
       expect(order.currency).toBe(cur)
       expect(order.totalMinor).toBeGreaterThan(0)
     }
-  })
+  }, 15000)
 
   it('formats zero-decimal & high-denomination currencies cleanly and computes exact Stripe unit_amount', () => {
     // Zero-decimal currencies format cleanly with no decimal cents

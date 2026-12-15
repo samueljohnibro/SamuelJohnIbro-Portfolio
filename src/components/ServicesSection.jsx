@@ -144,6 +144,7 @@ export function ServicesSection({
   const [phase, setPhase] = useState('category')
   const [categoryIdx, setCategoryIdx] = useState(0)
   const [serviceIdx, setServiceIdx] = useState(0)
+  const [searchJumpNonce, setSearchJumpNonce] = useState(0)
   const [customStepIdx, setCustomStepIdx] = useState(0)
   const [multiBrowseIdxByStep, setMultiBrowseIdxByStep] = useState({})
   const [configByServiceId, setConfigByServiceId] = useState({})
@@ -437,6 +438,7 @@ export function ServicesSection({
     setSearchOpen(false)
     setSearchQuery('')
     setServiceDetailsOpen(false)
+    setSearchJumpNonce((n) => n + 1)
     setPhase('service')
   }
 
@@ -712,16 +714,17 @@ export function ServicesSection({
 
           {/* ================= PHASE 1: PICK A CATEGORY (1 QUESTION) ================= */}
           {phase === 'category' && currentCategory && (
-            <div className="fifa-step-body">
+            <div key="stage-category" className="fifa-step-body fifa-step-enter">
               <div className="fifa-question-head">
                 <span className="fifa-step-kicker">Step 1 of 2</span>
                 <h3 className="fifa-question-title">What would you like help with?</h3>
                 <p className="fifa-question-sub">
-                  Slide left or right to browse, then tap the card to continue.
+                  Swipe or slide left &amp; right to browse, then tap the card to continue.
                 </p>
               </div>
 
               <ServiceCardCarousel
+                key="carousel-category"
                 items={activeCategories}
                 activeIndex={safeCategoryIdx}
                 ariaLabel="Choose a service category"
@@ -766,7 +769,10 @@ export function ServicesSection({
 
           {/* ================= PHASE 2: PICK A SERVICE (QUICK START OR CUSTOMIZE!) ================= */}
           {phase === 'service' && activeService && (
-            <div className="fifa-step-body">
+            <div
+              key={`stage-service-${currentCategory?.key || 'all'}-${searchJumpNonce}`}
+              className="fifa-step-body fifa-step-enter"
+            >
               <div className="fifa-question-head">
                 <span className="fifa-step-kicker">
                   Step 2 of 2 · {currentCategory?.icon} {currentCategory?.name}
@@ -779,6 +785,7 @@ export function ServicesSection({
               </div>
 
               <ServiceCardCarousel
+                key={`carousel-service-${currentCategory?.key || 'all'}-${searchJumpNonce}`}
                 items={servicesInCategory}
                 activeIndex={safeServiceIdx}
                 ariaLabel="Choose a service"
@@ -909,7 +916,10 @@ export function ServicesSection({
 
           {/* ================= PHASE 3: SEQUENTIAL CUSTOMIZATION (1 QUESTION AT A TIME) ================= */}
           {phase === 'customize' && activeService && activeCustomStep && (
-            <div className="fifa-step-body">
+            <div
+              key={`stage-custom-${activeService.id}-${activeCustomStep.id}`}
+              className="fifa-step-body fifa-step-enter"
+            >
               <div className="fifa-question-head">
                 <div className="fifa-step-kicker-row">
                   <span className="fifa-step-kicker">
@@ -928,6 +938,7 @@ export function ServicesSection({
               {/* 3A. PACKAGE LEVEL CARDS */}
               {activeCustomStep.kind === 'package' && (
                 <ServiceCardCarousel
+                  key={`carousel-pkg-${activeService.id}`}
                   items={packages}
                   activeIndex={Math.max(
                     0,
@@ -996,6 +1007,7 @@ export function ServicesSection({
                 return (
                   <>
                     <ServiceCardCarousel
+                      key={`carousel-opt-${activeService.id}-${activeCustomStep.id}`}
                       items={choices}
                       activeIndex={activeChoiceIdx}
                       ariaLabel={group.label}
@@ -1087,6 +1099,7 @@ export function ServicesSection({
                 return (
                   <>
                     <ServiceCardCarousel
+                      key={`carousel-addons-${activeService.id}`}
                       items={compatibleAddons}
                       activeIndex={browseIdx}
                       ariaLabel="Optional service add-ons"
@@ -1186,7 +1199,7 @@ export function ServicesSection({
 
           {/* ================= PHASE 4: READY TO KICK OFF SUMMARY ================= */}
           {phase === 'summary' && activeService && (
-            <div className="fifa-step-body">
+            <div key={`stage-summary-${activeService.id}`} className="fifa-step-body fifa-step-enter">
               <div className="fifa-question-head">
                 <span className="fifa-step-kicker">All set!</span>
                 <h3 className="fifa-question-title">{activeService.title}</h3>
