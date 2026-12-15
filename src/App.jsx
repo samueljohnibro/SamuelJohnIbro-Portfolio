@@ -301,6 +301,7 @@ function App({
         initialReviewsSummary={initialReviewsSummary}
         initialExperiences={initialExperiences}
         initialServices={initialServices}
+        initialServiceCategories={initialServiceCategories}
         initialCredentials={initialCredentials}
         initialCredentialSlug={slug}
         onNavigate={navigate}
@@ -326,6 +327,7 @@ function App({
         initialReviewsSummary={initialReviewsSummary}
         initialExperiences={initialExperiences}
         initialServices={initialServices}
+        initialServiceCategories={initialServiceCategories}
         initialCredentials={initialCredentials}
         onNavigate={navigate}
       />

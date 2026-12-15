@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { DEFAULT_FX_RATES, SUPPORTED_CURRENCIES } from '../data/servicesMeta.js'
+import { ServiceCheckoutModal } from './ServiceCheckoutModal.jsx'
 import { ServiceCard } from './ServicesSection.jsx'
 import { SpaceBackground } from './SpaceBackground.jsx'
 import { SiteFooter } from './sections/SiteFooter.jsx'
@@ -13,17 +15,38 @@ export function ServicesCatalogPage({
 }) {
   const [activeCategory, setActiveCategory] = useState('all')
   const [search, setSearch] = useState('')
+  const [displayCurrency, setDisplayCurrency] = useState('USD')
+  const [fxRates, setFxRates] = useState(DEFAULT_FX_RATES)
+  const [modalState, setModalState] = useState({ open: false, service: null, mode: 'order' })
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/services/pricing-meta', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.fx?.rates) setFxRates(data.fx.rates)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return services.filter((svc) => {
-      if (activeCategory !== 'all' && svc.categorySlug !== activeCategory && svc.categoryId !== activeCategory) {
+      if (
+        activeCategory !== 'all' &&
+        svc.categorySlug !== activeCategory &&
+        svc.categoryId !== activeCategory
+      ) {
         return false
       }
       if (!q) return true
       return [
         svc.title,
         svc.tagline,
+        svc.plainEnglishSummary,
         svc.shortDescription,
         svc.categoryName,
         ...(svc.deliverables || []),
@@ -56,11 +79,10 @@ export function ServicesCatalogPage({
 
         <header className="subpage-hero" data-reveal="up">
           <p className="section-label">SERVICES</p>
-          <h1>Software, Cloud &amp; AI Services</h1>
+          <h1>Software, Cloud, AI &amp; Creative Services</h1>
           <p className="subpage-intro">
-            Explore web development, mobile apps, cloud architecture, AI
-            features, and QA testing by {brandName}. Compare packages, book a
-            call, or request a custom quote.
+            Explore every service offered by {brandName}. Pick any option and pay right here
+            without leaving the page — cards, bank transfer, mobile money, PayPal, crypto, or invoice.
           </p>
         </header>
 
@@ -80,22 +102,41 @@ export function ServicesCatalogPage({
                 className={`catalog-chip-btn${activeCategory === cat.slug ? ' is-active' : ''}`}
                 onClick={() => setActiveCategory(cat.slug)}
               >
+                {cat.icon ? `${cat.icon} ` : ''}
                 {cat.name}
               </button>
             ))}
           </div>
 
-          <label className="sr-only" htmlFor="services-catalog-search">
-            Search services
-          </label>
-          <input
-            id="services-catalog-search"
-            type="search"
-            className="catalog-search-input"
-            placeholder="Search services, deliverables, skills..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label className="sr-only" htmlFor="catalog-currency-select">
+              Currency
+            </label>
+            <select
+              id="catalog-currency-select"
+              className="services-currency-select"
+              value={displayCurrency}
+              onChange={(e) => setDisplayCurrency(e.target.value)}
+            >
+              {SUPPORTED_CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+
+            <label className="sr-only" htmlFor="services-catalog-search">
+              Search services
+            </label>
+            <input
+              id="services-catalog-search"
+              type="search"
+              className="catalog-search-input"
+              placeholder="Search services, skills..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         </div>
 
         {filtered.length === 0 ? (
@@ -115,11 +156,30 @@ export function ServicesCatalogPage({
         ) : (
           <div className="services-grid">
             {filtered.map((svc) => (
-              <ServiceCard key={svc.id} service={svc} onNavigate={onNavigate} />
+              <ServiceCard
+                key={svc.id}
+                service={svc}
+                displayCurrency={displayCurrency}
+                fxRates={fxRates}
+                onSelectService={(s, m) => setModalState({ open: true, service: s, mode: m })}
+              />
             ))}
           </div>
         )}
       </main>
+
+      {modalState.open && modalState.service && (
+        <ServiceCheckoutModal
+          key={`${modalState.service.id}-${modalState.mode}`}
+          service={modalState.service}
+          initialMode={modalState.mode}
+          displayCurrency={displayCurrency}
+          onChangeCurrency={setDisplayCurrency}
+          fxRates={fxRates}
+          onClose={() => setModalState({ open: false, service: null, mode: 'order' })}
+          onNavigate={onNavigate}
+        />
+      )}
 
       <SiteFooter
         footerLeftText={footerLeftText}
@@ -127,7 +187,7 @@ export function ServicesCatalogPage({
         brandName={brandName}
         navLinks={[
           { id: 'f-home', label: 'Portfolio', href: '/' },
-          { id: 'f-services', label: 'Services', href: '/services' },
+          { id: 'f-services', label: 'Services', href: '/#services' },
           { id: 'f-cred', label: 'Credentials', href: '/#credentials' },
           { id: 'f-contact', label: 'Contact', href: '/#contact' },
         ]}

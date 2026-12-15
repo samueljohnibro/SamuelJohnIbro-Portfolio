@@ -75,6 +75,13 @@ import {
   handlePublicPaymentRoutes,
 } from './payments.js'
 import {
+  ensurePricingEngineSchema,
+  handleAdminPricingRoutes,
+  handlePublicPricingRoutes,
+  runScheduledPricingSync,
+  seedComprehensiveServicesAndResourcesIfNeeded,
+} from './pricingEngine.js'
+import {
   ensureResourcesSchema,
   handleAdminResourceRoutes,
 } from './resources.js'
@@ -163,7 +170,7 @@ const PUBLIC_EDGE_CACHE_PATHS = [
   '/oembed.json',
 ]
 
-const PUBLIC_CACHE_VERSION = '2026-12-15-slideshow-ready-history-v24'
+const PUBLIC_CACHE_VERSION = '2026-12-15-dynamic-services-market-pricing-v25'
 const MEDIA_EDGE_CACHE_VERSION = 'v1'
 const MAX_EDGE_CACHEABLE_MEDIA_BYTES = 10 * 1024 * 1024
 const MAX_VIDEO_OPEN_ENDED_RANGE_BYTES = 1024 * 1024
@@ -646,6 +653,8 @@ async function ensureDatabaseReady(db) {
     await ensureServicesSchema(db)
     await ensurePaymentsSchema(db)
     await ensureResourcesSchema(db)
+    await ensurePricingEngineSchema(db)
+    await seedComprehensiveServicesAndResourcesIfNeeded(db)
     await ensureExperienceSchema(db)
     await seedVerifiedDraftExperiencesIfFresh(db)
     await applyDf1PortfolioRefreshIfNeeded(db)
@@ -3564,7 +3573,10 @@ async function handleApi(request, env, url, ctx) {
     const credRes = await handlePublicCredentialRoutes(request, env, url)
     if (credRes) return credRes
 
-    const svcRes = await handlePublicServiceRoutes(request, env, url)
+    const pricingRes = await handlePublicPricingRoutes(request, env, url)
+    if (pricingRes) return pricingRes
+
+    const svcRes = await handlePublicServiceRoutes(request, env, url, ctx)
     if (svcRes) return svcRes
 
     const payRes = await handlePublicPaymentRoutes(request, env, url)
@@ -5206,6 +5218,16 @@ async function handleApi(request, env, url, ctx) {
   const adminResourceResponse = await handleAdminResourceRoutes(request, env, url, session)
   if (adminResourceResponse) return adminResourceResponse
 
+  const adminPricingResponse = await handleAdminPricingRoutes(
+    request,
+    env,
+    url,
+    ctx,
+    session,
+    { purgePublicEdgeCache }
+  )
+  if (adminPricingResponse) return adminPricingResponse
+
   const adminSystemResponse = await handleAdminSystemRoutes(request, env, url, session, {
     readPortfolioFromDb,
   })
@@ -6287,5 +6309,18 @@ export default {
         },
       }
     )
+  },
+
+  async scheduled(_controller, env, ctx) {
+    if (!env?.DB) return
+    const task = (async () => {
+      await ensureDatabaseReady(env.DB)
+      await runScheduledPricingSync(env)
+    })()
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(task)
+    } else {
+      await task
+    }
   },
 }

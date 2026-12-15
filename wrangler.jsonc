@@ -6,6 +6,9 @@
   "compatibility_date": "2026-11-19",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
+  "triggers": {
+    "crons": ["0 6 * * *"]
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

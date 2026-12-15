@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { formatMinorMoney } from '../data/servicesMeta.js'
 import { SpaceBackground } from './SpaceBackground.jsx'
 import { SiteFooter } from './sections/SiteFooter.jsx'
@@ -13,33 +13,120 @@ export function OrderTrackingPage({
   const [loading, setLoading] = useState(() => Boolean(trackingToken))
   const [error, setError] = useState(() => (trackingToken ? '' : 'Missing order tracking token.'))
   const [order, setOrder] = useState(null)
+  const [returnNotice, setReturnNotice] = useState(null)
+  const [proofRef, setProofRef] = useState('')
+  const [proofNote, setProofNote] = useState('')
+  const [proofBusy, setProofBusy] = useState(false)
+  const [proofMessage, setProofMessage] = useState(null)
+
+  const loadOrder = useCallback(async () => {
+    if (!trackingToken) return
+    try {
+      const r = await fetch(`/api/orders/track/${encodeURIComponent(trackingToken)}`, {
+        cache: 'no-store',
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(data.error || 'Could not load order.')
+      setOrder(data.order)
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [trackingToken])
 
   useEffect(() => {
-    if (!trackingToken) {
-      return
-    }
+    if (!trackingToken) return undefined
     let active = true
-    fetch(`/api/orders/track/${encodeURIComponent(trackingToken)}`, {
-      cache: 'no-store',
-    })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}))
-        if (!r.ok) throw new Error(data.error || 'Could not load order.')
-        return data
-      })
-      .then((data) => {
-        if (active) setOrder(data.order)
-      })
-      .catch((err) => {
-        if (active) setError(err.message)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
+
+    const init = async () => {
+      // If returning from Stripe / Paystack / Flutterwave / PayPal checkout, verify server-side
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search)
+        const provider = params.get('payment_provider') || ''
+        const ref =
+          params.get('session_id') ||
+          params.get('reference') ||
+          params.get('transaction_id') ||
+          params.get('token') ||
+          ''
+        if (provider && ref) {
+          try {
+            const vRes = await fetch('/api/payments/verify-return', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ trackingToken, provider, reference: ref }),
+            })
+            const vData = await vRes.json().catch(() => ({}))
+            if (active) {
+              if (vRes.ok && vData.verified) {
+                setReturnNotice({
+                  type: 'success',
+                  text: 'Payment verified and confirmed! Your order is now active.',
+                })
+              } else {
+                setReturnNotice({
+                  type: 'info',
+                  text: vData.error || 'Checking your payment status with the gateway...',
+                })
+              }
+            }
+          } catch {
+            // Keep loading normal order details
+          }
+        } else if (params.get('payment') === 'cancelled') {
+          if (active) {
+            setReturnNotice({
+              type: 'info',
+              text: 'Online checkout was cancelled. Your order is still saved — you can pay anytime.',
+            })
+          }
+        }
+      }
+
+      if (active) await loadOrder()
+    }
+
+    void init()
     return () => {
       active = false
     }
-  }, [trackingToken])
+  }, [trackingToken, loadOrder])
+
+  const handleProofSubmit = async (e) => {
+    e.preventDefault()
+    if (!proofRef.trim()) {
+      setProofMessage({ type: 'error', text: 'Please enter your transfer reference or transaction hash.' })
+      return
+    }
+    setProofBusy(true)
+    setProofMessage(null)
+    try {
+      const res = await fetch('/api/payments/submit-proof', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trackingToken,
+          transferReference: proofRef.trim(),
+          senderNote: proofNote.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not submit payment proof.')
+      setProofRef('')
+      setProofNote('')
+      setProofMessage({
+        type: 'success',
+        text: 'Payment proof recorded! Samuel will verify and confirm shortly.',
+      })
+      await loadOrder()
+    } catch (err) {
+      setProofMessage({ type: 'error', text: err.message })
+    } finally {
+      setProofBusy(false)
+    }
+  }
 
   const go = (path) => (e) => {
     if (onNavigate) {
@@ -57,12 +144,18 @@ export function OrderTrackingPage({
             Portfolio
           </a>
           <span aria-hidden="true">/</span>
-          <a href="/services" onClick={go('/services')}>
+          <a href="/#services" onClick={go('/')}>
             Services
           </a>
           <span aria-hidden="true">/</span>
           <span>Order Tracking</span>
         </nav>
+
+        {returnNotice && (
+          <div className={`commerce-alert commerce-alert-${returnNotice.type}`} style={{ marginBottom: 18 }}>
+            {returnNotice.text}
+          </div>
+        )}
 
         {loading ? (
           <div className="experience-empty-card" data-reveal="up">
@@ -174,13 +267,60 @@ export function OrderTrackingPage({
                       {order.payments.map((p) => (
                         <li key={p.id} className="order-timeline-item">
                           <strong>
-                            {p.provider} · {formatMinorMoney(p.amountMinor, p.currency)} ({p.status})
+                            {p.provider.replace(/_/g, ' ')} ·{' '}
+                            {formatMinorMoney(p.amountMinor, p.currency)} ({p.status})
                           </strong>
-                          {p.instructionsText && <span>{p.instructionsText}</span>}
+                          {p.providerReference && <span>Ref: {p.providerReference}</span>}
+                          {p.instructionsText && (
+                            <span style={{ display: 'block', whiteSpace: 'pre-line', marginTop: 4 }}>
+                              {p.instructionsText}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>
                   </div>
+                )}
+
+                {order.paymentStatus !== 'paid' && order.payments?.length > 0 && (
+                  <form
+                    className="commerce-form"
+                    style={{ marginTop: 18 }}
+                    onSubmit={handleProofSubmit}
+                    noValidate
+                  >
+                    <h4 style={{ fontSize: '0.9rem', margin: 0 }}>
+                      Submit Payment Reference / Proof
+                    </h4>
+                    <div className="commerce-field">
+                      <label htmlFor="track-proof-ref">Transfer Reference or Crypto Tx Hash</label>
+                      <input
+                        id="track-proof-ref"
+                        className="commerce-input"
+                        value={proofRef}
+                        onChange={(e) => setProofRef(e.target.value)}
+                        placeholder="Paste transfer reference..."
+                      />
+                    </div>
+                    <div className="commerce-field">
+                      <label htmlFor="track-proof-note">Note (Optional)</label>
+                      <input
+                        id="track-proof-note"
+                        className="commerce-input"
+                        value={proofNote}
+                        onChange={(e) => setProofNote(e.target.value)}
+                        placeholder="Bank / wallet used"
+                      />
+                    </div>
+                    {proofMessage && (
+                      <div className={`commerce-alert commerce-alert-${proofMessage.type}`}>
+                        {proofMessage.text}
+                      </div>
+                    )}
+                    <button type="submit" className="primary-button" disabled={proofBusy}>
+                      {proofBusy ? 'Submitting...' : 'Submit Payment Proof'}
+                    </button>
+                  </form>
                 )}
               </aside>
             </div>
@@ -194,7 +334,7 @@ export function OrderTrackingPage({
         brandName={brandName}
         navLinks={[
           { id: 'f-home', label: 'Portfolio', href: '/' },
-          { id: 'f-services', label: 'Services', href: '/services' },
+          { id: 'f-services', label: 'Services', href: '/#services' },
         ]}
       />
     </div>

@@ -983,6 +983,9 @@ export default function AdminApp() {
             <p className="admin-auth-subtitle">
               Verifying Cloudflare edge security state.
             </p>
+            <footer style={{ marginTop: 20, fontSize: '0.74rem', color: 'var(--muted)' }}>
+              Built by chomkaTECH™
+            </footer>
           </div>
         </div>
       </div>
@@ -1084,6 +1087,9 @@ export default function AdminApp() {
                 <HashGeneratorWidget title="Step 1: Generate Secret Hash Offline" />
               </div>
             )}
+            <footer style={{ marginTop: 22, fontSize: '0.74rem', color: 'var(--muted)', textAlign: 'center' }}>
+              Built by chomkaTECH™
+            </footer>
           </div>
         </div>
       </div>
@@ -4672,6 +4678,16 @@ export default function AdminApp() {
             )}
           </main>
         </div>
+        <footer
+          style={{
+            textAlign: 'center',
+            padding: '18px 16px 26px',
+            fontSize: '0.76rem',
+            color: 'var(--muted)',
+          }}
+        >
+          Built by chomkaTECH™
+        </footer>
       </div>
 
       {shareProjectModal && (

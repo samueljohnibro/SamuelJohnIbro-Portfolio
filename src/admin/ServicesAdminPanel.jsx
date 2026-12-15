@@ -11,6 +11,7 @@ import {
   SERVICE_JOURNEY_TYPES,
   formatMinorMoney,
 } from '../data/servicesMeta.js'
+import { PaymentSetupPanel } from './PaymentSetupPanel.jsx'
 
 export function ServicesAdminPanel({
   sectionConfig,
@@ -50,6 +51,8 @@ export function ServicesAdminPanel({
     writeAdminPanelState('services', { subTab, selectedServiceId })
   }, [subTab, selectedServiceId])
   const [newCatName, setNewCatName] = useState('')
+  const [catFilter, setCatFilter] = useState('all')
+  const [svcSearch, setSvcSearch] = useState('')
   const [newPkg, setNewPkg] = useState({ name: '', priceMajor: '', description: '', deliveryTimeLabel: '' })
   const [newAddon, setNewAddon] = useState({ name: '', priceMajor: '', description: '' })
   const [newRule, setNewRule] = useState({ weekday: '1', startTime: '09:00', endTime: '17:00', timezone: 'UTC', slotDurationMin: 45 })
@@ -105,6 +108,26 @@ export function ServicesAdminPanel({
     () => services.find((s) => s.id === selectedServiceId) || null,
     [services, selectedServiceId]
   )
+
+  const filteredServices = useMemo(() => {
+    const q = svcSearch.trim().toLowerCase()
+    return services.filter((s) => {
+      if (catFilter !== 'all' && s.categoryId !== catFilter) return false
+      if (!q) return true
+      return [s.title, s.tagline, s.categoryName, ...(s.relatedSkillNames || [])]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [services, catFilter, svcSearch])
+
+  const broadcastServices = () => {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('sji-portfolio-updates')
+      ch.postMessage({ type: 'services-updated' })
+      ch.close()
+    }
+  }
 
   const editService = useCallback((svc) => {
     setSelectedServiceId(svc.id)
@@ -191,6 +214,7 @@ export function ServicesAdminPanel({
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Failed to save service.')
       await loadAll()
+      broadcastServices()
       if (data.service) editService(data.service)
       onNotify?.('Saved service.', 'success')
     } catch (err) {
@@ -290,7 +314,57 @@ export function ServicesAdminPanel({
             payment verification.
           </p>
         </div>
-        <div className="admin-item-actions">
+        <div className="admin-item-actions" style={{ flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                const res = await fetch('/api/admin/pricing/seed-defaults', { method: 'POST' })
+                if (!res.ok) throw new Error('Could not sync default services.')
+                await loadAll()
+                broadcastServices()
+                onNotify?.('Synced all default services & resources.', 'success')
+              } catch (err) {
+                onNotify?.(err.message, 'error')
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            Sync Full Default Catalogue
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                const res = await fetch('/api/admin/pricing/sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ runAiResearch: true, refreshFx: true, applyPrices: true }),
+                })
+                const d = await res.json().catch(() => ({}))
+                if (!res.ok) throw new Error(d.error || 'Could not compile prices.')
+                await loadAll()
+                broadcastServices()
+                onNotify?.(
+                  `Market pricing compiled (${d.servicesUpdated || 0} updated).`,
+                  'success'
+                )
+              } catch (err) {
+                onNotify?.(err.message, 'error')
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            ⚡ Sync Market Prices
+          </button>
           <button
             type="button"
             className="admin-btn admin-btn-sm admin-btn-gold"
@@ -345,6 +419,7 @@ export function ServicesAdminPanel({
       <div className="admin-chip-list" style={{ marginBottom: 18 }}>
         {[
           { id: 'catalogue', label: `Catalogue (${services.length})` },
+          { id: 'payments-setup', label: 'Payments Setup (All Types)' },
           { id: 'availability', label: `Availability (${availabilityRules.length})` },
           { id: 'enquiries', label: `Quotes & Enquiries (${enquiries.length})` },
           { id: 'consultations', label: `Consultations (${consultations.length})` },
@@ -401,28 +476,54 @@ export function ServicesAdminPanel({
               </div>
             </div>
 
-            {services.map((svc) => (
-              <div
-                key={svc.id}
-                className="admin-item-card"
-                style={{
-                  borderColor: selectedServiceId === svc.id ? 'var(--accent)' : undefined,
-                  cursor: 'pointer',
-                }}
-                onClick={() => editService(svc)}
-              >
-                <div className="admin-item-head">
-                  <div>
-                    <strong>{svc.title}</strong>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                      {svc.pricingModel} · {svc.journeyType} · {svc.currency}{' '}
-                      {(svc.basePriceMinor / 100).toFixed(2)}
-                    </div>
-                  </div>
-                  <span className="admin-chip">{svc.publicationStatus}</span>
-                </div>
+            <div className="admin-item-card">
+              <div className="admin-grid-2">
+                <input
+                  type="search"
+                  className="admin-input"
+                  placeholder={`Search ${services.length} services...`}
+                  value={svcSearch}
+                  onChange={(e) => setSvcSearch(e.target.value)}
+                />
+                <select
+                  className="admin-select"
+                  value={catFilter}
+                  onChange={(e) => setCatFilter(e.target.value)}
+                >
+                  <option value="all">All Categories ({services.length})</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({services.filter((s) => s.categoryId === c.id).length})
+                    </option>
+                  ))}
+                </select>
               </div>
-            ))}
+            </div>
+
+            <div className="admin-stack" style={{ maxHeight: 740, overflowY: 'auto', paddingRight: 4 }}>
+              {filteredServices.map((svc) => (
+                <div
+                  key={svc.id}
+                  className="admin-item-card"
+                  style={{
+                    borderColor: selectedServiceId === svc.id ? 'var(--accent)' : undefined,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => editService(svc)}
+                >
+                  <div className="admin-item-head">
+                    <div>
+                      <strong>{svc.title}</strong>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                        {svc.categoryName || 'Uncategorized'} · {formatMinorMoney(svc.basePriceMinor, svc.currency)}
+                        {svc.autoPricingEnabled ? ' · ⚡ Auto Market Price' : ' · Manual Price'}
+                      </div>
+                    </div>
+                    <span className="admin-chip">{svc.publicationStatus}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           {serviceForm ? (
@@ -593,6 +694,37 @@ export function ServicesAdminPanel({
                 </div>
 
                 <div className="admin-field">
+                  <label className="admin-switch-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(serviceForm.autoPricingEnabled)}
+                      onChange={(e) =>
+                        setServiceForm((f) => ({
+                          ...f,
+                          autoPricingEnabled: e.target.checked,
+                        }))
+                      }
+                    />
+                    Auto-update price dynamically from Resources, Market Benchmarks &amp; Demand Learning
+                  </label>
+                </div>
+
+                <div className="admin-field">
+                  <label className="admin-field-label">
+                    Plain-English Summary (Shown to non-technical visitors)
+                  </label>
+                  <textarea
+                    className="admin-textarea"
+                    rows={2}
+                    value={serviceForm.plainEnglishSummary || ''}
+                    onChange={(e) =>
+                      setServiceForm((f) => ({ ...f, plainEnglishSummary: e.target.value }))
+                    }
+                    placeholder="Simple explanation anyone can understand without tech jargon..."
+                  />
+                </div>
+
+                <div className="admin-field">
                   <label className="admin-field-label">Short Description</label>
                   <textarea
                     className="admin-textarea"
@@ -744,6 +876,8 @@ export function ServicesAdminPanel({
           )}
         </div>
       )}
+
+      {subTab === 'payments-setup' && <PaymentSetupPanel onNotify={onNotify} />}
 
       {subTab === 'availability' && (
         <div className="admin-stack">
@@ -964,6 +1098,11 @@ export function ServicesAdminPanel({
                       <span style={{ flex: 1, fontSize: '0.78rem' }}>
                         {p.provider} · {formatMinorMoney(p.amountMinor, p.currency)} ·{' '}
                         {p.status} {p.verifiedServerSide ? '✓ Verified' : '(Unverified)'}
+                        {p.providerReference ? ` · Ref: ${p.providerReference}` : ''}
+                        {p.rawMetadata?.customerSenderNote
+                          ? ` · Note: ${p.rawMetadata.customerSenderNote}`
+                          : ''}
+                        {p.receiptMediaId ? ' · 📎 Receipt attached' : ''}
                       </span>
                       {p.status !== 'succeeded' && p.status !== 'refunded' && (
                         <button

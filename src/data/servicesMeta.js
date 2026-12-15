@@ -25,17 +25,45 @@ export const PRICING_MODELS = [
 export const VALID_PRICING_MODELS = new Set(PRICING_MODELS.map((p) => p.value))
 
 export const PAYMENT_ARRANGEMENTS = [
-  { value: 'full', label: 'Full Payment' },
-  { value: 'deposit', label: 'Deposit + Balance' },
-  { value: 'milestone', label: 'Milestone Payments' },
-  { value: 'installment', label: 'Installments' },
-  { value: 'recurring', label: 'Recurring Retainer' },
-  { value: 'manual_transfer', label: 'Manual Bank Transfer' },
-  { value: 'manual_agreement', label: 'Manually Agreed Arrangement' },
+  { value: 'full', label: 'Pay Full Amount Now' },
+  { value: 'deposit', label: 'Pay Deposit Now, Balance Later' },
+  { value: 'milestone', label: 'Pay Step-by-Step (Milestones)' },
+  { value: 'installment', label: 'Installment Plan' },
+  { value: 'recurring', label: 'Monthly Retainer' },
+  { value: 'manual_transfer', label: 'Direct Bank / Wallet Transfer' },
+  { value: 'manual_agreement', label: 'Invoice / Custom Arrangement' },
   { value: 'external_link', label: 'External Payment Link' },
 ]
 
 export const VALID_PAYMENT_ARRANGEMENTS = new Set(PAYMENT_ARRANGEMENTS.map((p) => p.value))
+
+export const SUPPORTED_CURRENCIES = [
+  { code: 'USD', symbol: '$', label: 'USD ($)', name: 'US Dollar' },
+  { code: 'NGN', symbol: '₦', label: 'NGN (₦)', name: 'Nigerian Naira' },
+  { code: 'GBP', symbol: '£', label: 'GBP (£)', name: 'British Pound' },
+  { code: 'EUR', symbol: '€', label: 'EUR (€)', name: 'Euro' },
+  { code: 'CAD', symbol: 'C$', label: 'CAD (C$)', name: 'Canadian Dollar' },
+  { code: 'GHS', symbol: '₵', label: 'GHS (₵)', name: 'Ghanaian Cedi' },
+  { code: 'KES', symbol: 'KSh', label: 'KES (KSh)', name: 'Kenyan Shilling' },
+  { code: 'ZAR', symbol: 'R', label: 'ZAR (R)', name: 'South African Rand' },
+]
+
+export const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code))
+
+/**
+ * Fallback USD-base exchange rates used only when live FX API has not been cached yet.
+ * Live rates are automatically refreshed from open.er-api.com and cached in D1.
+ */
+export const DEFAULT_FX_RATES = {
+  USD: 1,
+  NGN: 1550,
+  GBP: 0.79,
+  EUR: 0.92,
+  CAD: 1.38,
+  GHS: 15.2,
+  KES: 129.5,
+  ZAR: 18.2,
+}
 
 export const AVAILABILITY_STATUSES = [
   { value: 'available', label: 'Available' },
@@ -84,6 +112,58 @@ export function canTransitionOrderStatus(fromStatus, toStatus) {
   return Boolean(allowed && allowed.has(toStatus))
 }
 
+/**
+ * Round a major-unit price to clean, human-friendly market numbers
+ * (e.g. $45, $120, $350, $1,250, ₦75,000) so dynamic pricing never shows awkward cents.
+ */
+export function roundToFriendlyMinorPrice(rawMinor, currency = 'USD') {
+  const cur = String(currency || 'USD').toUpperCase()
+  const rawMajor = Math.max(0, Number(rawMinor || 0) / 100)
+  if (rawMajor <= 0) return 0
+
+  let step
+  if (cur === 'NGN') {
+    if (rawMajor < 50000) step = 1000
+    else if (rawMajor < 250000) step = 5000
+    else if (rawMajor < 1000000) step = 10000
+    else step = 25000
+  } else if (cur === 'KES') {
+    if (rawMajor < 10000) step = 500
+    else if (rawMajor < 100000) step = 1000
+    else step = 5000
+  } else {
+    if (rawMajor < 100) step = 5
+    else if (rawMajor < 500) step = 10
+    else if (rawMajor < 2000) step = 25
+    else if (rawMajor < 10000) step = 50
+    else step = 100
+  }
+
+  return Math.max(step, Math.round(rawMajor / step) * step) * 100
+}
+
+/**
+ * Convert minor units between currencies using USD-based FX rates.
+ */
+export function convertMinorMoney(
+  amountMinor,
+  fromCurrency = 'USD',
+  toCurrency = 'USD',
+  fxRates = DEFAULT_FX_RATES,
+  { friendlyRound = false } = {}
+) {
+  const from = String(fromCurrency || 'USD').toUpperCase()
+  const to = String(toCurrency || 'USD').toUpperCase()
+  const val = Number(amountMinor || 0)
+  if (val <= 0 || from === to) return Math.max(0, Math.round(val))
+
+  const rates = { ...DEFAULT_FX_RATES, ...(fxRates || {}) }
+  const fromRate = Number(rates[from]) || 1
+  const toRate = Number(rates[to]) || 1
+  const converted = Math.round((val / fromRate) * toRate)
+  return friendlyRound ? roundToFriendlyMinorPrice(converted, to) : converted
+}
+
 export function formatMinorMoney(amountMinor, currency = 'USD') {
   const cur = String(currency || 'USD').toUpperCase()
   const val = Number(amountMinor || 0) / 100
@@ -99,55 +179,76 @@ export function formatMinorMoney(amountMinor, currency = 'USD') {
   }
 }
 
-export function describeServicePrice(service) {
+export function formatConvertedMoney(
+  amountMinor,
+  fromCurrency = 'USD',
+  displayCurrency = 'USD',
+  fxRates = DEFAULT_FX_RATES,
+  { friendlyRound = true } = {}
+) {
+  const converted = convertMinorMoney(amountMinor, fromCurrency, displayCurrency, fxRates, {
+    friendlyRound,
+  })
+  return formatMinorMoney(converted, displayCurrency)
+}
+
+export function describeServicePrice(service, displayCurrency = null, fxRates = DEFAULT_FX_RATES) {
   if (!service) return 'Custom quote'
   if (service.priceVisible === false) return 'Contact for pricing'
-  const cur = service.currency || 'USD'
+  const baseCur = service.currency || 'USD'
+  const cur = displayCurrency ? String(displayCurrency).toUpperCase() : baseCur
+  const fmt = (minor) =>
+    cur === baseCur
+      ? formatMinorMoney(minor, baseCur)
+      : formatConvertedMoney(minor, baseCur, cur, fxRates, { friendlyRound: true })
+
+  const activePackages = Array.isArray(service.packages) ? service.packages : []
+  const pkgMin =
+    activePackages.length > 0
+      ? Math.min(...activePackages.map((p) => Number(p.priceMinor || 0)).filter((v) => v > 0))
+      : 0
+  const effectiveMin =
+    Number(service.minPriceMinor || 0) > 0
+      ? Number(service.minPriceMinor)
+      : pkgMin > 0
+        ? pkgMin
+        : Number(service.basePriceMinor || 0)
+
   switch (service.pricingModel) {
     case 'fixed':
-      return service.basePriceMinor > 0 ? formatMinorMoney(service.basePriceMinor, cur) : 'Fixed (TBD)'
+      return service.basePriceMinor > 0 ? fmt(service.basePriceMinor) : 'Fixed (TBD)'
     case 'starting_from':
-      return service.minPriceMinor > 0
-        ? `From ${formatMinorMoney(service.minPriceMinor, cur)}`
-        : service.basePriceMinor > 0
-          ? `From ${formatMinorMoney(service.basePriceMinor, cur)}`
-          : 'Starting-from pricing'
+      return effectiveMin > 0 ? `From ${fmt(effectiveMin)}` : 'Starting-from pricing'
     case 'hourly':
-      return service.basePriceMinor > 0
-        ? `${formatMinorMoney(service.basePriceMinor, cur)} / hr`
-        : 'Hourly rate'
+      return service.basePriceMinor > 0 ? `${fmt(service.basePriceMinor)} / hr` : 'Hourly rate'
     case 'daily':
-      return service.basePriceMinor > 0
-        ? `${formatMinorMoney(service.basePriceMinor, cur)} / day`
-        : 'Daily rate'
+      return service.basePriceMinor > 0 ? `${fmt(service.basePriceMinor)} / day` : 'Daily rate'
     case 'package':
-      return service.minPriceMinor > 0 && service.maxPriceMinor > service.minPriceMinor
-        ? `${formatMinorMoney(service.minPriceMinor, cur)} – ${formatMinorMoney(service.maxPriceMinor, cur)}`
+      return effectiveMin > 0
+        ? `Starts at ${fmt(effectiveMin)}`
         : service.basePriceMinor > 0
-          ? `Packages from ${formatMinorMoney(service.basePriceMinor, cur)}`
-          : 'Tiered packages'
+          ? `Starts at ${fmt(service.basePriceMinor)}`
+          : 'Flexible options'
     case 'recurring':
       return service.basePriceMinor > 0
-        ? `${formatMinorMoney(service.basePriceMinor, cur)} / ${service.billingInterval || 'month'}`
-        : 'Recurring retainer'
+        ? `${fmt(service.basePriceMinor)} / ${service.billingInterval || 'month'}`
+        : 'Monthly plan'
     case 'deposit':
       return service.basePriceMinor > 0
-        ? `${formatMinorMoney(service.basePriceMinor, cur)} (deposit option)`
+        ? `${fmt(service.basePriceMinor)} (deposit option)`
         : 'Deposit-based'
     case 'milestone':
       return service.basePriceMinor > 0
-        ? `${formatMinorMoney(service.basePriceMinor, cur)} (milestones)`
+        ? `${fmt(service.basePriceMinor)} (milestones)`
         : 'Milestone-based'
     case 'manual_agreement':
-      return 'Manually agreed pricing'
+      return 'Custom agreement'
     case 'external_link':
-      return service.basePriceMinor > 0
-        ? formatMinorMoney(service.basePriceMinor, cur)
-        : 'External checkout'
+      return service.basePriceMinor > 0 ? fmt(service.basePriceMinor) : 'External checkout'
     case 'custom_quote':
     default:
       return service.minPriceMinor > 0 && service.maxPriceMinor > service.minPriceMinor
-        ? `Est. ${formatMinorMoney(service.minPriceMinor, cur)} – ${formatMinorMoney(service.maxPriceMinor, cur)}`
+        ? `${fmt(service.minPriceMinor)} – ${fmt(service.maxPriceMinor)}`
         : 'Custom quotation'
   }
 }
@@ -192,7 +293,7 @@ export function computeServiceOrderBreakdown({
     let unitMinor = Number(addon.priceMinor || 0)
     let lineTotal = unitMinor * addonQty
     if (addon.pricingModel === 'percentage') {
-      // priceMinor stores basis points * 100 or percent * 100 (e.g., 1500 = 15%)
+      // priceMinor stores basis points (e.g., 1500 = 15%)
       lineTotal = Math.round((subtotalMinor * unitMinor) / 10000)
       unitMinor = lineTotal
     }
@@ -208,7 +309,10 @@ export function computeServiceOrderBreakdown({
     })
   }
 
-  const cleanDiscount = Math.max(0, Math.min(subtotalMinor + addonTotalMinor, Math.floor(Number(discountMinor) || 0)))
+  const cleanDiscount = Math.max(
+    0,
+    Math.min(subtotalMinor + addonTotalMinor, Math.floor(Number(discountMinor) || 0))
+  )
   const taxableMinor = Math.max(0, subtotalMinor + addonTotalMinor - cleanDiscount)
   const taxBps = Math.max(0, Number(service?.taxRateBps || 0))
   const taxMinor = taxBps > 0 ? Math.round((taxableMinor * taxBps) / 10000) : 0

@@ -5,6 +5,7 @@
 
 import { isSafeMediaOrLinkUrl } from '../src/data/defaultPortfolio.js'
 import {
+  SUPPORTED_CURRENCY_CODES,
   VALID_AVAILABILITY_STATUSES,
   VALID_JOURNEY_TYPES,
   VALID_ORDER_STATUSES,
@@ -12,6 +13,7 @@ import {
   VALID_PRICING_MODELS,
   canTransitionOrderStatus,
   computeServiceOrderBreakdown,
+  convertMinorMoney,
 } from '../src/data/servicesMeta.js'
 import {
   buildConsultationEmail,
@@ -20,6 +22,14 @@ import {
   buildOrderStatusUpdateEmail,
   sendTransactionalEmail,
 } from './email.js'
+import {
+  ensurePricingEngineSchema,
+  getLiveFxRates,
+  maybeTriggerBackgroundPricingSync,
+  parseBudgetTextToUsdMinor,
+  readPricingEngineConfig,
+  recordPricingLearningSignal,
+} from './pricingEngine.js'
 import { recordAuditLog, requirePermission } from './security.js'
 import {
   cleanMultiline,
@@ -349,6 +359,7 @@ export async function ensureServicesSchema(db) {
       )`
     ),
   ])
+  await ensurePricingEngineSchema(db)
 }
 
 function serializePackage(row) {
@@ -364,6 +375,7 @@ function serializePackage(row) {
     revisionsLabel: row.revisions_label,
     currency: row.currency,
     priceMinor: Number(row.price_minor || 0),
+    priceMultiplier: Number(row.price_multiplier || 0),
     isAvailable: Boolean(row.is_available),
     isRecommended: Boolean(row.is_recommended),
     displayOrder: Number(row.display_order || 0),
@@ -400,6 +412,7 @@ function serializeService(
     categorySlug: category?.slug || '',
     title: row.title,
     tagline: row.tagline || '',
+    plainEnglishSummary: row.plain_english_summary || '',
     shortDescription: row.short_description || '',
     detailedDescription: row.detailed_description || '',
     benefits: parseJsonArraySafe(row.benefits_json),
@@ -444,6 +457,8 @@ function serializeService(
     displayOrder: Number(row.display_order || 0),
     packages: admin ? packages : packages.filter((p) => p.isAvailable),
     addons: admin ? addons : addons.filter((a) => a.isAvailable),
+    autoPricingEnabled: Boolean(row.auto_pricing_enabled),
+    pricingCompiledAt: row.pricing_compiled_at || '',
     publishedAt: row.published_at || '',
     updatedAt: row.updated_at || '',
   }
@@ -451,6 +466,15 @@ function serializeService(
   if (!admin) return base
   return {
     ...base,
+    marketBenchmarkLowMinor: Number(row.market_benchmark_low_minor || 0),
+    marketBenchmarkMedianMinor: Number(row.market_benchmark_median_minor || 0),
+    marketBenchmarkHighMinor: Number(row.market_benchmark_high_minor || 0),
+    marketBenchmarkCurrency: row.market_benchmark_currency || 'USD',
+    marketSource: row.market_source || '',
+    marketRationale: row.market_rationale || '',
+    marketUpdatedAt: row.market_updated_at || '',
+    learningMultiplier: Number(row.learning_multiplier || 1),
+    compiledPriceMinor: Number(row.compiled_price_minor || 0),
     publicationStatus: row.publication_status || 'draft',
     visible: Boolean(row.is_visible),
     deletedAt: row.deleted_at || '',
@@ -661,7 +685,7 @@ function validateAndComputeSlotsForDate(rules, dateStr, durationMin, bookedKeys)
   return slots
 }
 
-export async function handlePublicServiceRoutes(request, env, url) {
+export async function handlePublicServiceRoutes(request, env, url, ctx = null) {
   const path = url.pathname
   if (
     !path.startsWith('/api/services') &&
@@ -673,12 +697,24 @@ export async function handlePublicServiceRoutes(request, env, url) {
   await ensureServicesSchema(env.DB)
 
   if (path === '/api/services' && request.method === 'GET') {
-    const res = await readPublicServices(env.DB, {
-      featuredOnly: url.searchParams.get('featured') === '1',
-      category: cleanSingleLine(url.searchParams.get('category'), 80),
-      q: cleanSingleLine(url.searchParams.get('q'), 100),
+    const [res, fx, pricingCfg] = await Promise.all([
+      readPublicServices(env.DB, {
+        featuredOnly: url.searchParams.get('featured') === '1',
+        category: cleanSingleLine(url.searchParams.get('category'), 80),
+        q: cleanSingleLine(url.searchParams.get('q'), 100),
+      }),
+      getLiveFxRates(env, { allowNetwork: false }),
+      readPricingEngineConfig(env.DB),
+    ])
+    maybeTriggerBackgroundPricingSync(env, ctx)
+    return jsonResponse({
+      ...res,
+      fx,
+      pricingMeta: {
+        autoSyncEnabled: pricingCfg.autoSyncEnabled,
+        lastSyncAt: pricingCfg.lastSyncAt,
+      },
     })
-    return jsonResponse(res)
   }
 
   // Availability check for consultations
@@ -823,6 +859,19 @@ export async function handlePublicServiceRoutes(request, env, url) {
         now
       )
       .run()
+
+    if (serviceId) {
+      const fx = await getLiveFxRates(env, { allowNetwork: false })
+      const parsedBudgetUsd = parseBudgetTextToUsdMinor(body?.budgetRange, fx.rates)
+      await recordPricingLearningSignal(env.DB, {
+        serviceId,
+        signalType: parsedBudgetUsd > 0 ? 'quote_budget' : 'enquiry',
+        observedAmountMinor: parsedBudgetUsd,
+        currency: 'USD',
+        weight: parsedBudgetUsd > 0 ? 0.9 : 0.6,
+        metadata: { enquiryType, referenceCode },
+      })
+    }
 
     const emailContent = buildEnquiryConfirmationEmail({
       customerName,
@@ -1099,12 +1148,73 @@ export async function handlePublicServiceRoutes(request, env, url) {
       addons: availableAddons,
     })
 
-    const breakdown = computeServiceOrderBreakdown({
+    const baseBreakdown = computeServiceOrderBreakdown({
       service: serviceObj,
       selectedPackage,
       selectedAddons: validatedAddons,
       quantity: body?.quantity || 1,
     })
+
+    // Optional deterministic multi-currency conversion using server-cached live FX rates
+    const reqDisplayCur = cleanSingleLine(body?.displayCurrency, 8).toUpperCase()
+    let breakdown = baseBreakdown
+    let fxSnapshot = null
+    if (
+      reqDisplayCur &&
+      SUPPORTED_CURRENCY_CODES.has(reqDisplayCur) &&
+      reqDisplayCur !== normalizeCurrency(baseBreakdown.currency)
+    ) {
+      const fx = await getLiveFxRates(env, { allowNetwork: false })
+      const fromCur = normalizeCurrency(baseBreakdown.currency)
+      const cvt = (minor) =>
+        convertMinorMoney(minor, fromCur, reqDisplayCur, fx.rates, { friendlyRound: true })
+      const convertedItems = baseBreakdown.items.map((item) => {
+        const lineTotal = cvt(item.lineTotalMinor)
+        const unitPrice = item.quantity > 0 ? Math.round(lineTotal / item.quantity) : lineTotal
+        return {
+          ...item,
+          unitPriceMinor: unitPrice,
+          lineTotalMinor: lineTotal,
+        }
+      })
+      const convertedSubtotal = convertedItems
+        .filter((i) => i.itemType !== 'addon')
+        .reduce((s, i) => s + i.lineTotalMinor, 0)
+      const convertedAddon = convertedItems
+        .filter((i) => i.itemType === 'addon')
+        .reduce((s, i) => s + i.lineTotalMinor, 0)
+      const convertedDiscount = cvt(baseBreakdown.discountMinor)
+      const taxable = Math.max(0, convertedSubtotal + convertedAddon - convertedDiscount)
+      const taxBps = Math.max(0, Number(serviceObj.taxRateBps || 0))
+      const convertedTax = taxBps > 0 ? Math.round((taxable * taxBps) / 10000) : 0
+      const convertedTotal = taxable + convertedTax
+      let convertedDeposit = convertedTotal
+      if (serviceObj.depositType === 'fixed' && Number(serviceObj.depositValue || 0) > 0) {
+        convertedDeposit = Math.min(convertedTotal, cvt(serviceObj.depositValue))
+      } else if (serviceObj.depositType === 'percent' && Number(serviceObj.depositValue || 0) > 0) {
+        convertedDeposit = Math.min(
+          convertedTotal,
+          Math.round((convertedTotal * Math.min(100, Number(serviceObj.depositValue))) / 100)
+        )
+      }
+      breakdown = {
+        currency: reqDisplayCur,
+        subtotalMinor: convertedSubtotal,
+        addonTotalMinor: convertedAddon,
+        discountMinor: convertedDiscount,
+        taxMinor: convertedTax,
+        totalMinor: convertedTotal,
+        depositDueMinor: convertedDeposit,
+        items: convertedItems,
+      }
+      fxSnapshot = {
+        fromCurrency: fromCur,
+        toCurrency: reqDisplayCur,
+        rate: Number(((fx.rates[reqDisplayCur] || 1) / (fx.rates[fromCur] || 1)).toFixed(4)),
+        source: fx.source,
+        updatedAt: fx.updatedAt,
+      }
+    }
 
     const requestedArrangement = VALID_PAYMENT_ARRANGEMENTS.has(body?.paymentArrangement)
       ? body.paymentArrangement
@@ -1132,6 +1242,9 @@ export async function handlePublicServiceRoutes(request, env, url) {
       pricingModel: serviceObj.pricingModel,
       packageName: selectedPackage?.name || null,
       currency: breakdown.currency,
+      baseCurrency: baseBreakdown.currency,
+      baseCurrencyTotalMinor: baseBreakdown.totalMinor,
+      fxSnapshot,
       subtotalMinor: breakdown.subtotalMinor,
       addonTotalMinor: breakdown.addonTotalMinor,
       taxRateBps: serviceObj.taxRateBps,
@@ -1243,6 +1356,16 @@ export async function handlePublicServiceRoutes(request, env, url) {
 
     await env.DB.batch(stmts)
 
+    // Record booking demand signal for self-learning pricing engine
+    await recordPricingLearningSignal(env.DB, {
+      serviceId: serviceObj.id,
+      signalType: 'order_created',
+      observedAmountMinor: baseBreakdown.totalMinor,
+      currency: baseBreakdown.currency,
+      weight: 1.0,
+      metadata: { orderReference, displayCurrency: breakdown.currency },
+    })
+
     const trackingUrl = `${url.origin}/orders/${rawTrackingToken}`
     const emailPayload = buildOrderCreatedEmail({
       customerName,
@@ -1318,7 +1441,7 @@ export async function handlePublicServiceRoutes(request, env, url) {
           .bind(order.id)
           .all(),
         env.DB.prepare(
-          'SELECT id, provider, amount_minor, currency, payment_kind, status, instructions_text, paid_at, created_at FROM order_payments WHERE order_id = ? ORDER BY created_at DESC'
+          'SELECT id, provider, provider_reference, amount_minor, currency, payment_kind, status, instructions_text, receipt_media_id, paid_at, created_at FROM order_payments WHERE order_id = ? ORDER BY created_at DESC'
         )
           .bind(order.id)
           .all(),
@@ -1366,11 +1489,13 @@ export async function handlePublicServiceRoutes(request, env, url) {
         payments: (payments || []).map((p) => ({
           id: p.id,
           provider: p.provider,
+          providerReference: p.provider_reference || '',
           amountMinor: Number(p.amount_minor || 0),
           currency: p.currency,
           paymentKind: p.payment_kind,
           status: p.status,
           instructionsText: p.instructions_text,
+          receiptUploaded: Boolean(p.receipt_media_id),
           paidAt: p.paid_at,
           createdAt: p.created_at,
         })),
@@ -1418,6 +1543,7 @@ function validateAdminServicePayload(body) {
     categoryId: cleanSingleLine(body?.categoryId, 64),
     title,
     tagline: cleanSingleLine(body?.tagline, 200),
+    plainEnglishSummary: cleanMultiline(body?.plainEnglishSummary, 1000),
     shortDescription: cleanMultiline(body?.shortDescription, 1000),
     detailedDescription: cleanMultiline(body?.detailedDescription, 6000),
     benefits: cleanStringList(body?.benefits, 20, 240),
@@ -1484,6 +1610,10 @@ function validateAdminServicePayload(body) {
     publicationStatus,
     visible: body?.visible !== false,
     featured: Boolean(body?.featured),
+    autoPricingEnabled: Boolean(body?.autoPricingEnabled),
+    marketBenchmarkLowMinor: Math.max(0, Math.round(Number(body?.marketBenchmarkLowMinor || 0))),
+    marketBenchmarkMedianMinor: Math.max(0, Math.round(Number(body?.marketBenchmarkMedianMinor || 0))),
+    marketBenchmarkHighMinor: Math.max(0, Math.round(Number(body?.marketBenchmarkHighMinor || 0))),
     displayOrder: Number.isFinite(Number(body?.displayOrder)) ? Number(body.displayOrder) : 0,
   }
 }
@@ -1650,8 +1780,10 @@ export async function handleAdminServiceRoutes(
         delivery_time_label, revisions_label, availability_status, availability_note,
         consultation_duration_min, cta_label, seo_title, seo_description,
         publication_status, is_visible, is_featured, display_order,
-        published_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        published_at, created_at, updated_at,
+        plain_english_summary, auto_pricing_enabled,
+        market_benchmark_low_minor, market_benchmark_median_minor, market_benchmark_high_minor
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -1705,7 +1837,12 @@ export async function handleAdminServiceRoutes(
         data.displayOrder,
         publishedAt,
         now,
-        now
+        now,
+        data.plainEnglishSummary,
+        data.autoPricingEnabled ? 1 : 0,
+        data.marketBenchmarkLowMinor,
+        data.marketBenchmarkMedianMinor,
+        data.marketBenchmarkHighMinor
       )
       .run()
 
@@ -1778,6 +1915,8 @@ export async function handleAdminServiceRoutes(
         delivery_time_label = ?, revisions_label = ?, availability_status = ?, availability_note = ?,
         consultation_duration_min = ?, cta_label = ?, seo_title = ?, seo_description = ?,
         publication_status = ?, is_visible = ?, is_featured = ?, display_order = ?,
+        plain_english_summary = ?, auto_pricing_enabled = ?,
+        market_benchmark_low_minor = ?, market_benchmark_median_minor = ?, market_benchmark_high_minor = ?,
         published_at = ?, updated_at = ?
        WHERE id = ?`
     )
@@ -1830,6 +1969,11 @@ export async function handleAdminServiceRoutes(
         data.visible ? 1 : 0,
         data.featured ? 1 : 0,
         data.displayOrder,
+        data.plainEnglishSummary,
+        data.autoPricingEnabled ? 1 : 0,
+        data.marketBenchmarkLowMinor,
+        data.marketBenchmarkMedianMinor,
+        data.marketBenchmarkHighMinor,
         publishedAt,
         now,
         svcId
@@ -2135,6 +2279,17 @@ export async function handleAdminServiceRoutes(
       )
       .run()
 
+    if (existing.service_id && (status === 'converted' || status === 'quoted' || status === 'declined')) {
+      await recordPricingLearningSignal(env.DB, {
+        serviceId: existing.service_id,
+        signalType: status === 'declined' ? 'quote_declined' : 'quote_accepted',
+        observedAmountMinor: quotedAmountMinor,
+        currency: quotedCurrency,
+        weight: status === 'converted' ? 1.2 : 0.9,
+        metadata: { referenceCode: existing.reference_code, status },
+      })
+    }
+
     if (parsed.data?.notifyCustomer && existing.customer_email) {
       await sendTransactionalEmail(env, {
         to: existing.customer_email,
@@ -2227,6 +2382,15 @@ export async function handleAdminServiceRoutes(
       .bind(status, meetingUrl, cancellationReason, now, existing.id)
       .run()
 
+    if (existing.service_id && (status === 'completed' || status === 'cancelled')) {
+      await recordPricingLearningSignal(env.DB, {
+        serviceId: existing.service_id,
+        signalType: status === 'completed' ? 'consultation_booked' : 'quote_declined',
+        weight: status === 'completed' ? 0.8 : 0.5,
+        metadata: { referenceCode: existing.reference_code, status },
+      })
+    }
+
     if (parsed.data?.notifyCustomer && existing.customer_email) {
       const mail = buildConsultationEmail({
         customerName: existing.customer_name,
@@ -2283,6 +2447,8 @@ export async function handleAdminServiceRoutes(
         paymentKind: p.payment_kind,
         status: p.status,
         verifiedServerSide: Boolean(p.verified_server_side),
+        receiptMediaId: p.receipt_media_id || '',
+        rawMetadata: parseJsonObjectSafe(p.raw_metadata_json, {}),
         paidAt: p.paid_at,
         createdAt: p.created_at,
       })

@@ -1,21 +1,403 @@
 /**
- * Payment Gateway Adapter System, Server-Side Verification, Webhooks & Refunds.
- * - Never trusts client-side "success" flags.
+ * Universal Payment Gateway Adapter System, Encrypted Admin Payment Vault,
+ * Direct Transfer/Wallet/Crypto Support, Proof Submission, Return Verification, Webhooks & Refunds.
+ *
+ * Security Invariants:
+ * - Never trusts client-side "success" flags or client-supplied amounts.
  * - Never simulates paid status when gateway credentials are missing.
- * - Enforces webhook HMAC signature checks, amount/currency matching, and idempotent event handling.
+ * - Encrypts admin-saved gateway secrets at rest in D1 with AES-GCM.
+ * - Enforces webhook HMAC/official signature verification, amount/currency matching, and idempotent event handling.
  */
 
 import { sendTransactionalEmail } from './email.js'
-import { recordAuditLog, requirePermission } from './security.js'
+import { recordPricingLearningSignal } from './pricingEngine.js'
+import { recordAuditLog, requirePermission, storeMediaBufferInDb } from './security.js'
 import {
+  base64UrlDecode,
+  base64UrlEncode,
   cleanMultiline,
   cleanSingleLine,
   constantTimeStringEqual,
   formatMoney,
   jsonResponse,
   normalizeCurrency,
+  parseJsonObjectSafe,
   readJsonBody,
+  sha256Hex,
 } from './shared.js'
+
+const PAYMENT_VAULT_CONFIG_KEY = 'payment_vault_v1'
+const ALLOWED_RECEIPT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf'])
+
+const DEFAULT_DIRECT_PROFILES = {
+  bankTransfer: {
+    enabled: true,
+    localBankName: '',
+    localAccountName: 'Samuel Silachomka John-Ibro',
+    localAccountNumber: '',
+    localCurrency: 'NGN',
+    intlBankDetails: '',
+    wiseOrPayoneer: '',
+    instructions:
+      'Use your Order Reference as the transfer narration so your payment is matched fast.',
+  },
+  mobileMoney: {
+    enabled: true,
+    opayOrPalmpay: '',
+    moniepointOrKuda: '',
+    mpesaOrMomo: '',
+    cashAppOrZelle: '',
+    instructions:
+      'Include your Order Reference in the note and submit your transfer reference below.',
+  },
+  paypalDirect: {
+    enabled: true,
+    paypalMeUrl: '',
+    paypalEmail: '',
+    instructions: 'Send via PayPal with your Order Reference in the payment note.',
+  },
+  cryptoDirect: {
+    enabled: true,
+    usdtTrc20: '',
+    usdcSolOrErc20: '',
+    btcAddress: '',
+    ethAddress: '',
+    solAddress: '',
+    instructions:
+      'Send the exact USD equivalent in USDT/USDC/BTC/ETH/SOL and paste your transaction hash below.',
+  },
+  invoiceAgreement: {
+    enabled: true,
+    supportEmail: 'samueljohnibrotech@gmail.com',
+    supportWhatsapp: '',
+    instructions:
+      'Prefer an official company invoice, installment plan, or custom payment arrangement? Confirm your order and Samuel will follow up directly.',
+  },
+}
+
+function maskSecret(raw = '') {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (s.length <= 10) return '••••••••'
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`
+}
+
+async function getPaymentVaultKeyMaterial(env) {
+  let rootSecret =
+    typeof env?.SESSION_SECRET === 'string' && env.SESSION_SECRET.trim().length >= 16
+      ? env.SESSION_SECRET.trim()
+      : ''
+
+  if (!rootSecret && env?.DB) {
+    const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+      .bind('session_secret')
+      .first()
+      .catch(() => null)
+    if (row?.value) {
+      rootSecret = row.value
+    } else {
+      const bytes = new Uint8Array(32)
+      crypto.getRandomValues(bytes)
+      rootSecret = base64UrlEncode(bytes)
+      await env.DB.prepare(
+        'INSERT OR IGNORE INTO internal_config (key, value, updated_at) VALUES (?, ?, ?)'
+      )
+        .bind('session_secret', rootSecret, new Date().toISOString())
+        .run()
+        .catch(() => null)
+    }
+  }
+
+  if (!rootSecret) {
+    throw new Error('Server encryption secret is unavailable.')
+  }
+
+  const hash = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${rootSecret}|sji-payment-vault-v1`)
+  )
+  return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+}
+
+async function encryptPaymentSecret(plaintext, env) {
+  const clean = String(plaintext || '').trim()
+  if (!clean) return ''
+  const aesKey = await getPaymentVaultKeyMaterial(env)
+  const iv = new Uint8Array(12)
+  crypto.getRandomValues(iv)
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      aesKey,
+      new TextEncoder().encode(clean)
+    )
+  )
+  return `v1.${base64UrlEncode(iv)}.${base64UrlEncode(cipher)}`
+}
+
+async function decryptPaymentSecret(ciphertext, env) {
+  const raw = String(ciphertext || '').trim()
+  if (!raw || !raw.startsWith('v1.')) return ''
+  const parts = raw.split('.')
+  if (parts.length !== 3) return ''
+  try {
+    const aesKey = await getPaymentVaultKeyMaterial(env)
+    const iv = base64UrlDecode(parts[1])
+    const data = base64UrlDecode(parts[2])
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, data)
+    return new TextDecoder().decode(plain).trim()
+  } catch {
+    return ''
+  }
+}
+
+function mergeDirectProfiles(raw = {}) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  return {
+    bankTransfer: {
+      ...DEFAULT_DIRECT_PROFILES.bankTransfer,
+      ...(r.bankTransfer && typeof r.bankTransfer === 'object' ? r.bankTransfer : {}),
+    },
+    mobileMoney: {
+      ...DEFAULT_DIRECT_PROFILES.mobileMoney,
+      ...(r.mobileMoney && typeof r.mobileMoney === 'object' ? r.mobileMoney : {}),
+    },
+    paypalDirect: {
+      ...DEFAULT_DIRECT_PROFILES.paypalDirect,
+      ...(r.paypalDirect && typeof r.paypalDirect === 'object' ? r.paypalDirect : {}),
+    },
+    cryptoDirect: {
+      ...DEFAULT_DIRECT_PROFILES.cryptoDirect,
+      ...(r.cryptoDirect && typeof r.cryptoDirect === 'object' ? r.cryptoDirect : {}),
+    },
+    invoiceAgreement: {
+      ...DEFAULT_DIRECT_PROFILES.invoiceAgreement,
+      ...(r.invoiceAgreement && typeof r.invoiceAgreement === 'object' ? r.invoiceAgreement : {}),
+    },
+  }
+}
+
+export async function readPaymentVaultConfig(env) {
+  let stored = {}
+  if (env?.DB) {
+    const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+      .bind(PAYMENT_VAULT_CONFIG_KEY)
+      .first()
+      .catch(() => null)
+    if (row?.value) stored = parseJsonObjectSafe(row.value, {})
+  }
+
+  const dec = async (encField, envKey) => {
+    const fromVault = stored[encField] ? await decryptPaymentSecret(stored[encField], env) : ''
+    const fromEnv = env?.[envKey]?.trim() || ''
+    return {
+      value: fromVault || fromEnv,
+      source: fromVault ? 'admin_vault' : fromEnv ? 'env_secret' : 'none',
+    }
+  }
+
+  const [
+    stripeSecret,
+    stripeWebhookSecret,
+    paystackSecret,
+    flwSecret,
+    flwWebhookHash,
+    paypalClientId,
+    paypalClientSecret,
+    paypalWebhookId,
+    coinbaseApiKey,
+    coinbaseWebhookSecret,
+    nowpaymentsApiKey,
+    nowpaymentsIpnSecret,
+  ] = await Promise.all([
+    dec('stripeSecretEnc', 'STRIPE_SECRET_KEY'),
+    dec('stripeWebhookSecretEnc', 'STRIPE_WEBHOOK_SECRET'),
+    dec('paystackSecretEnc', 'PAYSTACK_SECRET_KEY'),
+    dec('flwSecretEnc', 'FLW_SECRET_KEY'),
+    dec('flwWebhookHashEnc', 'FLW_WEBHOOK_HASH'),
+    dec('paypalClientIdEnc', 'PAYPAL_CLIENT_ID'),
+    dec('paypalClientSecretEnc', 'PAYPAL_CLIENT_SECRET'),
+    dec('paypalWebhookIdEnc', 'PAYPAL_WEBHOOK_ID'),
+    dec('coinbaseApiKeyEnc', 'COINBASE_COMMERCE_API_KEY'),
+    dec('coinbaseWebhookSecretEnc', 'COINBASE_WEBHOOK_SECRET'),
+    dec('nowpaymentsApiKeyEnc', 'NOWPAYMENTS_API_KEY'),
+    dec('nowpaymentsIpnSecretEnc', 'NOWPAYMENTS_IPN_SECRET'),
+  ])
+
+  return {
+    stripeSecret,
+    stripeWebhookSecret,
+    paystackSecret,
+    flwSecret,
+    flwWebhookHash,
+    paypalClientId,
+    paypalClientSecret,
+    paypalWebhookId,
+    paypalMode: stored.paypalMode === 'sandbox' || env?.PAYPAL_MODE === 'sandbox' ? 'sandbox' : 'live',
+    coinbaseApiKey,
+    coinbaseWebhookSecret,
+    nowpaymentsApiKey,
+    nowpaymentsIpnSecret,
+    directProfiles: mergeDirectProfiles(stored.directProfiles),
+    updatedAt: stored.updatedAt || '',
+  }
+}
+
+export async function savePaymentVaultConfig(env, body = {}) {
+  if (!env?.DB) throw new Error('Database unavailable.')
+  const row = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+    .bind(PAYMENT_VAULT_CONFIG_KEY)
+    .first()
+    .catch(() => null)
+  const existing = row?.value ? parseJsonObjectSafe(row.value, {}) : {}
+
+  const updateEnc = async (encField, inputField, clearField) => {
+    if (body?.[clearField]) return ''
+    if (typeof body?.[inputField] === 'string' && body[inputField].trim()) {
+      return encryptPaymentSecret(body[inputField].trim(), env)
+    }
+    return existing[encField] || ''
+  }
+
+  const rawDp = body?.directProfiles && typeof body.directProfiles === 'object' ? body.directProfiles : null
+  const mergedDp = mergeDirectProfiles(existing.directProfiles)
+  if (rawDp) {
+    if (rawDp.bankTransfer) {
+      mergedDp.bankTransfer = {
+        enabled: rawDp.bankTransfer.enabled !== false,
+        localBankName: cleanSingleLine(rawDp.bankTransfer.localBankName, 120),
+        localAccountName: cleanSingleLine(rawDp.bankTransfer.localAccountName, 140),
+        localAccountNumber: cleanSingleLine(rawDp.bankTransfer.localAccountNumber, 60),
+        localCurrency: normalizeCurrency(rawDp.bankTransfer.localCurrency || 'NGN'),
+        intlBankDetails: cleanMultiline(rawDp.bankTransfer.intlBankDetails, 600),
+        wiseOrPayoneer: cleanSingleLine(rawDp.bankTransfer.wiseOrPayoneer, 200),
+        instructions: cleanMultiline(rawDp.bankTransfer.instructions, 500),
+      }
+    }
+    if (rawDp.mobileMoney) {
+      mergedDp.mobileMoney = {
+        enabled: rawDp.mobileMoney.enabled !== false,
+        opayOrPalmpay: cleanSingleLine(rawDp.mobileMoney.opayOrPalmpay, 200),
+        moniepointOrKuda: cleanSingleLine(rawDp.mobileMoney.moniepointOrKuda, 200),
+        mpesaOrMomo: cleanSingleLine(rawDp.mobileMoney.mpesaOrMomo, 200),
+        cashAppOrZelle: cleanSingleLine(rawDp.mobileMoney.cashAppOrZelle, 200),
+        instructions: cleanMultiline(rawDp.mobileMoney.instructions, 500),
+      }
+    }
+    if (rawDp.paypalDirect) {
+      mergedDp.paypalDirect = {
+        enabled: rawDp.paypalDirect.enabled !== false,
+        paypalMeUrl: cleanSingleLine(rawDp.paypalDirect.paypalMeUrl, 240),
+        paypalEmail: cleanSingleLine(rawDp.paypalDirect.paypalEmail, 160),
+        instructions: cleanMultiline(rawDp.paypalDirect.instructions, 500),
+      }
+    }
+    if (rawDp.cryptoDirect) {
+      mergedDp.cryptoDirect = {
+        enabled: rawDp.cryptoDirect.enabled !== false,
+        usdtTrc20: cleanSingleLine(rawDp.cryptoDirect.usdtTrc20, 140),
+        usdcSolOrErc20: cleanSingleLine(rawDp.cryptoDirect.usdcSolOrErc20, 140),
+        btcAddress: cleanSingleLine(rawDp.cryptoDirect.btcAddress, 140),
+        ethAddress: cleanSingleLine(rawDp.cryptoDirect.ethAddress, 140),
+        solAddress: cleanSingleLine(rawDp.cryptoDirect.solAddress, 140),
+        instructions: cleanMultiline(rawDp.cryptoDirect.instructions, 500),
+      }
+    }
+    if (rawDp.invoiceAgreement) {
+      mergedDp.invoiceAgreement = {
+        enabled: rawDp.invoiceAgreement.enabled !== false,
+        supportEmail: cleanSingleLine(rawDp.invoiceAgreement.supportEmail, 160) || 'samueljohnibrotech@gmail.com',
+        supportWhatsapp: cleanSingleLine(rawDp.invoiceAgreement.supportWhatsapp, 40),
+        instructions: cleanMultiline(rawDp.invoiceAgreement.instructions, 500),
+      }
+    }
+  }
+
+  const now = new Date().toISOString()
+  const next = {
+    stripeSecretEnc: await updateEnc('stripeSecretEnc', 'stripeSecretKey', 'clearStripeSecretKey'),
+    stripeWebhookSecretEnc: await updateEnc('stripeWebhookSecretEnc', 'stripeWebhookSecret', 'clearStripeWebhookSecret'),
+    paystackSecretEnc: await updateEnc('paystackSecretEnc', 'paystackSecretKey', 'clearPaystackSecretKey'),
+    flwSecretEnc: await updateEnc('flwSecretEnc', 'flwSecretKey', 'clearFlwSecretKey'),
+    flwWebhookHashEnc: await updateEnc('flwWebhookHashEnc', 'flwWebhookHash', 'clearFlwWebhookHash'),
+    paypalClientIdEnc: await updateEnc('paypalClientIdEnc', 'paypalClientId', 'clearPaypalClientId'),
+    paypalClientSecretEnc: await updateEnc('paypalClientSecretEnc', 'paypalClientSecret', 'clearPaypalClientSecret'),
+    paypalWebhookIdEnc: await updateEnc('paypalWebhookIdEnc', 'paypalWebhookId', 'clearPaypalWebhookId'),
+    paypalMode: body?.paypalMode === 'sandbox' ? 'sandbox' : body?.paypalMode === 'live' ? 'live' : existing.paypalMode || 'live',
+    coinbaseApiKeyEnc: await updateEnc('coinbaseApiKeyEnc', 'coinbaseApiKey', 'clearCoinbaseApiKey'),
+    coinbaseWebhookSecretEnc: await updateEnc('coinbaseWebhookSecretEnc', 'coinbaseWebhookSecret', 'clearCoinbaseWebhookSecret'),
+    nowpaymentsApiKeyEnc: await updateEnc('nowpaymentsApiKeyEnc', 'nowpaymentsApiKey', 'clearNowpaymentsApiKey'),
+    nowpaymentsIpnSecretEnc: await updateEnc('nowpaymentsIpnSecretEnc', 'nowpaymentsIpnSecret', 'clearNowpaymentsIpnSecret'),
+    directProfiles: mergedDp,
+    updatedAt: now,
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO internal_config (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  )
+    .bind(PAYMENT_VAULT_CONFIG_KEY, JSON.stringify(next), now)
+    .run()
+
+  return getSanitizedPaymentConfigForAdmin(env)
+}
+
+export async function getSanitizedPaymentConfigForAdmin(env) {
+  const vault = await readPaymentVaultConfig(env)
+  return {
+    gateways: {
+      stripe: {
+        configured: Boolean(vault.stripeSecret.value && vault.stripeWebhookSecret.value),
+        secretKeyMasked: maskSecret(vault.stripeSecret.value),
+        secretKeySource: vault.stripeSecret.source,
+        webhookSecretMasked: maskSecret(vault.stripeWebhookSecret.value),
+        webhookSecretSource: vault.stripeWebhookSecret.source,
+        webhookPath: '/api/webhooks/payments/stripe',
+      },
+      paystack: {
+        configured: Boolean(vault.paystackSecret.value),
+        secretKeyMasked: maskSecret(vault.paystackSecret.value),
+        secretKeySource: vault.paystackSecret.source,
+        webhookPath: '/api/webhooks/payments/paystack',
+      },
+      flutterwave: {
+        configured: Boolean(vault.flwSecret.value && vault.flwWebhookHash.value),
+        secretKeyMasked: maskSecret(vault.flwSecret.value),
+        secretKeySource: vault.flwSecret.source,
+        webhookHashMasked: maskSecret(vault.flwWebhookHash.value),
+        webhookHashSource: vault.flwWebhookHash.source,
+        webhookPath: '/api/webhooks/payments/flutterwave',
+      },
+      paypal: {
+        configured: Boolean(vault.paypalClientId.value && vault.paypalClientSecret.value),
+        mode: vault.paypalMode,
+        clientIdMasked: maskSecret(vault.paypalClientId.value),
+        clientIdSource: vault.paypalClientId.source,
+        clientSecretMasked: maskSecret(vault.paypalClientSecret.value),
+        clientSecretSource: vault.paypalClientSecret.source,
+        webhookIdMasked: maskSecret(vault.paypalWebhookId.value),
+        webhookPath: '/api/webhooks/payments/paypal',
+      },
+      coinbase_commerce: {
+        configured: Boolean(vault.coinbaseApiKey.value),
+        apiKeyMasked: maskSecret(vault.coinbaseApiKey.value),
+        apiKeySource: vault.coinbaseApiKey.source,
+        webhookSecretMasked: maskSecret(vault.coinbaseWebhookSecret.value),
+        webhookPath: '/api/webhooks/payments/coinbase_commerce',
+      },
+      nowpayments: {
+        configured: Boolean(vault.nowpaymentsApiKey.value),
+        apiKeyMasked: maskSecret(vault.nowpaymentsApiKey.value),
+        apiKeySource: vault.nowpaymentsApiKey.source,
+        ipnSecretMasked: maskSecret(vault.nowpaymentsIpnSecret.value),
+        webhookPath: '/api/webhooks/payments/nowpayments',
+      },
+    },
+    directProfiles: vault.directProfiles,
+    updatedAt: vault.updatedAt,
+  }
+}
 
 export async function ensurePaymentsSchema(db) {
   if (!db) return
@@ -75,34 +457,87 @@ export async function ensurePaymentsSchema(db) {
   ])
 }
 
-export function getPaymentProvidersStatus(env) {
+export function getPaymentProvidersStatus(env, vault = null) {
+  const stripeReady = vault
+    ? Boolean(vault.stripeSecret.value && vault.stripeWebhookSecret.value)
+    : Boolean(env?.STRIPE_SECRET_KEY?.trim() && env?.STRIPE_WEBHOOK_SECRET?.trim())
+  const paystackReady = vault
+    ? Boolean(vault.paystackSecret.value)
+    : Boolean(env?.PAYSTACK_SECRET_KEY?.trim())
+  const flwReady = vault
+    ? Boolean(vault.flwSecret.value && vault.flwWebhookHash.value)
+    : Boolean(env?.FLW_SECRET_KEY?.trim() && env?.FLW_WEBHOOK_HASH?.trim())
+  const paypalReady = vault
+    ? Boolean(vault.paypalClientId.value && vault.paypalClientSecret.value)
+    : Boolean(env?.PAYPAL_CLIENT_ID?.trim() && env?.PAYPAL_CLIENT_SECRET?.trim())
+  const coinbaseReady = vault
+    ? Boolean(vault.coinbaseApiKey.value)
+    : Boolean(env?.COINBASE_COMMERCE_API_KEY?.trim())
+  const nowpaymentsReady = vault
+    ? Boolean(vault.nowpaymentsApiKey.value)
+    : Boolean(env?.NOWPAYMENTS_API_KEY?.trim())
+
   return {
     paystack: {
-      configured: Boolean(env?.PAYSTACK_SECRET_KEY?.trim()),
+      configured: paystackReady,
       requiredSecrets: ['PAYSTACK_SECRET_KEY'],
       currencies: ['NGN', 'GHS', 'ZAR', 'KES', 'USD'],
+      channels: ['Card', 'Bank Transfer', 'USSD', 'Apple Pay', 'Mobile Money'],
     },
     stripe: {
-      configured: Boolean(
-        env?.STRIPE_SECRET_KEY?.trim() && env?.STRIPE_WEBHOOK_SECRET?.trim()
-      ),
+      configured: stripeReady,
       requiredSecrets: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
-      currencies: ['USD', 'GBP', 'EUR', 'NGN', 'CAD'],
+      currencies: ['USD', 'GBP', 'EUR', 'CAD', 'NGN'],
+      channels: ['Card', 'Apple Pay', 'Google Pay', 'Link', 'Klarna / BNPL', 'Bank Debit'],
     },
     flutterwave: {
-      configured: Boolean(
-        env?.FLW_SECRET_KEY?.trim() && env?.FLW_WEBHOOK_HASH?.trim()
-      ),
+      configured: flwReady,
       requiredSecrets: ['FLW_SECRET_KEY', 'FLW_WEBHOOK_HASH'],
-      currencies: ['NGN', 'USD', 'GBP', 'EUR', 'KES', 'GHS'],
+      currencies: ['NGN', 'USD', 'GBP', 'EUR', 'KES', 'GHS', 'ZAR'],
+      channels: ['Card', 'Bank Transfer', 'USSD', 'M-Pesa', 'Mobile Money', 'Apple Pay'],
+    },
+    paypal: {
+      configured: paypalReady,
+      requiredSecrets: ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'],
+      currencies: ['USD', 'GBP', 'EUR', 'CAD'],
+      channels: ['PayPal Balance', 'Venmo', 'Pay Later', 'Debit / Credit Card'],
+    },
+    coinbase_commerce: {
+      configured: coinbaseReady,
+      requiredSecrets: ['COINBASE_COMMERCE_API_KEY'],
+      currencies: ['USD', 'GBP', 'EUR', 'CAD'],
+      channels: ['USDC', 'USDT', 'Bitcoin (BTC)', 'Ethereum (ETH)', 'Solana (SOL)'],
+    },
+    nowpayments: {
+      configured: nowpaymentsReady,
+      requiredSecrets: ['NOWPAYMENTS_API_KEY'],
+      currencies: ['USD', 'GBP', 'EUR', 'CAD', 'NGN'],
+      channels: ['USDT', 'USDC', 'BTC', 'ETH', 'SOL', '300+ Crypto'],
     },
     manual_bank: {
       configured: true,
       requiredSecrets: [],
+      channels: ['Local Bank Transfer', 'International Wire', 'Wise / Payoneer'],
+    },
+    mobile_money: {
+      configured: true,
+      requiredSecrets: [],
+      channels: ['OPay', 'PalmPay', 'Moniepoint', 'M-Pesa', 'MTN MoMo', 'Cash App', 'Zelle'],
+    },
+    paypal_direct: {
+      configured: true,
+      requiredSecrets: [],
+      channels: ['PayPal.me / Direct PayPal'],
+    },
+    crypto_direct: {
+      configured: true,
+      requiredSecrets: [],
+      channels: ['USDT (TRC20)', 'USDC', 'BTC', 'ETH', 'SOL'],
     },
     manual_agreement: {
       configured: true,
       requiredSecrets: [],
+      channels: ['Official Invoice', 'Installments', 'Custom Agreement'],
     },
     external_link: {
       configured: true,
@@ -142,6 +577,90 @@ export async function verifyStripeWebhookSignature(rawBody, sigHeader, secret) {
   if (!Number.isFinite(ageSec) || ageSec > 300) return false
   const expected = await hmacHex('SHA-256', secret, `${timestamp}.${rawBody}`)
   return constantTimeStringEqual(v1, expected)
+}
+
+async function getPayPalAccessToken(clientId, clientSecret, mode = 'live') {
+  const baseUrl =
+    mode === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com'
+  const auth = btoa(`${clientId}:${clientSecret}`)
+  const res = await fetch(`${baseUrl}/v1/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data?.access_token) {
+    throw new Error(data?.error_description || 'PayPal authentication failed.')
+  }
+  return { accessToken: data.access_token, baseUrl }
+}
+
+function buildDirectPaymentInstructions(provider, order, dueMinor, directProfiles) {
+  const formattedAmt = formatMoney(dueMinor, order.currency)
+  const ref = order.order_reference
+  const dp = directProfiles || DEFAULT_DIRECT_PROFILES
+
+  if (provider === 'manual_bank') {
+    const b = dp.bankTransfer || {}
+    const lines = [
+      `Transfer ${formattedAmt} using reference "${ref}".`,
+      ...(b.localBankName || b.localAccountNumber
+        ? [`Local Bank (${b.localCurrency || 'NGN'}): ${b.localBankName || 'Bank'} · ${b.localAccountName || 'Samuel John-Ibro'} · ${b.localAccountNumber}`]
+        : []),
+      ...(b.intlBankDetails ? [`International Wire / Domiciliary: ${b.intlBankDetails}`] : []),
+      ...(b.wiseOrPayoneer ? [`Wise / Payoneer: ${b.wiseOrPayoneer}`] : []),
+      b.instructions || 'After sending, submit your transfer reference or receipt for instant verification.',
+    ]
+    return lines.join('\n')
+  }
+
+  if (provider === 'mobile_money') {
+    const m = dp.mobileMoney || {}
+    const lines = [
+      `Send ${formattedAmt} via Mobile Money / Digital Wallet with reference "${ref}".`,
+      ...(m.opayOrPalmpay ? [`OPay / PalmPay: ${m.opayOrPalmpay}`] : []),
+      ...(m.moniepointOrKuda ? [`Moniepoint / Kuda: ${m.moniepointOrKuda}`] : []),
+      ...(m.mpesaOrMomo ? [`M-Pesa / MTN MoMo: ${m.mpesaOrMomo}`] : []),
+      ...(m.cashAppOrZelle ? [`Cash App / Zelle / Venmo: ${m.cashAppOrZelle}`] : []),
+      m.instructions || 'Submit your transaction reference or receipt below after sending.',
+    ]
+    return lines.join('\n')
+  }
+
+  if (provider === 'crypto_direct') {
+    const c = dp.cryptoDirect || {}
+    const lines = [
+      `Send the exact equivalent of ${formattedAmt} (Reference: ${ref}) to one of the verified wallets below:`,
+      ...(c.usdtTrc20 ? [`USDT (TRC20): ${c.usdtTrc20}`] : []),
+      ...(c.usdcSolOrErc20 ? [`USDC (ERC20/SOL): ${c.usdcSolOrErc20}`] : []),
+      ...(c.btcAddress ? [`Bitcoin (BTC): ${c.btcAddress}`] : []),
+      ...(c.ethAddress ? [`Ethereum (ETH): ${c.ethAddress}`] : []),
+      ...(c.solAddress ? [`Solana (SOL): ${c.solAddress}`] : []),
+      c.instructions || 'Paste your transaction hash below for confirmation.',
+    ]
+    return lines.join('\n')
+  }
+
+  if (provider === 'paypal_direct') {
+    const p = dp.paypalDirect || {}
+    const lines = [
+      `Send ${formattedAmt} via PayPal with note "${ref}".`,
+      ...(p.paypalMeUrl ? [`PayPal Link: ${p.paypalMeUrl}`] : []),
+      ...(p.paypalEmail ? [`PayPal Email: ${p.paypalEmail}`] : []),
+      p.instructions || 'Submit your PayPal transaction ID below once sent.',
+    ]
+    return lines.join('\n')
+  }
+
+  const inv = dp.invoiceAgreement || {}
+  return [
+    `Order ${ref} (${formattedAmt}) is reserved under Invoice / Custom Payment Arrangement.`,
+    inv.instructions || 'Samuel will send your official invoice or finalize your preferred payment method.',
+    ...(inv.supportEmail ? [`Support Email: ${inv.supportEmail}`] : []),
+  ].join('\n')
 }
 
 export async function reconcileSuccessfulPayment(
@@ -184,7 +703,10 @@ export async function reconcileSuccessfulPayment(
       )
       .bind(`${verificationMethod}:amount_or_currency_mismatch`, new Date().toISOString(), payment.id)
       .run()
-    return { ok: false, error: 'Verified payment amount or currency does not match expected order amount.' }
+    return {
+      ok: false,
+      error: 'Verified payment amount or currency does not match expected order amount.',
+    }
   }
 
   const now = new Date().toISOString()
@@ -238,6 +760,19 @@ export async function reconcileSuccessfulPayment(
       .run()
   }
 
+  // Feed real verified payment back into the self-learning pricing engine
+  if (order.service_id) {
+    const snap = parseJsonObjectSafe(order.pricing_snapshot_json, {})
+    await recordPricingLearningSignal(db, {
+      serviceId: order.service_id,
+      signalType: 'order_paid',
+      observedAmountMinor: Number(snap.baseCurrencyTotalMinor || order.total_minor || verifiedAmountMinor),
+      currency: snap.baseCurrency || order.currency || 'USD',
+      weight: 1.5,
+      metadata: { provider, orderReference: order.order_reference },
+    }).catch(() => {})
+  }
+
   if (order.customer_email) {
     await sendTransactionalEmail(env, {
       to: order.customer_email,
@@ -247,7 +782,7 @@ export async function reconcileSuccessfulPayment(
         '',
         `We verified your payment of ${formatMoney(verifiedAmountMinor, verifiedCurrency)} for order ${order.order_reference}.`,
         `Order Status: ${nextOrderStatus}`,
-        ...(origin ? [`Check your tracking link from your order confirmation email.`] : []),
+        ...(origin ? ['Check your tracking link from your order confirmation email.'] : []),
       ].join('\n'),
       templateKey: 'payment_confirmed',
       entityType: 'service_order',
@@ -256,6 +791,24 @@ export async function reconcileSuccessfulPayment(
   }
 
   return { ok: true, orderStatus: nextOrderStatus, paymentStatus: nextPaymentStatus }
+}
+
+async function resolveOrderForPublicPayment(db, orderRef, trackingToken) {
+  if (trackingToken) {
+    const hash = await sha256Hex(trackingToken)
+    const byToken = await db
+      .prepare('SELECT * FROM service_orders WHERE tracking_token_hash = ?')
+      .bind(hash)
+      .first()
+    if (byToken) return byToken
+  }
+  if (orderRef) {
+    return db
+      .prepare('SELECT * FROM service_orders WHERE order_reference = ?')
+      .bind(orderRef)
+      .first()
+  }
+  return null
 }
 
 export async function handlePublicPaymentRoutes(request, env, url) {
@@ -267,7 +820,11 @@ export async function handlePublicPaymentRoutes(request, env, url) {
   await ensurePaymentsSchema(env.DB)
 
   if (path === '/api/payments/providers' && request.method === 'GET') {
-    return jsonResponse({ providers: getPaymentProvidersStatus(env) })
+    const vault = await readPaymentVaultConfig(env)
+    return jsonResponse({
+      providers: getPaymentProvidersStatus(env, vault),
+      directProfiles: vault.directProfiles,
+    })
   }
 
   // Initiate a payment session for a guest order
@@ -285,11 +842,7 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       return jsonResponse({ error: 'Order reference or tracking token is required.' }, 400)
     }
 
-    const order = await env.DB.prepare(
-      'SELECT * FROM service_orders WHERE order_reference = ?'
-    )
-      .bind(orderRef)
-      .first()
+    const order = await resolveOrderForPublicPayment(env.DB, orderRef, trackingToken)
     if (!order) return jsonResponse({ error: 'Order not found.' }, 404)
 
     // Determine exact server-side due amount (never accept client amount!)
@@ -313,7 +866,8 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       return jsonResponse({ error: 'No balance is currently due on this order.' }, 400)
     }
 
-    const providers = getPaymentProvidersStatus(env)
+    const vault = await readPaymentVaultConfig(env)
+    const providers = getPaymentProvidersStatus(env, vault)
     const providerStatus = providers[provider]
     if (!providerStatus) {
       return jsonResponse({ error: `Unsupported payment provider: ${provider}` }, 400)
@@ -333,12 +887,21 @@ export async function handlePublicPaymentRoutes(request, env, url) {
     const idempotencyKey = `${order.id}-${provider}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`
     const now = new Date().toISOString()
 
-    // Manual methods (always valid, pending human/bank verification)
-    if (provider === 'manual_bank' || provider === 'manual_agreement' || provider === 'external_link') {
-      const instructions =
-        provider === 'manual_bank'
-          ? `Manual transfer pending for ${order.order_reference} (${formatMoney(dueMinor, order.currency)}). Payment is marked paid only after server-side admin verification.`
-          : `Manual payment arrangement initiated for ${order.order_reference}.`
+    // Direct / manual methods (always available, pending admin or receipt verification)
+    if (
+      provider === 'manual_bank' ||
+      provider === 'mobile_money' ||
+      provider === 'crypto_direct' ||
+      provider === 'paypal_direct' ||
+      provider === 'manual_agreement' ||
+      provider === 'external_link'
+    ) {
+      const instructions = buildDirectPaymentInstructions(
+        provider,
+        order,
+        dueMinor,
+        vault.directProfiles
+      )
 
       await env.DB.batch([
         env.DB.prepare(
@@ -375,16 +938,21 @@ export async function handlePublicPaymentRoutes(request, env, url) {
           amountMinor: dueMinor,
           currency: order.currency,
           instructionsText: instructions,
+          directProfiles: vault.directProfiles,
         },
       })
     }
 
-    // Paystack checkout session initialization
+    const returnBaseUrl = trackingToken
+      ? `${url.origin}/orders/${trackingToken}`
+      : `${url.origin}/#services`
+
+    // Paystack checkout session initialization (Card, Bank Transfer, USSD, QR, Mobile Money, Apple Pay)
     if (provider === 'paystack') {
       const res = await fetch('https://api.paystack.co/transaction/initialize', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY.trim()}`,
+          Authorization: `Bearer ${vault.paystackSecret.value}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
@@ -392,16 +960,14 @@ export async function handlePublicPaymentRoutes(request, env, url) {
           amount: dueMinor,
           currency: order.currency,
           reference: idempotencyKey,
-          callback_url: trackingToken ? `${url.origin}/orders/${trackingToken}` : `${url.origin}/services`,
+          channels: ['card', 'bank', 'ussd', 'qr', 'mobile_money', 'bank_transfer', 'apple_pay'],
+          callback_url: `${returnBaseUrl}?payment_provider=paystack&reference=${encodeURIComponent(idempotencyKey)}`,
           metadata: { orderId: order.id, orderReference: order.order_reference, paymentId },
         }),
       })
       const ps = await res.json().catch(() => ({}))
       if (!res.ok || !ps?.status || !ps?.data?.authorization_url) {
-        return jsonResponse(
-          { error: ps?.message || 'Paystack initialization failed.' },
-          502
-        )
+        return jsonResponse({ error: ps?.message || 'Paystack initialization failed.' }, 502)
       }
 
       await env.DB.prepare(
@@ -436,19 +1002,16 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       })
     }
 
-    // Stripe Checkout Session initialization
+    // Stripe Universal Checkout Session (Card, Apple Pay, Google Pay, Link, Klarna, Bank Debits)
     if (provider === 'stripe') {
       const params = new URLSearchParams()
       params.set('mode', 'payment')
       params.set('customer_email', order.customer_email)
       params.set(
         'success_url',
-        trackingToken ? `${url.origin}/orders/${trackingToken}?payment=return` : `${url.origin}/services`
+        `${returnBaseUrl}?payment_provider=stripe&session_id={CHECKOUT_SESSION_ID}`
       )
-      params.set(
-        'cancel_url',
-        trackingToken ? `${url.origin}/orders/${trackingToken}?payment=cancelled` : `${url.origin}/services`
-      )
+      params.set('cancel_url', `${returnBaseUrl}?payment=cancelled`)
       params.set('line_items[0][price_data][currency]', order.currency.toLowerCase())
       params.set('line_items[0][price_data][unit_amount]', String(dueMinor))
       params.set('line_items[0][price_data][product_data][name]', `Order ${order.order_reference}`)
@@ -459,7 +1022,7 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${env.STRIPE_SECRET_KEY.trim()}`,
+          Authorization: `Bearer ${vault.stripeSecret.value}`,
           'Content-Type': 'application/x-www-form-urlencoded',
           'Idempotency-Key': idempotencyKey,
         },
@@ -503,19 +1066,21 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       })
     }
 
-    // Flutterwave standard payment link
+    // Flutterwave Multi-Channel Standard Payment
     if (provider === 'flutterwave') {
       const res = await fetch('https://api.flutterwave.com/v3/payments', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${env.FLW_SECRET_KEY.trim()}`,
+          Authorization: `Bearer ${vault.flwSecret.value}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           tx_ref: idempotencyKey,
           amount: dueMinor / 100,
           currency: order.currency,
-          redirect_url: trackingToken ? `${url.origin}/orders/${trackingToken}` : `${url.origin}/services`,
+          payment_options:
+            'card,banktransfer,ussd,mpesa,mobilemoneyghana,mobilemoneyuganda,mobilemoneyrwanda,mobilemoneyzambia,account,barter',
+          redirect_url: `${returnBaseUrl}?payment_provider=flutterwave`,
           customer: {
             email: order.customer_email,
             name: order.customer_name,
@@ -559,31 +1124,551 @@ export async function handlePublicPaymentRoutes(request, env, url) {
         },
       })
     }
+
+    // PayPal Orders v2 Checkout
+    if (provider === 'paypal') {
+      let auth
+      try {
+        auth = await getPayPalAccessToken(
+          vault.paypalClientId.value,
+          vault.paypalClientSecret.value,
+          vault.paypalMode
+        )
+      } catch (err) {
+        return jsonResponse({ error: err.message }, 502)
+      }
+
+      const res = await fetch(`${auth.baseUrl}/v2/checkout/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${auth.accessToken}`,
+          'Content-Type': 'application/json',
+          'PayPal-Request-Id': idempotencyKey,
+        },
+        body: JSON.stringify({
+          intent: 'CAPTURE',
+          purchase_units: [
+            {
+              reference_id: order.order_reference,
+              custom_id: paymentId,
+              amount: {
+                currency_code: order.currency,
+                value: (dueMinor / 100).toFixed(2),
+              },
+            },
+          ],
+          application_context: {
+            brand_name: 'chomkaTECH™ — Samuel John-Ibro',
+            return_url: `${returnBaseUrl}?payment_provider=paypal`,
+            cancel_url: `${returnBaseUrl}?payment=cancelled`,
+          },
+        }),
+      })
+      const pp = await res.json().catch(() => ({}))
+      const approveLink = (pp?.links || []).find((l) => l.rel === 'approve')?.href
+      if (!res.ok || !pp?.id || !approveLink) {
+        return jsonResponse({ error: pp?.message || 'PayPal order creation failed.' }, 502)
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO order_payments (
+          id, order_id, milestone_id, provider, provider_reference, provider_session_id,
+          idempotency_key, amount_minor, currency, payment_kind, status, verified_server_side,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'paypal', ?, ?, ?, ?, ?, ?, 'initiated', 0, ?, ?)`
+      )
+        .bind(
+          paymentId,
+          order.id,
+          milestoneId,
+          pp.id,
+          pp.id,
+          idempotencyKey,
+          dueMinor,
+          order.currency,
+          paymentKind,
+          now,
+          now
+        )
+        .run()
+
+      return jsonResponse({
+        ok: true,
+        payment: {
+          id: paymentId,
+          provider: 'paypal',
+          checkoutUrl: approveLink,
+          reference: pp.id,
+        },
+      })
+    }
+
+    // Coinbase Commerce Crypto Checkout
+    if (provider === 'coinbase_commerce') {
+      const res = await fetch('https://api.commerce.coinbase.com/charges', {
+        method: 'POST',
+        headers: {
+          'X-CC-Api-Key': vault.coinbaseApiKey.value,
+          'X-CC-Version': '2018-03-22',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: `Order ${order.order_reference}`,
+          description: `Service order ${order.order_reference}`,
+          pricing_type: 'fixed_price',
+          local_price: {
+            amount: (dueMinor / 100).toFixed(2),
+            currency: order.currency,
+          },
+          metadata: { orderId: order.id, paymentId, orderReference: order.order_reference },
+          redirect_url: `${returnBaseUrl}?payment_provider=coinbase_commerce`,
+          cancel_url: `${returnBaseUrl}?payment=cancelled`,
+        }),
+      })
+      const cb = await res.json().catch(() => ({}))
+      if (!res.ok || !cb?.data?.hosted_url) {
+        return jsonResponse({ error: cb?.error?.message || 'Coinbase Commerce initialization failed.' }, 502)
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO order_payments (
+          id, order_id, milestone_id, provider, provider_reference, provider_session_id,
+          idempotency_key, amount_minor, currency, payment_kind, status, verified_server_side,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'coinbase_commerce', ?, ?, ?, ?, ?, ?, 'initiated', 0, ?, ?)`
+      )
+        .bind(
+          paymentId,
+          order.id,
+          milestoneId,
+          cb.data.code || cb.data.id,
+          cb.data.id,
+          idempotencyKey,
+          dueMinor,
+          order.currency,
+          paymentKind,
+          now,
+          now
+        )
+        .run()
+
+      return jsonResponse({
+        ok: true,
+        payment: {
+          id: paymentId,
+          provider: 'coinbase_commerce',
+          checkoutUrl: cb.data.hosted_url,
+          reference: cb.data.code || cb.data.id,
+        },
+      })
+    }
+
+    // NOWPayments Crypto Checkout
+    if (provider === 'nowpayments') {
+      const res = await fetch('https://api.nowpayments.io/v1/invoice', {
+        method: 'POST',
+        headers: {
+          'x-api-key': vault.nowpaymentsApiKey.value,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          price_amount: Number((dueMinor / 100).toFixed(2)),
+          price_currency: order.currency.toLowerCase(),
+          order_id: paymentId,
+          order_description: `Order ${order.order_reference}`,
+          ipn_callback_url: `${url.origin}/api/webhooks/payments/nowpayments`,
+          success_url: `${returnBaseUrl}?payment_provider=nowpayments`,
+          cancel_url: `${returnBaseUrl}?payment=cancelled`,
+        }),
+      })
+      const np = await res.json().catch(() => ({}))
+      if (!res.ok || !np?.invoice_url) {
+        return jsonResponse({ error: np?.message || 'NOWPayments initialization failed.' }, 502)
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO order_payments (
+          id, order_id, milestone_id, provider, provider_reference, provider_session_id,
+          idempotency_key, amount_minor, currency, payment_kind, status, verified_server_side,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'nowpayments', ?, ?, ?, ?, ?, ?, 'initiated', 0, ?, ?)`
+      )
+        .bind(
+          paymentId,
+          order.id,
+          milestoneId,
+          String(np.id || idempotencyKey),
+          String(np.id || ''),
+          idempotencyKey,
+          dueMinor,
+          order.currency,
+          paymentKind,
+          now,
+          now
+        )
+        .run()
+
+      return jsonResponse({
+        ok: true,
+        payment: {
+          id: paymentId,
+          provider: 'nowpayments',
+          checkoutUrl: np.invoice_url,
+          reference: String(np.id || idempotencyKey),
+        },
+      })
+    }
   }
 
-  // Idempotent, signature-verified Webhook handler: /api/webhooks/payments/:provider
-  const webhookMatch = path.match(/^\/api\/webhooks\/payments\/(paystack|stripe|flutterwave)$/)
+  // Server-side customer proof submission for Bank Transfer / Mobile Money / Direct Crypto / PayPal.me
+  if (path === '/api/payments/submit-proof' && request.method === 'POST') {
+    const parsed = await readJsonBody(request, 6 * 1024 * 1024)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const body = parsed.data
+
+    const trackingToken = cleanSingleLine(body?.trackingToken, 160)
+    const paymentId = cleanSingleLine(body?.paymentId, 64)
+    const transferReference = cleanSingleLine(body?.transferReference, 160)
+    const senderNote = cleanMultiline(body?.senderNote, 500)
+
+    if (!trackingToken) {
+      return jsonResponse({ error: 'Private tracking token is required.' }, 400)
+    }
+    if (!transferReference && !body?.receiptBase64) {
+      return jsonResponse(
+        { error: 'Please enter your transfer reference / transaction hash or attach a receipt screenshot.' },
+        400
+      )
+    }
+
+    const order = await resolveOrderForPublicPayment(env.DB, '', trackingToken)
+    if (!order) return jsonResponse({ error: 'Order not found.' }, 404)
+
+    const payment = paymentId
+      ? await env.DB.prepare('SELECT * FROM order_payments WHERE id = ? AND order_id = ?')
+          .bind(paymentId, order.id)
+          .first()
+      : await env.DB.prepare(
+          'SELECT * FROM order_payments WHERE order_id = ? ORDER BY created_at DESC LIMIT 1'
+        )
+          .bind(order.id)
+          .first()
+
+    if (!payment) return jsonResponse({ error: 'Payment record not found.' }, 404)
+
+    let receiptMediaId = payment.receipt_media_id || ''
+    if (typeof body?.receiptBase64 === 'string' && body.receiptBase64.trim()) {
+      const mimeType = cleanSingleLine(body?.receiptMimeType, 60).toLowerCase()
+      if (!ALLOWED_RECEIPT_MIMES.has(mimeType)) {
+        return jsonResponse({ error: 'Receipt must be PNG, JPEG, WebP, or PDF.' }, 400)
+      }
+      const cleanB64 = body.receiptBase64.replace(/^data:[^;]+;base64,/, '').trim()
+      let bytes
+      try {
+        const bin = atob(cleanB64)
+        if (bin.length > 4 * 1024 * 1024) {
+          return jsonResponse({ error: 'Receipt file must be 4 MB or smaller.' }, 413)
+        }
+        bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+      } catch {
+        return jsonResponse({ error: 'Invalid receipt upload encoding.' }, 400)
+      }
+
+      try {
+        const stored = await storeMediaBufferInDb(env.DB, {
+          filename: cleanSingleLine(body?.receiptFilename, 100) || `receipt-${order.order_reference}.png`,
+          mimeType,
+          bytes,
+          visibility: 'private',
+          ownerScope: 'payment_receipt',
+          metadata: { orderId: order.id, paymentId: payment.id },
+        })
+        receiptMediaId = stored.id
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Invalid receipt file.' }, 400)
+      }
+    }
+
+    const now = new Date().toISOString()
+    const existingMeta = parseJsonObjectSafe(payment.raw_metadata_json, {})
+    const updatedMeta = {
+      ...existingMeta,
+      customerTransferReference: transferReference || existingMeta.customerTransferReference || '',
+      customerSenderNote: senderNote || existingMeta.customerSenderNote || '',
+      proofSubmittedAt: now,
+    }
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE order_payments
+         SET provider_reference = COALESCE(NULLIF(?, ''), provider_reference),
+             receipt_media_id = ?,
+             raw_metadata_json = ?,
+             updated_at = ?
+         WHERE id = ?`
+      ).bind(
+        transferReference,
+        receiptMediaId,
+        JSON.stringify(updatedMeta),
+        now,
+        payment.id
+      ),
+      env.DB.prepare(
+        `UPDATE service_orders
+         SET payment_status = CASE WHEN payment_status = 'paid' THEN 'paid' ELSE 'pending_verification' END,
+             next_required_action = 'Payment proof received — verifying and confirming your order shortly.',
+             updated_at = ?
+         WHERE id = ?`
+      ).bind(now, order.id),
+      env.DB.prepare(
+        `INSERT INTO order_status_history (
+          id, order_id, from_status, to_status, actor_type, actor_id, public_note, created_at
+        ) VALUES (?, ?, ?, ?, 'customer', ?, ?, ?)`
+      ).bind(
+        crypto.randomUUID().replace(/-/g, ''),
+        order.id,
+        order.order_status,
+        order.order_status,
+        order.customer_email,
+        `Customer submitted payment proof${transferReference ? ` (Ref: ${transferReference})` : ''}. Pending admin verification.`,
+        now
+      ),
+    ])
+
+    return jsonResponse({
+      ok: true,
+      status: 'pending_verification',
+      receiptUploaded: Boolean(receiptMediaId),
+    })
+  }
+
+  // Server-side gateway return verification (Stripe, Paystack, Flutterwave, PayPal)
+  if (path === '/api/payments/verify-return' && request.method === 'POST') {
+    const parsed = await readJsonBody(request)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const body = parsed.data
+
+    const trackingToken = cleanSingleLine(body?.trackingToken, 160)
+    const provider = cleanSingleLine(body?.provider, 40)
+    const reference = cleanSingleLine(body?.reference || body?.sessionId || body?.transactionId || body?.token, 160)
+    if (!trackingToken || !provider || !reference) {
+      return jsonResponse({ error: 'trackingToken, provider, and reference are required.' }, 400)
+    }
+
+    const order = await resolveOrderForPublicPayment(env.DB, '', trackingToken)
+    if (!order) return jsonResponse({ error: 'Order not found.' }, 404)
+
+    const vault = await readPaymentVaultConfig(env)
+
+    if (provider === 'stripe' && vault.stripeSecret.value) {
+      const res = await fetch(
+        `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(reference)}`,
+        { headers: { Authorization: `Bearer ${vault.stripeSecret.value}` } }
+      )
+      const st = await res.json().catch(() => ({}))
+      if (res.ok && st?.payment_status === 'paid') {
+        const payRow = await env.DB.prepare(
+          'SELECT id FROM order_payments WHERE order_id = ? AND (provider_session_id = ? OR id = ?)'
+        )
+          .bind(order.id, st.id, st?.metadata?.paymentId || '')
+          .first()
+        if (payRow) {
+          const rec = await reconcileSuccessfulPayment(env.DB, env, {
+            paymentId: payRow.id,
+            provider: 'stripe',
+            providerReference: st.payment_intent || st.id,
+            verifiedAmountMinor: Number(st.amount_total || 0),
+            verifiedCurrency: (st.currency || 'USD').toUpperCase(),
+            verificationMethod: 'api_return_verify',
+            origin: url.origin,
+          })
+          return jsonResponse({ ok: rec.ok, verified: rec.ok, ...rec })
+        }
+      }
+      return jsonResponse({ ok: false, verified: false, error: 'Stripe payment not confirmed yet.' }, 400)
+    }
+
+    if (provider === 'paystack' && vault.paystackSecret.value) {
+      const res = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+        { headers: { Authorization: `Bearer ${vault.paystackSecret.value}` } }
+      )
+      const ps = await res.json().catch(() => ({}))
+      if (res.ok && ps?.status && ps?.data?.status === 'success') {
+        const payRow = await env.DB.prepare(
+          'SELECT id FROM order_payments WHERE order_id = ? AND (provider_reference = ? OR id = ?)'
+        )
+          .bind(order.id, ps.data.reference || reference, ps?.data?.metadata?.paymentId || '')
+          .first()
+        if (payRow) {
+          const rec = await reconcileSuccessfulPayment(env.DB, env, {
+            paymentId: payRow.id,
+            provider: 'paystack',
+            providerReference: ps.data.reference || reference,
+            verifiedAmountMinor: Number(ps.data.amount || 0),
+            verifiedCurrency: (ps.data.currency || 'NGN').toUpperCase(),
+            verificationMethod: 'api_return_verify',
+            origin: url.origin,
+          })
+          return jsonResponse({ ok: rec.ok, verified: rec.ok, ...rec })
+        }
+      }
+      return jsonResponse({ ok: false, verified: false, error: 'Paystack payment not confirmed yet.' }, 400)
+    }
+
+    if (provider === 'flutterwave' && vault.flwSecret.value) {
+      const res = await fetch(
+        `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(reference)}/verify`,
+        { headers: { Authorization: `Bearer ${vault.flwSecret.value}` } }
+      )
+      const flw = await res.json().catch(() => ({}))
+      if (res.ok && flw?.status === 'success' && flw?.data?.status === 'successful') {
+        const payRow = await env.DB.prepare(
+          'SELECT id FROM order_payments WHERE order_id = ? AND (provider_reference = ? OR id = ?)'
+        )
+          .bind(order.id, flw.data.tx_ref || '', flw?.data?.meta?.paymentId || '')
+          .first()
+        if (payRow) {
+          const rec = await reconcileSuccessfulPayment(env.DB, env, {
+            paymentId: payRow.id,
+            provider: 'flutterwave',
+            providerReference: flw.data.tx_ref || String(flw.data.id),
+            verifiedAmountMinor: Math.round(Number(flw.data.amount || 0) * 100),
+            verifiedCurrency: (flw.data.currency || 'NGN').toUpperCase(),
+            verificationMethod: 'api_return_verify',
+            origin: url.origin,
+          })
+          return jsonResponse({ ok: rec.ok, verified: rec.ok, ...rec })
+        }
+      }
+      return jsonResponse({ ok: false, verified: false, error: 'Flutterwave payment not confirmed yet.' }, 400)
+    }
+
+    if (provider === 'paypal' && vault.paypalClientId.value && vault.paypalClientSecret.value) {
+      try {
+        const auth = await getPayPalAccessToken(
+          vault.paypalClientId.value,
+          vault.paypalClientSecret.value,
+          vault.paypalMode
+        )
+        const res = await fetch(`${auth.baseUrl}/v2/checkout/orders/${encodeURIComponent(reference)}/capture`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${auth.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+        })
+        const pp = await res.json().catch(() => ({}))
+        const capture = pp?.purchase_units?.[0]?.payments?.captures?.[0]
+        if (res.ok && pp?.status === 'COMPLETED' && capture?.amount?.value) {
+          const payRow = await env.DB.prepare(
+            'SELECT id FROM order_payments WHERE order_id = ? AND (provider_reference = ? OR provider_session_id = ?)'
+          )
+            .bind(order.id, reference, reference)
+            .first()
+          if (payRow) {
+            const rec = await reconcileSuccessfulPayment(env.DB, env, {
+              paymentId: payRow.id,
+              provider: 'paypal',
+              providerReference: capture.id || reference,
+              verifiedAmountMinor: Math.round(Number(capture.amount.value) * 100),
+              verifiedCurrency: (capture.amount.currency_code || 'USD').toUpperCase(),
+              verificationMethod: 'paypal_capture_verify',
+              origin: url.origin,
+            })
+            return jsonResponse({ ok: rec.ok, verified: rec.ok, ...rec })
+          }
+        }
+      } catch (err) {
+        return jsonResponse({ ok: false, verified: false, error: err.message }, 502)
+      }
+      return jsonResponse({ ok: false, verified: false, error: 'PayPal capture not confirmed yet.' }, 400)
+    }
+
+    return jsonResponse({ ok: false, verified: false, error: 'Unsupported or unconfigured provider.' }, 400)
+  }
+
+  // Idempotent, signature-verified Webhook handler
+  const webhookMatch = path.match(
+    /^\/api\/webhooks\/payments\/(paystack|stripe|flutterwave|coinbase_commerce|nowpayments|paypal)$/
+  )
   if (webhookMatch && request.method === 'POST') {
     const provider = webhookMatch[1]
     const rawBody = await request.text()
+    const vault = await readPaymentVaultConfig(env)
 
     let verified = false
     if (provider === 'paystack') {
-      const secret = env?.PAYSTACK_SECRET_KEY?.trim()
+      const secret = vault.paystackSecret.value
       const sig = request.headers.get('x-paystack-signature') || ''
       if (!secret) return jsonResponse({ error: 'Paystack webhook secret not configured.' }, 503)
       const expected = await hmacHex('SHA-512', secret, rawBody)
       verified = constantTimeStringEqual(sig, expected)
     } else if (provider === 'stripe') {
-      const secret = env?.STRIPE_WEBHOOK_SECRET?.trim()
+      const secret = vault.stripeWebhookSecret.value
       const sig = request.headers.get('stripe-signature') || ''
       if (!secret) return jsonResponse({ error: 'Stripe webhook secret not configured.' }, 503)
       verified = await verifyStripeWebhookSignature(rawBody, sig, secret)
     } else if (provider === 'flutterwave') {
-      const hash = env?.FLW_WEBHOOK_HASH?.trim()
+      const hash = vault.flwWebhookHash.value
       const sig = request.headers.get('verif-hash') || ''
       if (!hash) return jsonResponse({ error: 'Flutterwave webhook hash not configured.' }, 503)
       verified = constantTimeStringEqual(sig, hash)
+    } else if (provider === 'coinbase_commerce') {
+      const secret = vault.coinbaseWebhookSecret.value
+      const sig = request.headers.get('x-cc-webhook-signature') || ''
+      if (!secret) return jsonResponse({ error: 'Coinbase Commerce webhook secret not configured.' }, 503)
+      const expected = await hmacHex('SHA-256', secret, rawBody)
+      verified = constantTimeStringEqual(sig, expected)
+    } else if (provider === 'nowpayments') {
+      const secret = vault.nowpaymentsIpnSecret.value
+      const sig = request.headers.get('x-nowpayments-sig') || ''
+      if (!secret) return jsonResponse({ error: 'NOWPayments IPN secret not configured.' }, 503)
+      try {
+        const obj = JSON.parse(rawBody)
+        const sorted = Object.keys(obj)
+          .sort()
+          .reduce((acc, k) => {
+            acc[k] = obj[k]
+            return acc
+          }, {})
+        const expected = await hmacHex('SHA-512', secret, JSON.stringify(sorted))
+        verified = constantTimeStringEqual(sig, expected)
+      } catch {
+        verified = false
+      }
+    } else if (provider === 'paypal') {
+      if (!vault.paypalClientId.value || !vault.paypalClientSecret.value || !vault.paypalWebhookId.value) {
+        return jsonResponse({ error: 'PayPal webhook verification credentials not configured.' }, 503)
+      }
+      try {
+        const auth = await getPayPalAccessToken(
+          vault.paypalClientId.value,
+          vault.paypalClientSecret.value,
+          vault.paypalMode
+        )
+        const verifyRes = await fetch(`${auth.baseUrl}/v1/notifications/verify-webhook-signature`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${auth.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            auth_algo: request.headers.get('paypal-auth-algo') || '',
+            cert_url: request.headers.get('paypal-cert-url') || '',
+            transmission_id: request.headers.get('paypal-transmission-id') || '',
+            transmission_sig: request.headers.get('paypal-transmission-sig') || '',
+            transmission_time: request.headers.get('paypal-transmission-time') || '',
+            webhook_id: vault.paypalWebhookId.value,
+            webhook_event: JSON.parse(rawBody),
+          }),
+        })
+        const vBody = await verifyRes.json().catch(() => ({}))
+        verified = verifyRes.ok && vBody?.verification_status === 'SUCCESS'
+      } catch {
+        verified = false
+      }
     }
 
     if (!verified) {
@@ -598,10 +1683,13 @@ export async function handlePublicPaymentRoutes(request, env, url) {
     }
 
     const eventId = cleanSingleLine(
-      event?.id || event?.data?.id || `${provider}-${Date.now()}`,
+      event?.id || event?.event?.id || event?.payment_id || event?.data?.id || `${provider}-${Date.now()}`,
       120
     )
-    const eventType = cleanSingleLine(event?.event || event?.type, 80)
+    const eventType = cleanSingleLine(
+      event?.event?.type || event?.event || event?.event_type || event?.type || event?.payment_status,
+      80
+    )
     const existingEvent = await env.DB.prepare(
       'SELECT id FROM payment_events WHERE provider = ? AND event_id = ?'
     )
@@ -640,6 +1728,26 @@ export async function handlePublicPaymentRoutes(request, env, url) {
       verifiedAmountMinor = Math.round(Number(event?.data?.amount || 0) * 100)
       verifiedCurrency = event?.data?.currency || 'NGN'
       paymentId = cleanSingleLine(event?.data?.meta?.paymentId, 64)
+    } else if (provider === 'coinbase_commerce' && eventType === 'charge:confirmed') {
+      isChargeSuccess = true
+      const charge = event?.event?.data || {}
+      providerReference = cleanSingleLine(charge.code || charge.id, 120)
+      verifiedAmountMinor = Math.round(Number(charge?.pricing?.local?.amount || 0) * 100)
+      verifiedCurrency = (charge?.pricing?.local?.currency || 'USD').toUpperCase()
+      paymentId = cleanSingleLine(charge?.metadata?.paymentId, 64)
+    } else if (provider === 'nowpayments' && event?.payment_status === 'finished') {
+      isChargeSuccess = true
+      providerReference = cleanSingleLine(String(event?.payment_id || ''), 120)
+      verifiedAmountMinor = Math.round(Number(event?.price_amount || 0) * 100)
+      verifiedCurrency = (event?.price_currency || 'USD').toUpperCase()
+      paymentId = cleanSingleLine(event?.order_id, 64)
+    } else if (provider === 'paypal' && eventType === 'PAYMENT.CAPTURE.COMPLETED') {
+      isChargeSuccess = true
+      const resource = event?.resource || {}
+      providerReference = cleanSingleLine(resource.id, 120)
+      verifiedAmountMinor = Math.round(Number(resource?.amount?.value || 0) * 100)
+      verifiedCurrency = (resource?.amount?.currency_code || 'USD').toUpperCase()
+      paymentId = cleanSingleLine(resource?.custom_id, 64)
     }
 
     if (!paymentId && providerReference) {
@@ -701,17 +1809,42 @@ export async function handleAdminPaymentRoutes(request, env, url, session) {
 
   await ensurePaymentsSchema(env.DB)
 
+  if (path === '/api/admin/payments/config' && request.method === 'GET') {
+    const denied = requirePermission(session, 'payments:read')
+    if (denied) return denied
+    const config = await getSanitizedPaymentConfigForAdmin(env)
+    return jsonResponse(config)
+  }
+
+  if (path === '/api/admin/payments/config' && request.method === 'PUT') {
+    const denied = requirePermission(session, 'payments:write')
+    if (denied) return denied
+    const parsed = await readJsonBody(request)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status)
+    const config = await savePaymentVaultConfig(env, parsed.data || {})
+    await recordAuditLog(env.DB, {
+      session,
+      request,
+      action: 'payments.config_update',
+      entityType: 'payment_config',
+      summary: 'Updated encrypted payment gateway keys / direct payout profiles.',
+    })
+    return jsonResponse({ ok: true, ...config })
+  }
+
   if (path === '/api/admin/payments' && request.method === 'GET') {
     const denied = requirePermission(session, 'payments:read')
     if (denied) return denied
 
-    const [{ results: payments }, { results: events }, { results: refunds }] = await Promise.all([
-      env.DB.prepare('SELECT * FROM order_payments ORDER BY created_at DESC LIMIT 200').all(),
-      env.DB.prepare('SELECT * FROM payment_events ORDER BY created_at DESC LIMIT 100').all(),
-      env.DB.prepare('SELECT * FROM payment_refunds ORDER BY created_at DESC LIMIT 100').all(),
-    ])
+    const [vault, { results: payments }, { results: events }, { results: refunds }] =
+      await Promise.all([
+        readPaymentVaultConfig(env),
+        env.DB.prepare('SELECT * FROM order_payments ORDER BY created_at DESC LIMIT 200').all(),
+        env.DB.prepare('SELECT * FROM payment_events ORDER BY created_at DESC LIMIT 100').all(),
+        env.DB.prepare('SELECT * FROM payment_refunds ORDER BY created_at DESC LIMIT 100').all(),
+      ])
     return jsonResponse({
-      providers: getPaymentProvidersStatus(env),
+      providers: getPaymentProvidersStatus(env, vault),
       payments: payments || [],
       events: events || [],
       refunds: refunds || [],
@@ -808,7 +1941,7 @@ export async function handleAdminPaymentRoutes(request, env, url, session) {
       action: 'payment.refund',
       entityType: 'order_payment',
       entityId: payment.id,
-      summary: `Recorded refund of ${formatMoney(refundMinor, payment.currency)} for order ${payment.order_id}`,
+      summary: `Recorded refund of ${formatMoney(refundMinor, payment.currency)} (${reason || 'No reason'})`,
     })
     return jsonResponse({ ok: true })
   }

@@ -95,6 +95,7 @@ export function PortfolioPage({
   initialReviewsSummary = null,
   initialExperiences = null,
   initialServices = null,
+  initialServiceCategories = null,
   initialCredentials = null,
   initialCredentialSlug = '',
   onNavigate = null,
@@ -120,6 +121,11 @@ export function PortfolioPage({
   const [services, setServices] = useState(() =>
     Array.isArray(initialServices) ? initialServices : []
   )
+  const [serviceCategories, setServiceCategories] = useState(() =>
+    Array.isArray(initialServiceCategories) ? initialServiceCategories : []
+  )
+  const [servicesFxRates, setServicesFxRates] = useState(null)
+  const [serviceModalOpen, setServiceModalOpen] = useState(false)
   const [servicesLoading, setServicesLoading] = useState(
     () => !Array.isArray(initialServices)
   )
@@ -268,6 +274,12 @@ export function PortfolioPage({
         if (Array.isArray(payload?.services)) {
           setServices(payload.services)
         }
+        if (Array.isArray(payload?.categories)) {
+          setServiceCategories(payload.categories)
+        }
+        if (payload?.fx?.rates) {
+          setServicesFxRates(payload.fx.rates)
+        }
       } catch {
         // Gracefully retain bootstrapped services when API is unreachable
       } finally {
@@ -390,10 +402,13 @@ export function PortfolioPage({
           loadLiveExperiences()
         } else if (event?.data?.type === 'credentials-updated') {
           loadLiveCredentials()
+        } else if (event?.data?.type === 'services-updated') {
+          loadLiveServices()
         } else {
           loadLivePortfolio()
           loadLiveReviews()
           loadLiveExperiences()
+          loadLiveServices()
           loadLiveCredentials()
         }
       }
@@ -612,7 +627,8 @@ export function PortfolioPage({
     if (
       expandedProject ||
       expandedCredential ||
-      reviewModalState.open
+      reviewModalState.open ||
+      serviceModalOpen
     ) {
       document.body.style.overflow = 'hidden'
     } else {
@@ -655,6 +671,7 @@ export function PortfolioPage({
     expandedProject,
     expandedCredential,
     reviewModalState.open,
+    serviceModalOpen,
   ])
 
   const { byProject: experiencesByProject } = useMemo(
@@ -1178,8 +1195,11 @@ export function PortfolioPage({
         <ServicesSection
           servicesSection={portfolio.servicesSection}
           services={services}
+          categories={serviceCategories}
+          fxRates={servicesFxRates}
           loading={servicesLoading}
           onNavigate={onNavigate}
+          onModalOpenChange={setServiceModalOpen}
         />
 
         <SkillsSection

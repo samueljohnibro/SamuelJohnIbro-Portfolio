@@ -327,7 +327,15 @@ export async function handleAdminResourceRoutes(request, env, url, session) {
       env.DB.prepare('SELECT * FROM resource_cost_history ORDER BY created_at DESC LIMIT 200').all(),
       env.DB.prepare('SELECT * FROM resource_allocations').all(),
       env.DB.prepare('SELECT * FROM pricing_margin_configs').all(),
-      env.DB.prepare("SELECT id, title, pricing_model, currency, base_price_minor, min_price_minor, deleted_at FROM services WHERE deleted_at = ''").all(),
+      env.DB.prepare(
+        `SELECT id, title, slug, pricing_model, currency, base_price_minor, min_price_minor,
+                max_price_minor, deleted_at, auto_pricing_enabled,
+                market_benchmark_low_minor, market_benchmark_median_minor,
+                market_benchmark_high_minor, market_benchmark_currency,
+                market_source, market_rationale, market_updated_at,
+                learning_multiplier, compiled_price_minor, pricing_compiled_at
+         FROM services WHERE deleted_at = '' ORDER BY display_order ASC`
+      ).all(),
     ])
 
     const intelligence = computePricingIntelligence({
@@ -335,6 +343,26 @@ export async function handleAdminResourceRoutes(request, env, url, session) {
       resources: resources || [],
       allocations: allocations || [],
       marginConfigs: marginConfigs || [],
+    })
+
+    const svcById = new Map((services || []).map((s) => [s.id, s]))
+    intelligence.recommendations = (intelligence.recommendations || []).map((rec) => {
+      const s = svcById.get(rec.serviceId)
+      return {
+        ...rec,
+        slug: s?.slug || '',
+        autoPricingEnabled: Boolean(s?.auto_pricing_enabled),
+        marketLowMinor: Number(s?.market_benchmark_low_minor || 0),
+        marketMedianMinor: Number(s?.market_benchmark_median_minor || 0),
+        marketHighMinor: Number(s?.market_benchmark_high_minor || 0),
+        marketCurrency: s?.market_benchmark_currency || 'USD',
+        marketSource: s?.market_source || '',
+        marketRationale: s?.market_rationale || '',
+        marketUpdatedAt: s?.market_updated_at || '',
+        learningMultiplier: Number(s?.learning_multiplier || 1),
+        compiledPriceMinor: Number(s?.compiled_price_minor || 0),
+        pricingCompiledAt: s?.pricing_compiled_at || '',
+      }
     })
 
     return jsonResponse({
@@ -509,6 +537,16 @@ export async function handleAdminResourceRoutes(request, env, url, session) {
       )
       .run()
 
+    return jsonResponse({ ok: true })
+  }
+
+  const allocDelMatch = path.match(/^\/api\/admin\/resources\/allocations\/([a-zA-Z0-9-]+)$/)
+  if (allocDelMatch && request.method === 'DELETE') {
+    const denied = requirePermission(session, 'resources:write')
+    if (denied) return denied
+    await env.DB.prepare('DELETE FROM resource_allocations WHERE id = ?')
+      .bind(allocDelMatch[1])
+      .run()
     return jsonResponse({ ok: true })
   }
 

@@ -797,10 +797,28 @@ export async function handleAdminSystemRoutes(
 
     const aiStatus = await getSanitizedAiStatusForAdmin(env)
 
+    const payVaultRow = await env.DB.prepare('SELECT value FROM internal_config WHERE key = ?')
+      .bind('payment_vault_v1')
+      .first()
+      .catch(() => null)
+    const payVault = payVaultRow?.value ? parseJsonObjectSafe(payVaultRow.value, {}) : {}
+
     const paymentProviders = {
-      paystack: Boolean(env?.PAYSTACK_SECRET_KEY?.trim()),
-      stripe: Boolean(env?.STRIPE_SECRET_KEY?.trim() && env?.STRIPE_WEBHOOK_SECRET?.trim()),
-      flutterwave: Boolean(env?.FLW_SECRET_KEY?.trim() && env?.FLW_WEBHOOK_HASH?.trim()),
+      paystack: Boolean(payVault.paystackSecretEnc || env?.PAYSTACK_SECRET_KEY?.trim()),
+      stripe: Boolean(
+        (payVault.stripeSecretEnc || env?.STRIPE_SECRET_KEY?.trim()) &&
+          (payVault.stripeWebhookSecretEnc || env?.STRIPE_WEBHOOK_SECRET?.trim())
+      ),
+      flutterwave: Boolean(
+        (payVault.flwSecretEnc || env?.FLW_SECRET_KEY?.trim()) &&
+          (payVault.flwWebhookHashEnc || env?.FLW_WEBHOOK_HASH?.trim())
+      ),
+      paypal: Boolean(
+        (payVault.paypalClientIdEnc || env?.PAYPAL_CLIENT_ID?.trim()) &&
+          (payVault.paypalClientSecretEnc || env?.PAYPAL_CLIENT_SECRET?.trim())
+      ),
+      coinbase_commerce: Boolean(payVault.coinbaseApiKeyEnc || env?.COINBASE_COMMERCE_API_KEY?.trim()),
+      nowpayments: Boolean(payVault.nowpaymentsApiKeyEnc || env?.NOWPAYMENTS_API_KEY?.trim()),
       manual: true,
     }
 
@@ -850,7 +868,12 @@ export async function handleAdminSystemRoutes(
         payments: {
           providers: paymentProviders,
           anyOnlineGatewayConfigured: Boolean(
-            paymentProviders.paystack || paymentProviders.stripe || paymentProviders.flutterwave
+            paymentProviders.paystack ||
+              paymentProviders.stripe ||
+              paymentProviders.flutterwave ||
+              paymentProviders.paypal ||
+              paymentProviders.coinbase_commerce ||
+              paymentProviders.nowpayments
           ),
         },
         email: {
