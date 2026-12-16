@@ -726,7 +726,7 @@ export function ServiceCheckoutModal({
                 >
                   {SUPPORTED_CURRENCIES.map((c) => (
                     <option key={c.code} value={c.code}>
-                      {c.label} — {c.name}
+                      {c.label}
                     </option>
                   ))}
                 </select>
